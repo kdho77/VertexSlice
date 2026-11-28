@@ -14,24 +14,34 @@ The slice is planned in virtual coordinates. `BeltTransform.cpp` then writes the
 
 A virtual displacement `(dx, dy)` therefore has machine length `sqrt(dx² + 2 dy²)`.
 
-Walls are inset in the virtual plane by an isotropic distance. For a wall whose machine travel direction is the unit vector `(tx, ty)`, that virtual distance `d` lands on the machine as
+Walls are inset in the virtual plane by an isotropic distance. Two different lengths come out of that inset, and they agree only on the axes.
+
+For a unit machine tangent `(tx, ty)`, the perpendicular distance between the transformed walls is
 
 ```
-stretch(tx, ty) = sqrt( (2 tx² + 0.5 ty²) / (tx² + 0.5 ty²) )
-distance_machine = d × stretch(tx, ty)
+S(tx, ty) = sqrt(2 tx² + ty²)
+distance_machine = d × S(tx, ty)
 ```
 
-Checked by constructing the virtual normal, applying `Y → √2 Y`, and comparing with the formula at every 5° of virtual travel: maximum error `4.4×10⁻¹⁶` mm.
+`S` is the component of the transformed virtual normal along the unit machine normal. It is not the length of that transformed normal. The length is
 
-| Virtual travel | Machine travel | Stretch |
-|---:|---:|---:|
-| 0° | 0.00° | 1.414 |
-| 30° | 39.23° | 1.323 |
-| 45° | 54.74° | 1.225 |
-| 60° | 67.79° | 1.118 |
-| 90° | 90.00° | 1.000 |
+```
+|A n| = sqrt( (2 tx² + 0.5 ty²) / (tx² + 0.5 ty²) )
+```
+
+An earlier revision of this section used `|A n|` as the wall spacing. That length was checked against the transformed normal and matched it. It is not the spacing. The transformed normal is perpendicular to the transformed wall only when the travel is along X or along Y. `SOLID_SECTION_POC.md` checks `S` against the point-to-line distance of two parallel lines after `A = diag(1, √2)`. The largest `|A n| − S` on a 0.9013 mm virtual inset is 0.063 mm, at virtual 45°.
+
+| Virtual travel | Machine travel | S (perpendicular) | \|A n\| (normal length) |
+|---:|---:|---:|---:|
+| 0° | 0.00° | 1.414 | 1.414 |
+| 30° | 39.23° | 1.265 | 1.323 |
+| 45° | 54.74° | 1.155 | 1.225 |
+| 60° | 67.79° | 1.069 | 1.118 |
+| 90° | 90.00° | 1.000 | 1.000 |
 
 Travel along machine X is separated along Y, and the spacing is stretched by √2. Travel along machine Y is separated along X, and the spacing is not stretched. Every other direction sits between those two. The formula is not a pure-X / pure-Y special case.
+
+The overlap tables later in this document are point-to-line distances. They do not use either factor and they stay as measured. A "virtual spacing" obtained by dividing a machine distance by `|A n|` is short at intermediate angles. Divide by `S` instead.
 
 `efix` is unchanged. It multiplies relative E by `hypot(dx, dy) / sqrt(dx² + 2 dy²)` on the machine coordinates already in the file, which cancels the slicer's `sqrt(dx² + 4 dy²)` extrusion length (`GCode.cpp`) and leaves 0.180 mm of filament per gantry millimetre in every direction. Bead width after `efix` is therefore the physical width. Centerlines are not moved by `efix`, so the stretch stays in the spacing.
 
@@ -43,13 +53,13 @@ overlap = (w_a + w_b) / 2 − distance_machine
 
 The acceptance overlap is 0.15 mm. A positive edge gap is air.
 
-The same stretch applies to any virtual offset, including the infill overlap. A virtual overlap of 0.15 mm becomes `0.15 × stretch` on the machine. It does not become smaller on the stretched axis. The wall-to-wall failure is the inset between centerlines, which grows by the full stretch, not the 0.15 mm infill allowance.
+The same factor applies to any virtual offset, including the infill overlap. A virtual overlap of 0.15 mm becomes `0.15 × S` on the machine. It does not become smaller on the stretched axis. The wall-to-wall failure is the inset between centerlines, which grows by `S`, not by the 0.15 mm infill allowance.
 
 Nominal centerline spacing for a 1.00 mm bead at 0.46 mm layer height is `Flow::rounded_rectangle_extrusion_spacing` = `1 − 0.46 × (1 − π/4)` = 0.901 mm. Arachne then varies the bead, so the recovered virtual spacing is a band around that value rather than one constant.
 
 ## 2. Where the slicer computes the spacing
 
-All of these distances are in the virtual slice plane. None of them divide by `stretch`.
+All of these distances are in the virtual slice plane. None of them divide by `S`.
 
 | What | Where |
 |---|---|
@@ -60,7 +70,7 @@ All of these distances are in the virtual slice plane. None of them divide by `s
 | Machine Y | `BeltTransform::inverse_transform_point` |
 | Volume | `GCode.cpp` extrusion length, then `efix` in `scripts/g2b_heelmod/postprocess_g2b.py` |
 
-The outer wall is the first inset, `width / 2`, from the slice contour. Changing that inset moves the exterior. The experiment below does not. An internal correction would change only the later toolpath locations, and the infill offset with them, by `1 / stretch` along the local normal. Arachne's beading strategy takes one thickness and one optimal width. It has no direction. An anisotropic inset is a change to that offset, inside the slicer this proof is not allowed to modify.
+The outer wall is the first inset, `width / 2`, from the slice contour. Changing that inset moves the exterior. The experiment below does not. An internal correction would change only the later toolpath locations, and the infill offset with them, by `1 / S` along the local normal. Arachne's beading strategy takes one thickness and one optimal width. It has no direction. An anisotropic inset is a change to that offset, inside the slicer this proof is not allowed to modify.
 
 ## 3. Experimental results
 
@@ -68,7 +78,7 @@ Environment is the one in `ARCHITECTURE.md`: image binary `1bc7e1ba…`, image p
 
 ### Reference insole
 
-21,338 parallel inner/outer pairs. Dividing the machine centerline distance by `stretch` removes the angle trend. The virtual spacing stays near 0.90–0.95 mm. The machine overlap does not.
+21,338 parallel inner/outer pairs. The virtual-spacing column divides the measured machine distance by `|A n|`, the normal length from the earlier formula. `S` is the perpendicular divisor; the two differ by up to about 6% at intermediate angles. The overlap column is a point-to-line distance and does not depend on either factor. The machine overlap does not lose its angle trend.
 
 | Machine angle | Pairs | Virtual spacing | Machine edge gap | Overlap | Pairs ≥ 0.15 mm |
 |---:|---:|---:|---:|---:|---:|
@@ -118,7 +128,7 @@ A 36 × 8 mm rectangle, rotated so its walls fall at the requested machine angle
 | Thick, 0° and 90° walls | 0° | 0.951 | −0.265 |
 | Thick, 0° and 90° walls | 90° | 0.951 | +0.129 |
 
-Same planned inset. The machine overlap differs by the stretch and by nothing else. The 30°, 45°, and 60° rectangles sit on the same curve. After the inner shift, the coupon medians move toward 0.15 mm and do not all clear it (the 8 mm rectangle is a short, coarse loop). Outer coordinates remain unchanged on every coupon. None of these rectangles are the reference; the reference table above is the dense toolpath.
+Same planned inset. The machine overlap differs by `S` and by nothing else. The 30°, 45°, and 60° rectangles sit on the same curve. After the inner shift, the coupon medians move toward 0.15 mm and do not all clear it (the 8 mm rectangle is a short, coarse loop). Outer coordinates remain unchanged on every coupon. None of these rectangles are the reference; the reference table above is the dense toolpath.
 
 ### Thin-section clearance
 
@@ -135,7 +145,7 @@ Local air between parallel outer skins. A bonding interior bead has to be `air +
 | Thin coupon at 60° | 0.085 | 0.385 | the floor is 0.50, which still overlaps by more than 0.15 and fits inside the skins |
 | Thin coupon at 90° | −0.045 (already 0.045 of overlap) | no empty slot | needs another 0.105 mm of overlap from the existing skins |
 
-The 0° and 90° rows are the stretch, measured on the same 2.2 mm virtual thickness. Length does not appear. Closing the 0° slot by moving the skins would move each exterior inward by 0.355 mm on the reference and on both flat coupons. That is a change to protected exterior commands, so it was not applied.
+The 0° and 90° rows are `S`, measured on the same 2.2 mm virtual thickness. Length does not appear. Closing the 0° slot by moving the skins would move each exterior inward by 0.355 mm on the reference and on both flat coupons. That is a change to protected exterior commands, so it was not applied.
 
 ## 4. Does wall repositioning alone resolve the bonding?
 
@@ -166,7 +176,7 @@ Yes, for two geometries that repositioning does not touch.
 - Thin sections whose only paths are the exterior skins. The reference needs a median 0.71 mm bead. The flat coupons need the same bead at either length.
 - Openings already wider than 0.60 mm. On the reference that is the side channels: 748.25 column-mm remain after the largest inner shift that still targets a paired wall.
 
-Additional extrusion is not a substitute for the spacing correction. The spacing correction, applied to the inner wall alone, breaks the infill overlap. A native anisotropic inset would have to move the inner wall and the infill boundary together, by `1 / stretch(normal)`, and still would not fill a section that has no interior path.
+Additional extrusion is not a substitute for the spacing correction. The spacing correction, applied to the inner wall alone, breaks the infill overlap. A native anisotropic inset would have to move the inner wall and the infill boundary together, by `1 / S(normal)`, and still would not fill a section that has no interior path.
 
 No such extrusion was added.
 
@@ -185,8 +195,8 @@ If the inner shift were applied anyway, the incremental effects on the reference
 A later implementation, not authorized here, would be a slicer change rather than another postprocessor:
 
 1. Leave `efix` and the sec² extrusion length as a pair. They already agree.
-2. In `process_arachne` / `DistributedBeadingStrategy`, inset internal toolpaths by `spacing / stretch(normal)` so the machine spacing is the virtual spacing. Keep the first, outer inset exactly as it is.
-3. Apply the same `1 / stretch` to the infill overlap offset in `add_infill_contour_for_arachne`, so the infill boundary follows the inner wall. Doing only step 2 is the experiment above, and it fails infill bonding.
+2. In `process_arachne` / `DistributedBeadingStrategy`, inset internal toolpaths by `spacing / S(normal)` so the machine spacing is the virtual spacing. Keep the first, outer inset exactly as it is.
+3. Apply the same `1 / S` to the infill overlap offset in `add_infill_contour_for_arachne`, so the infill boundary follows the inner wall. Doing only step 2 is the experiment above, and it fails infill bonding.
 4. That pair still does not fill an outer-only thin section or a gap wider than one spacing error. Those remain a separate decision. They are not started here.
 5. Re-grade G3, G4, and G7 on a full chain. An inner-seam Y change is a G3 risk even when the outer seam X is still.
 
