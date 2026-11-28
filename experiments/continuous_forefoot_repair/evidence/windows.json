@@ -1,0 +1,2413 @@
+{
+  "predicate": "production column test, 0.25 mm, thickness>=3, air>1, cover>0.02",
+  "bead": {
+    "e_per_mm": 0.18,
+    "feed": 1560,
+    "width_mm": 1.0399141004303114,
+    "flow_mm3_s": 11.256719176893926
+  },
+  "note": "Analytic sections. Not a slicer run. Gyroid here is one bead across the air, enough for the cover test.",
+  "totals_all": {
+    "production": {
+      "models": 17,
+      "true_mm": 28762.0,
+      "caught_mm": 7808.0,
+      "missed_mm": 20954.0,
+      "recall": 0.2714692997705306,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 950.0
+    },
+    "scaled_index": {
+      "models": 17,
+      "true_mm": 28762.0,
+      "caught_mm": 7698.0,
+      "missed_mm": 21064.0,
+      "recall": 0.2676448091231486,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 2760.0
+    },
+    "first_unfilled_run": {
+      "models": 17,
+      "true_mm": 28762.0,
+      "caught_mm": 28762.0,
+      "missed_mm": 0.0,
+      "recall": 1.0,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 25175.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 0.0
+    },
+    "fraction_0.40": {
+      "models": 17,
+      "true_mm": 28762.0,
+      "caught_mm": 21902.0,
+      "missed_mm": 6860.0,
+      "recall": 0.7614908559905431,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 190.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 19564.0
+    }
+  },
+  "totals_excluding_open_shell": {
+    "production": {
+      "models": 16,
+      "true_mm": 27242.0,
+      "caught_mm": 6953.0,
+      "missed_mm": 20289.0,
+      "recall": 0.2552308934733133,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 950.0
+    },
+    "scaled_index": {
+      "models": 16,
+      "true_mm": 27242.0,
+      "caught_mm": 6843.0,
+      "missed_mm": 20399.0,
+      "recall": 0.25119301079215917,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 2760.0
+    },
+    "first_unfilled_run": {
+      "models": 16,
+      "true_mm": 27242.0,
+      "caught_mm": 27242.0,
+      "missed_mm": 0.0,
+      "recall": 1.0,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 0.0
+    },
+    "fraction_0.40": {
+      "models": 16,
+      "true_mm": 27242.0,
+      "caught_mm": 20382.0,
+      "missed_mm": 6860.0,
+      "recall": 0.7481829527934807,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 19564.0
+    }
+  },
+  "fraction_sweep_excluding_open_shell": {
+    "fraction_0.20": {
+      "models": 16,
+      "true_mm": 27242.0,
+      "caught_mm": 2090.0,
+      "missed_mm": 25152.0,
+      "recall": 0.0767197709419279,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 0.0
+    },
+    "fraction_0.30": {
+      "models": 16,
+      "true_mm": 27242.0,
+      "caught_mm": 6810.0,
+      "missed_mm": 20432.0,
+      "recall": 0.24998164598781294,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 5985.0
+    },
+    "fraction_0.40": {
+      "models": 16,
+      "true_mm": 27242.0,
+      "caught_mm": 20382.0,
+      "missed_mm": 6860.0,
+      "recall": 0.7481829527934807,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 19564.0
+    },
+    "fraction_0.50": {
+      "models": 16,
+      "true_mm": 27242.0,
+      "caught_mm": 22612.0,
+      "missed_mm": 4630.0,
+      "recall": 0.8300418471477865,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 63847.0
+    },
+    "fraction_0.60": {
+      "models": 16,
+      "true_mm": 27242.0,
+      "caught_mm": 24772.0,
+      "missed_mm": 2470.0,
+      "recall": 0.9093311797959034,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 109203.0
+    },
+    "fraction_0.70": {
+      "models": 16,
+      "true_mm": 27242.0,
+      "caught_mm": 24772.0,
+      "missed_mm": 2470.0,
+      "recall": 0.9093311797959034,
+      "heel_false_mm": 0.0,
+      "body_empty_mm": 0.0,
+      "gyroid_marked_mm": 0.0,
+      "covered_preserved_mm": 159826.0
+    }
+  },
+  "cases": [
+    {
+      "name": "reference_station",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 95,
+      "separation_mm": 5.0,
+      "transition": 0.36,
+      "hollow_frac": 0.035,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        157,
+        172
+      ],
+      "true_hollow_mm": 1520.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 25175.0,
+      "scores": {
+        "production": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 16
+        },
+        "fraction_0.20": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 190.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 4370.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 8455.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 12635.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 6080,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 3420,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "generator": {
+        "layer": 165,
+        "columns": 380,
+        "gyroid_box_hits": 370,
+        "with_connector_hits": 380
+      }
+    },
+    {
+      "name": "hollow_early",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 95,
+      "separation_mm": 5.0,
+      "transition": 0.15,
+      "hollow_frac": 0.05,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        65,
+        86
+      ],
+      "true_hollow_mm": 2090.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 33345.0,
+      "scores": {
+        "production": {
+          "true_mm": 2090.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2090.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 950.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 2090.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2090.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 950.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 2090.0,
+          "caught_mm": 2090.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 22
+        },
+        "fraction_0.20": {
+          "true_mm": 2090.0,
+          "caught_mm": 2090.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 2090.0,
+          "caught_mm": 2090.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 4180.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 2090.0,
+          "caught_mm": 2090.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 8360.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 2090.0,
+          "caught_mm": 2090.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 12540.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 2090.0,
+          "caught_mm": 2090.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 16625.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 2090.0,
+          "caught_mm": 2090.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 20805.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 8360,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 0,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "fits": true
+      },
+      "generator": {
+        "layer": 76,
+        "columns": 380,
+        "gyroid_box_hits": 380,
+        "with_connector_hits": 380
+      }
+    },
+    {
+      "name": "hollow_late",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 95,
+      "separation_mm": 5.0,
+      "transition": 0.55,
+      "hollow_frac": 0.05,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        240,
+        261
+      ],
+      "true_hollow_mm": 2090.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 16720.0,
+      "scores": {
+        "production": {
+          "true_mm": 2090.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2090.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 2090.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2090.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 2090.0,
+          "caught_mm": 2090.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 22
+        },
+        "fraction_0.20": {
+          "true_mm": 2090.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2090.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 2090.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2090.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 2090.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2090.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 2090.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2090.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 2090.0,
+          "caught_mm": 2090.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 2090.0,
+          "caught_mm": 2090.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 4180.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 8360,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 0,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "fits": true
+      }
+    },
+    {
+      "name": "short_under_40",
+      "length_mm": 22,
+      "realized_length_mm": 22.118291999999997,
+      "layers": 34,
+      "bucket": "unsupported_under_40",
+      "band_runs": false,
+      "width_mm": 70,
+      "separation_mm": 5.0,
+      "transition": 0.3,
+      "hollow_frac": 0.25,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": null,
+      "truth_layer_span": [
+        10,
+        17
+      ],
+      "true_hollow_mm": 560.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 1120.0,
+      "scores": {
+        "production": {
+          "true_mm": 560.0,
+          "caught_mm": 0.0,
+          "missed_mm": 560.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 0
+        },
+        "scaled_index": {
+          "true_mm": 560.0,
+          "caught_mm": 140.0,
+          "missed_mm": 420.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 2
+        },
+        "first_unfilled_run": {
+          "true_mm": 560.0,
+          "caught_mm": 560.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 8
+        },
+        "fraction_0.20": {
+          "true_mm": 560.0,
+          "caught_mm": 0.0,
+          "missed_mm": 560.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 6
+        },
+        "fraction_0.30": {
+          "true_mm": 560.0,
+          "caught_mm": 0.0,
+          "missed_mm": 560.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "fraction_0.40": {
+          "true_mm": 560.0,
+          "caught_mm": 210.0,
+          "missed_mm": 350.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 13
+        },
+        "fraction_0.50": {
+          "true_mm": 560.0,
+          "caught_mm": 490.0,
+          "missed_mm": 70.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 17
+        },
+        "fraction_0.60": {
+          "true_mm": 560.0,
+          "caught_mm": 560.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 140.0,
+          "window_layers": 20
+        },
+        "fraction_0.70": {
+          "true_mm": 560.0,
+          "caught_mm": 560.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 350.0,
+          "window_layers": 23
+        }
+      },
+      "repair_first_run": {
+        "columns": 2240,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 0,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "fits": true
+      },
+      "generator": {
+        "layer": 14,
+        "columns": 280,
+        "gyroid_box_hits": 269,
+        "with_connector_hits": 280
+      }
+    },
+    {
+      "name": "insole_bucket",
+      "length_mm": 90,
+      "realized_length_mm": 89.774244,
+      "layers": 138,
+      "bucket": "insole_bucket_last_31",
+      "band_runs": false,
+      "width_mm": 80,
+      "separation_mm": 5.0,
+      "transition": 0.25,
+      "hollow_frac": 0.12,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 31,
+      "truth_layer_span": [
+        34,
+        50
+      ],
+      "true_hollow_mm": 1360.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 6960.0,
+      "scores": {
+        "production": {
+          "true_mm": 1360.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1360.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 0
+        },
+        "scaled_index": {
+          "true_mm": 1360.0,
+          "caught_mm": 160.0,
+          "missed_mm": 1200.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 160.0,
+          "window_layers": 4
+        },
+        "first_unfilled_run": {
+          "true_mm": 1360.0,
+          "caught_mm": 1360.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 17
+        },
+        "fraction_0.20": {
+          "true_mm": 1360.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1360.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 27
+        },
+        "fraction_0.30": {
+          "true_mm": 1360.0,
+          "caught_mm": 560.0,
+          "missed_mm": 800.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 41
+        },
+        "fraction_0.40": {
+          "true_mm": 1360.0,
+          "caught_mm": 1360.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 320.0,
+          "window_layers": 55
+        },
+        "fraction_0.50": {
+          "true_mm": 1360.0,
+          "caught_mm": 1360.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 1440.0,
+          "window_layers": 69
+        },
+        "fraction_0.60": {
+          "true_mm": 1360.0,
+          "caught_mm": 1360.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 2480.0,
+          "window_layers": 82
+        },
+        "fraction_0.70": {
+          "true_mm": 1360.0,
+          "caught_mm": 1360.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 3600.0,
+          "window_layers": 96
+        }
+      },
+      "repair_first_run": {
+        "columns": 5440,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 0,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "fits": true
+      }
+    },
+    {
+      "name": "gap_221_299",
+      "length_mm": 170,
+      "realized_length_mm": 169.790418,
+      "layers": 261,
+      "bucket": "unsupported_221_to_299",
+      "band_runs": false,
+      "width_mm": 90,
+      "separation_mm": 5.0,
+      "transition": 0.3,
+      "hollow_frac": 0.08,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": null,
+      "truth_layer_span": [
+        78,
+        98
+      ],
+      "true_hollow_mm": 1890.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 14580.0,
+      "scores": {
+        "production": {
+          "true_mm": 1890.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1890.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 0
+        },
+        "scaled_index": {
+          "true_mm": 1890.0,
+          "caught_mm": 540.0,
+          "missed_mm": 1350.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 6
+        },
+        "first_unfilled_run": {
+          "true_mm": 1890.0,
+          "caught_mm": 1890.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 21
+        },
+        "fraction_0.20": {
+          "true_mm": 1890.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1890.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 52
+        },
+        "fraction_0.30": {
+          "true_mm": 1890.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1890.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 78
+        },
+        "fraction_0.40": {
+          "true_mm": 1890.0,
+          "caught_mm": 1890.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 450.0,
+          "window_layers": 104
+        },
+        "fraction_0.50": {
+          "true_mm": 1890.0,
+          "caught_mm": 1890.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 2790.0,
+          "window_layers": 130
+        },
+        "fraction_0.60": {
+          "true_mm": 1890.0,
+          "caught_mm": 1890.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 5130.0,
+          "window_layers": 156
+        },
+        "fraction_0.70": {
+          "true_mm": 1890.0,
+          "caught_mm": 1890.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 7470.0,
+          "window_layers": 182
+        }
+      },
+      "repair_first_run": {
+        "columns": 7560,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 0,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "fits": true
+      }
+    },
+    {
+      "name": "long_foot",
+      "length_mm": 420,
+      "realized_length_mm": 420.247548,
+      "layers": 646,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 95,
+      "separation_mm": 5.0,
+      "transition": 0.22,
+      "hollow_frac": 0.05,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        142,
+        173
+      ],
+      "true_hollow_mm": 3040.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 44840.0,
+      "scores": {
+        "production": {
+          "true_mm": 3040.0,
+          "caught_mm": 950.0,
+          "missed_mm": 2090.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 3040.0,
+          "caught_mm": 0.0,
+          "missed_mm": 3040.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 1330.0,
+          "window_layers": 14
+        },
+        "first_unfilled_run": {
+          "true_mm": 3040.0,
+          "caught_mm": 3040.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 32
+        },
+        "fraction_0.20": {
+          "true_mm": 3040.0,
+          "caught_mm": 0.0,
+          "missed_mm": 3040.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 129
+        },
+        "fraction_0.30": {
+          "true_mm": 3040.0,
+          "caught_mm": 3040.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 1805.0,
+          "window_layers": 193
+        },
+        "fraction_0.40": {
+          "true_mm": 3040.0,
+          "caught_mm": 3040.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 7980.0,
+          "window_layers": 258
+        },
+        "fraction_0.50": {
+          "true_mm": 3040.0,
+          "caught_mm": 3040.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 14155.0,
+          "window_layers": 323
+        },
+        "fraction_0.60": {
+          "true_mm": 3040.0,
+          "caught_mm": 3040.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 20235.0,
+          "window_layers": 387
+        },
+        "fraction_0.70": {
+          "true_mm": 3040.0,
+          "caught_mm": 3040.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 26410.0,
+          "window_layers": 452
+        }
+      },
+      "repair_first_run": {
+        "columns": 12160,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 3800,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      }
+    },
+    {
+      "name": "narrow",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 62,
+      "separation_mm": 5.0,
+      "transition": 0.36,
+      "hollow_frac": 0.035,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        157,
+        172
+      ],
+      "true_hollow_mm": 992.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 16430.0,
+      "scores": {
+        "production": {
+          "true_mm": 992.0,
+          "caught_mm": 558.0,
+          "missed_mm": 434.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 992.0,
+          "caught_mm": 558.0,
+          "missed_mm": 434.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 992.0,
+          "caught_mm": 992.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 16
+        },
+        "fraction_0.20": {
+          "true_mm": 992.0,
+          "caught_mm": 0.0,
+          "missed_mm": 992.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 992.0,
+          "caught_mm": 0.0,
+          "missed_mm": 992.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 992.0,
+          "caught_mm": 992.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 124.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 992.0,
+          "caught_mm": 992.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 2852.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 992.0,
+          "caught_mm": 992.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 5518.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 992.0,
+          "caught_mm": 992.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 8246.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 3968,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 2232,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      }
+    },
+    {
+      "name": "wide",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 130,
+      "separation_mm": 5.0,
+      "transition": 0.36,
+      "hollow_frac": 0.035,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        157,
+        172
+      ],
+      "true_hollow_mm": 2080.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 34450.0,
+      "scores": {
+        "production": {
+          "true_mm": 2080.0,
+          "caught_mm": 1170.0,
+          "missed_mm": 910.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 2080.0,
+          "caught_mm": 1170.0,
+          "missed_mm": 910.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 2080.0,
+          "caught_mm": 2080.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 16
+        },
+        "fraction_0.20": {
+          "true_mm": 2080.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2080.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 2080.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2080.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 2080.0,
+          "caught_mm": 2080.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 260.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 2080.0,
+          "caught_mm": 2080.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 5980.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 2080.0,
+          "caught_mm": 2080.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 11570.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 2080.0,
+          "caught_mm": 2080.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 17290.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 8320,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 4680,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "generator": {
+        "layer": 165,
+        "columns": 520,
+        "gyroid_box_hits": 520,
+        "with_connector_hits": 520
+      }
+    },
+    {
+      "name": "marginal_thickness",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 95,
+      "separation_mm": 2.4,
+      "transition": 0.36,
+      "hollow_frac": 0.035,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        157,
+        172
+      ],
+      "true_hollow_mm": 1520.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 25175.0,
+      "scores": {
+        "production": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 16
+        },
+        "fraction_0.20": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 190.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 4370.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 8455.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 12635.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 6080,
+        "min_air_mm": 1.3000000000000003,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 3420,
+        "min_air_mm": 1.3000000000000003,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      }
+    },
+    {
+      "name": "deep_thickness",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 95,
+      "separation_mm": 8.0,
+      "transition": 0.36,
+      "hollow_frac": 0.035,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        157,
+        172
+      ],
+      "true_hollow_mm": 1520.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 25175.0,
+      "scores": {
+        "production": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 16
+        },
+        "fraction_0.20": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 190.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 4370.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 8455.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 12635.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 6080,
+        "min_air_mm": 6.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 3420,
+        "min_air_mm": 6.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      }
+    },
+    {
+      "name": "curved",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 95,
+      "separation_mm": 5.0,
+      "transition": 0.36,
+      "hollow_frac": 0.035,
+      "curve_mm": 18,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        157,
+        172
+      ],
+      "true_hollow_mm": 1520.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 25175.0,
+      "scores": {
+        "production": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 16
+        },
+        "fraction_0.20": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 190.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 4370.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 8455.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 12635.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 6080,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 3420,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "generator": {
+        "layer": 165,
+        "columns": 380,
+        "gyroid_box_hits": 380,
+        "with_connector_hits": 380
+      }
+    },
+    {
+      "name": "curved_early_bucket",
+      "length_mm": 90,
+      "realized_length_mm": 89.774244,
+      "layers": 138,
+      "bucket": "insole_bucket_last_31",
+      "band_runs": false,
+      "width_mm": 80,
+      "separation_mm": 5.0,
+      "transition": 0.2,
+      "hollow_frac": 0.1,
+      "curve_mm": 12,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 31,
+      "truth_layer_span": [
+        27,
+        40
+      ],
+      "true_hollow_mm": 1120.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 7760.0,
+      "scores": {
+        "production": {
+          "true_mm": 1120.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1120.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 0
+        },
+        "scaled_index": {
+          "true_mm": 1120.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1120.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 320.0,
+          "window_layers": 4
+        },
+        "first_unfilled_run": {
+          "true_mm": 1120.0,
+          "caught_mm": 1120.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 14
+        },
+        "fraction_0.20": {
+          "true_mm": 1120.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1120.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 27
+        },
+        "fraction_0.30": {
+          "true_mm": 1120.0,
+          "caught_mm": 1120.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 41
+        },
+        "fraction_0.40": {
+          "true_mm": 1120.0,
+          "caught_mm": 1120.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 1120.0,
+          "window_layers": 55
+        },
+        "fraction_0.50": {
+          "true_mm": 1120.0,
+          "caught_mm": 1120.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 2240.0,
+          "window_layers": 69
+        },
+        "fraction_0.60": {
+          "true_mm": 1120.0,
+          "caught_mm": 1120.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 3280.0,
+          "window_layers": 82
+        },
+        "fraction_0.70": {
+          "true_mm": 1120.0,
+          "caught_mm": 1120.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 4400.0,
+          "window_layers": 96
+        }
+      },
+      "repair_first_run": {
+        "columns": 4480,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 0,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "fits": true
+      }
+    },
+    {
+      "name": "heel_void",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 95,
+      "separation_mm": 5.0,
+      "transition": 0.36,
+      "hollow_frac": 0.035,
+      "curve_mm": 0,
+      "heel_void": 0.08,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        157,
+        172
+      ],
+      "true_hollow_mm": 1520.0,
+      "heel_hollow_mm": 3420.0,
+      "gyroid_covered_mm": 21755.0,
+      "scores": {
+        "production": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 16
+        },
+        "fraction_0.20": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 190.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 4370.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 8455.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 12635.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 6080,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 3420,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      }
+    },
+    {
+      "name": "open_shell",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 95,
+      "separation_mm": 5.0,
+      "transition": 0.36,
+      "hollow_frac": 0.035,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": true,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        157,
+        172
+      ],
+      "true_hollow_mm": 1520.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 0.0,
+      "scores": {
+        "production": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 1520.0,
+          "caught_mm": 855.0,
+          "missed_mm": 665.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 25175.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 281
+        },
+        "fraction_0.20": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 1520.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1520.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 190.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 4370.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 8455.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 1520.0,
+          "caught_mm": 1520.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 12635.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 106780,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 3420,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      }
+    },
+    {
+      "name": "gap_marginal",
+      "length_mm": 170,
+      "realized_length_mm": 169.790418,
+      "layers": 261,
+      "bucket": "unsupported_221_to_299",
+      "band_runs": false,
+      "width_mm": 75,
+      "separation_mm": 2.4,
+      "transition": 0.4,
+      "hollow_frac": 0.1,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": null,
+      "truth_layer_span": [
+        104,
+        129
+      ],
+      "true_hollow_mm": 1950.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 9825.0,
+      "scores": {
+        "production": {
+          "true_mm": 1950.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1950.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 0
+        },
+        "scaled_index": {
+          "true_mm": 1950.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1950.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 6
+        },
+        "first_unfilled_run": {
+          "true_mm": 1950.0,
+          "caught_mm": 1950.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 26
+        },
+        "fraction_0.20": {
+          "true_mm": 1950.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1950.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 52
+        },
+        "fraction_0.30": {
+          "true_mm": 1950.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1950.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 78
+        },
+        "fraction_0.40": {
+          "true_mm": 1950.0,
+          "caught_mm": 0.0,
+          "missed_mm": 1950.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 104
+        },
+        "fraction_0.50": {
+          "true_mm": 1950.0,
+          "caught_mm": 1950.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 130
+        },
+        "fraction_0.60": {
+          "true_mm": 1950.0,
+          "caught_mm": 1950.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 1950.0,
+          "window_layers": 156
+        },
+        "fraction_0.70": {
+          "true_mm": 1950.0,
+          "caught_mm": 1950.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 3900.0,
+          "window_layers": 182
+        }
+      },
+      "repair_first_run": {
+        "columns": 7800,
+        "min_air_mm": 1.3000000000000003,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 0,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "fits": true
+      }
+    },
+    {
+      "name": "hollow_past_60",
+      "length_mm": 285,
+      "realized_length_mm": 284.93564399999997,
+      "layers": 438,
+      "bucket": "orthocad_bucket_last_165",
+      "band_runs": true,
+      "width_mm": 95,
+      "separation_mm": 5.0,
+      "transition": 0.72,
+      "hollow_frac": 0.06,
+      "curve_mm": 0,
+      "heel_void": 0.0,
+      "open_shell": false,
+      "forefoot_last_layer": 165,
+      "truth_layer_span": [
+        315,
+        340
+      ],
+      "true_hollow_mm": 2470.0,
+      "heel_hollow_mm": 0.0,
+      "gyroid_covered_mm": 9215.0,
+      "scores": {
+        "production": {
+          "true_mm": 2470.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2470.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "scaled_index": {
+          "true_mm": 2470.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2470.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 10
+        },
+        "first_unfilled_run": {
+          "true_mm": 2470.0,
+          "caught_mm": 2470.0,
+          "missed_mm": 0.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 26
+        },
+        "fraction_0.20": {
+          "true_mm": 2470.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2470.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 87
+        },
+        "fraction_0.30": {
+          "true_mm": 2470.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2470.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 131
+        },
+        "fraction_0.40": {
+          "true_mm": 2470.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2470.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 175
+        },
+        "fraction_0.50": {
+          "true_mm": 2470.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2470.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 219
+        },
+        "fraction_0.60": {
+          "true_mm": 2470.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2470.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 262
+        },
+        "fraction_0.70": {
+          "true_mm": 2470.0,
+          "caught_mm": 0.0,
+          "missed_mm": 2470.0,
+          "heel_false_mm": 0.0,
+          "body_empty_mm": 0.0,
+          "gyroid_marked_mm": 0.0,
+          "covered_in_window_mm": 0.0,
+          "window_layers": 306
+        }
+      },
+      "repair_first_run": {
+        "columns": 9880,
+        "min_air_mm": 3.9,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "press_into_skin_mm": 0.0,
+        "fits": true
+      },
+      "repair_production": {
+        "columns": 0,
+        "bead_width_mm": 1.0399141004303114,
+        "flow_mm3_s": 11.256719176893926,
+        "fits": true
+      }
+    }
+  ]
+}
