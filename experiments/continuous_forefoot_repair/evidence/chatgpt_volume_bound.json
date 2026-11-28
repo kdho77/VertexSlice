@@ -1,0 +1,33 @@
+{
+  "added_beads": 3397,
+  "added_filament_mm": 1901.9728700000012,
+  "layer_height_mm": 0.46,
+  "filament_diameter_mm": 1.75,
+  "results": [
+    {
+      "step_mm": 0.1,
+      "modeled_new_void_volume_lower_bound_mm3": 1160.0890188097328,
+      "filament_equivalent_mm": 482.30896788949093,
+      "modeled_union_lower_bound_mm3": 2925.889519780137,
+      "sum_of_interior_cells_per_bead_mm3": 3581.961353385236,
+      "retained_cells": 253507
+    },
+    {
+      "step_mm": 0.05,
+      "modeled_new_void_volume_lower_bound_mm3": 1455.1021328326908,
+      "filament_equivalent_mm": 604.9611680493256,
+      "modeled_union_lower_bound_mm3": 3319.957387613504,
+      "sum_of_interior_cells_per_bead_mm3": 4048.6212671896988,
+      "retained_cells": 1271552
+    },
+    {
+      "step_mm": 0.025,
+      "modeled_new_void_volume_lower_bound_mm3": 1602.3282331553012,
+      "filament_equivalent_mm": 666.1706677874134,
+      "modeled_union_lower_bound_mm3": 3546.4240665343923,
+      "sum_of_interior_cells_per_bead_mm3": 4327.047068716604,
+      "retained_cells": 5599705
+    }
+  ],
+  "scope": "Lower bound within rounded-rectangle model for reproducing original Strategy B's newly occupied volume. Not a proof that its entire covered volume is necessary to satisfy manufacturing requirements. No physical inference or full-chain gate result."
+}
