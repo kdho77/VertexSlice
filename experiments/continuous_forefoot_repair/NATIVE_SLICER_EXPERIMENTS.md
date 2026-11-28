@@ -1,8 +1,10 @@
 # Native slicer experiments
 
-**Stopped. Baseline parity was not established. E1–E6 were not run.**
+**Superseded for the environment question.** The artifact binary recorded below does not reproduce the reference. The published image binary does, once the image's placement (no Y mirror) is used with the checkout's PRE-29 scripts. That reproduction and the configuration experiments are in `ARCHITECTURE.md`. The record below stands as the artifact-binary attempt.
 
-The binary from the reference Actions run does execute here. Two slices of the same STL with it are identical once the wall-clock stamp is removed. The finished G-code it produces is not the reference candidate. The image that actually sliced that candidate cannot be pulled with the token on this machine. Changing a setting on a binary that already misses the reference would not be a controlled experiment, so the runs stop here.
+**Stopped at the time it was written. Baseline parity was not established. E1–E6 were not run.**
+
+The binary from the reference Actions run does execute here. Two slices of the same STL with it are identical once the wall-clock stamp is removed. The finished G-code it produces is not the reference candidate. The image that actually sliced that candidate was not available when this file was written. Changing a setting on a binary that already misses the reference would not be a controlled experiment, so the runs stopped here.
 
 No profile, source file, or workflow was changed. No bead was added.
 
