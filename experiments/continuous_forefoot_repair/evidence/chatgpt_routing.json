@@ -1,0 +1,29 @@
+{
+  "source_blob": "e468e6e259e7c1610279199c8d282136042add91",
+  "source_commit": "e686227ed55f3f2618bc25284f2afef589af8d47",
+  "input_groups": 413,
+  "optimized_groups": 413,
+  "unchanged_groups": 0,
+  "original_beads": 3397,
+  "extrusion_multiset_identical": true,
+  "added_filament_mm": 1901.9728700000012,
+  "original_added_travel_mm": 252147.77679662834,
+  "optimized_added_travel_mm": 50108.174092418354,
+  "original_added_travel_commands": 10191,
+  "optimized_added_travel_commands": 4284,
+  "original_nominal_travel_min": 21.012314733052364,
+  "optimized_nominal_travel_min": 4.175681174368196,
+  "nominal_travel_min_saved": 16.836633558684163,
+  "nominal_bead_extrusion_min": 9.823937745054002,
+  "independent_crossing_counts_before": {
+    "perimeter_crossings": 0,
+    "surface_crossings": 0,
+    "seam_block_crossings": 0
+  },
+  "independent_crossing_counts_after": {
+    "perimeter_crossings": 0,
+    "surface_crossings": 0,
+    "seam_block_crossings": 0
+  },
+  "warning": "Experimental routing only. Not full-chain G7, not the frozen Python G5 invocation, not physical print validation."
+}
