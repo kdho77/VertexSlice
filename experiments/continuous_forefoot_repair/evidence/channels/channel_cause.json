@@ -1,0 +1,736 @@
+{
+  "candidate": {
+    "file": "cand_apex_core_orthocad.gcode",
+    "layers": 438,
+    "forefoot_last_layer": 165,
+    "band_layers_stripped": [
+      156,
+      157,
+      158,
+      159,
+      160,
+      161,
+      162,
+      163,
+      164,
+      165
+    ],
+    "hollow_after_layer_165_mm": 754.75,
+    "hollow_before_efix_mm": 535.25,
+    "efix_column_agreement": {
+      "shared_columns": 2141,
+      "union_columns": 3019
+    },
+    "segment_types_after_165": {
+      "Outer wall": 23574,
+      "Inner wall": 23660,
+      "Sparse infill": 21523,
+      "Internal solid infill": 20
+    },
+    "channels": [
+      {
+        "layers": [
+          166,
+          417
+        ],
+        "layer_count": 252,
+        "columns": 1685,
+        "width_mm": 421.25,
+        "max_layer_width_mm": 4.25,
+        "x_mm": [
+          98.25,
+          111.5
+        ],
+        "contiguous_segments": 254,
+        "max_air_mm": 5.062204437331257,
+        "max_thickness_mm": 7.14241233856087,
+        "width_percentiles_mm": [
+          0.75,
+          1.75,
+          2.75
+        ],
+        "air_percentiles_mm": [
+          1.3906614530130508,
+          1.889724988208922,
+          4.316817383935665
+        ],
+        "continuity": {
+          "consecutive_layers": 252,
+          "layer_breaks": 0,
+          "overlap_ratio_p10_p50_p90": [
+            0.8,
+            1.0,
+            1.0
+          ],
+          "pairs_overlapping": 251,
+          "pairs": 251
+        },
+        "geometry": {
+          "columns": 1685,
+          "air_p10_p50_p90": [
+            1.097876077780267,
+            1.4574713471970782,
+            2.829296091673168
+          ],
+          "columns_air_fits_1mm_bead": 1685,
+          "columns_inside_outer_surface": 1685,
+          "infill_clearance_p10_p50_p90": [
+            6.364973397961641,
+            9.324514957851294,
+            13.483947532077883
+          ],
+          "inner_wall_clearance_p10_p50_p90": [
+            0.3750896887797077,
+            1.6414026397807664,
+            5.431096882203606
+          ],
+          "columns_with_infill_within_1_5mm": 0
+        }
+      },
+      {
+        "layers": [
+          174,
+          415
+        ],
+        "layer_count": 242,
+        "columns": 1317,
+        "width_mm": 329.25,
+        "max_layer_width_mm": 3.5,
+        "x_mm": [
+          164.25,
+          183.75
+        ],
+        "contiguous_segments": 242,
+        "max_air_mm": 3.802398017698703,
+        "max_thickness_mm": 5.882895382132151,
+        "width_percentiles_mm": [
+          0.75,
+          1.25,
+          2.0
+        ],
+        "air_percentiles_mm": [
+          1.6113638284499057,
+          2.385991956576321,
+          3.525436441290807
+        ],
+        "continuity": {
+          "consecutive_layers": 242,
+          "layer_breaks": 0,
+          "overlap_ratio_p10_p50_p90": [
+            0.8333333333333334,
+            1.0,
+            1.0
+          ],
+          "pairs_overlapping": 241,
+          "pairs": 241
+        },
+        "geometry": {
+          "columns": 1317,
+          "air_p10_p50_p90": [
+            1.1563239553998237,
+            1.766451226496443,
+            2.86893569018892
+          ],
+          "columns_air_fits_1mm_bead": 1317,
+          "columns_inside_outer_surface": 1317,
+          "infill_clearance_p10_p50_p90": [
+            6.1335093001563825,
+            9.177296143354003,
+            18.029625541502572
+          ],
+          "inner_wall_clearance_p10_p50_p90": [
+            0.4292217833636779,
+            1.5567710101357344,
+            3.336633894125365
+          ],
+          "columns_with_infill_within_1_5mm": 0
+        }
+      },
+      {
+        "layers": [
+          166,
+          170
+        ],
+        "layer_count": 5,
+        "columns": 9,
+        "width_mm": 2.25,
+        "max_layer_width_mm": 0.5,
+        "x_mm": [
+          183.5,
+          184.0
+        ],
+        "contiguous_segments": 5,
+        "max_air_mm": 1.324176447671292,
+        "max_thickness_mm": 3.4045045370946228,
+        "width_percentiles_mm": [
+          0.35,
+          0.5,
+          0.5
+        ],
+        "air_percentiles_mm": [
+          1.1262613166938644,
+          1.2949543055069626,
+          1.3184181348597916
+        ],
+        "continuity": {
+          "consecutive_layers": 5,
+          "layer_breaks": 0,
+          "overlap_ratio_p10_p50_p90": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "pairs_overlapping": 4,
+          "pairs": 4
+        },
+        "geometry": {
+          "columns": 9,
+          "air_p10_p50_p90": [
+            1.030280072776764,
+            1.0692357477721253,
+            1.3097806656425408
+          ],
+          "columns_air_fits_1mm_bead": 9,
+          "columns_inside_outer_surface": 9,
+          "infill_clearance_p10_p50_p90": [
+            35.68216577962896,
+            44.812375474605965,
+            53.3665579832175
+          ],
+          "inner_wall_clearance_p10_p50_p90": [
+            0.10152405636581818,
+            0.2967147012237925,
+            0.5333543797945832
+          ],
+          "columns_with_infill_within_1_5mm": 0
+        }
+      }
+    ]
+  },
+  "pre29": {
+    "file": "pre29_apex_core_orthocad.gcode",
+    "layers": 438,
+    "forefoot_last_layer": 165,
+    "band_layers_stripped": [],
+    "hollow_after_layer_165_mm": 754.75,
+    "hollow_before_efix_mm": null,
+    "efix_column_agreement": null,
+    "segment_types_after_165": {
+      "Outer wall": 23040,
+      "Inner wall": 23660,
+      "Sparse infill": 21523,
+      "Internal solid infill": 20
+    }
+  },
+  "pre29_channels": [
+    {
+      "layers": [
+        166,
+        417
+      ],
+      "layer_count": 252,
+      "columns": 1685,
+      "width_mm": 421.25,
+      "max_layer_width_mm": 4.25,
+      "x_mm": [
+        98.25,
+        111.5
+      ],
+      "contiguous_segments": 254,
+      "max_air_mm": 5.062204437331257,
+      "max_thickness_mm": 7.14241233856087,
+      "width_percentiles_mm": [
+        0.75,
+        1.75,
+        2.75
+      ],
+      "air_percentiles_mm": [
+        1.3906614530130508,
+        1.889724988208922,
+        4.316817383935665
+      ],
+      "continuity": {
+        "consecutive_layers": 252,
+        "layer_breaks": 0,
+        "overlap_ratio_p10_p50_p90": [
+          0.8,
+          1.0,
+          1.0
+        ],
+        "pairs_overlapping": 251,
+        "pairs": 251
+      },
+      "geometry": {
+        "columns": 1685,
+        "air_p10_p50_p90": [
+          1.097876077780267,
+          1.4574713471970782,
+          2.829296091673168
+        ],
+        "columns_air_fits_1mm_bead": 1685,
+        "columns_inside_outer_surface": 1685,
+        "infill_clearance_p10_p50_p90": [
+          6.364973397961641,
+          9.324514957851294,
+          13.483947532077883
+        ],
+        "inner_wall_clearance_p10_p50_p90": [
+          0.3750896887797077,
+          1.6414026397807664,
+          5.431096882203606
+        ],
+        "columns_with_infill_within_1_5mm": 0
+      }
+    },
+    {
+      "layers": [
+        174,
+        415
+      ],
+      "layer_count": 242,
+      "columns": 1317,
+      "width_mm": 329.25,
+      "max_layer_width_mm": 3.5,
+      "x_mm": [
+        164.25,
+        183.75
+      ],
+      "contiguous_segments": 242,
+      "max_air_mm": 3.802398017698703,
+      "max_thickness_mm": 5.882895382132151,
+      "width_percentiles_mm": [
+        0.75,
+        1.25,
+        2.0
+      ],
+      "air_percentiles_mm": [
+        1.6113638284499057,
+        2.385991956576321,
+        3.525436441290807
+      ],
+      "continuity": {
+        "consecutive_layers": 242,
+        "layer_breaks": 0,
+        "overlap_ratio_p10_p50_p90": [
+          0.8333333333333334,
+          1.0,
+          1.0
+        ],
+        "pairs_overlapping": 241,
+        "pairs": 241
+      },
+      "geometry": {
+        "columns": 1317,
+        "air_p10_p50_p90": [
+          1.1563239553998237,
+          1.766451226496443,
+          2.86893569018892
+        ],
+        "columns_air_fits_1mm_bead": 1317,
+        "columns_inside_outer_surface": 1317,
+        "infill_clearance_p10_p50_p90": [
+          6.1335093001563825,
+          9.177296143354003,
+          18.029625541502572
+        ],
+        "inner_wall_clearance_p10_p50_p90": [
+          0.4292217833636779,
+          1.5567710101357344,
+          3.336633894125365
+        ],
+        "columns_with_infill_within_1_5mm": 0
+      }
+    },
+    {
+      "layers": [
+        166,
+        170
+      ],
+      "layer_count": 5,
+      "columns": 9,
+      "width_mm": 2.25,
+      "max_layer_width_mm": 0.5,
+      "x_mm": [
+        183.5,
+        184.0
+      ],
+      "contiguous_segments": 5,
+      "max_air_mm": 1.324176447671292,
+      "max_thickness_mm": 3.4045045370946228,
+      "width_percentiles_mm": [
+        0.35,
+        0.5,
+        0.5
+      ],
+      "air_percentiles_mm": [
+        1.1262613166938644,
+        1.2949543055069626,
+        1.3184181348597916
+      ],
+      "continuity": {
+        "consecutive_layers": 5,
+        "layer_breaks": 0,
+        "overlap_ratio_p10_p50_p90": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pairs_overlapping": 4,
+        "pairs": 4
+      },
+      "geometry": {
+        "columns": 9,
+        "air_p10_p50_p90": [
+          1.030280072776764,
+          1.0692357477721253,
+          1.3097806656425408
+        ],
+        "columns_air_fits_1mm_bead": 9,
+        "columns_inside_outer_surface": 9,
+        "infill_clearance_p10_p50_p90": [
+          35.68216577962896,
+          44.812375474605965,
+          53.3665579832175
+        ],
+        "inner_wall_clearance_p10_p50_p90": [
+          0.10152405636581818,
+          0.2967147012237925,
+          0.5333543797945832
+        ],
+        "columns_with_infill_within_1_5mm": 0
+      }
+    }
+  ],
+  "live": {
+    "file": "live_apex_core_orthocad.gcode",
+    "layers": 437,
+    "forefoot_last_layer": 165,
+    "band_layers_stripped": [],
+    "hollow_after_layer_165_mm": 1282.0,
+    "hollow_before_efix_mm": null,
+    "efix_column_agreement": null,
+    "segment_types_after_165": {
+      "Outer wall": 22337,
+      "Inner wall": 14965,
+      "Gap infill": 6554,
+      "Sparse infill": 20636,
+      "Internal solid infill": 38
+    }
+  },
+  "live_channels": [
+    {
+      "layers": [
+        166,
+        415
+      ],
+      "layer_count": 250,
+      "columns": 2887,
+      "width_mm": 721.75,
+      "max_layer_width_mm": 6.0,
+      "x_mm": [
+        98.25,
+        115.25
+      ],
+      "contiguous_segments": 251,
+      "max_air_mm": 6.731387450128185,
+      "max_thickness_mm": 8.81205715131804,
+      "width_percentiles_mm": [
+        1.5,
+        3.0,
+        4.0
+      ],
+      "air_percentiles_mm": [
+        2.166144075451917,
+        2.812197235690679,
+        5.940384251669112
+      ],
+      "continuity": {
+        "consecutive_layers": 250,
+        "layer_breaks": 0,
+        "overlap_ratio_p10_p50_p90": [
+          0.8888888888888888,
+          1.0,
+          1.0
+        ],
+        "pairs_overlapping": 249,
+        "pairs": 249
+      },
+      "geometry": {
+        "columns": 2887,
+        "air_p10_p50_p90": [
+          1.1600105894332629,
+          1.8868619662776513,
+          3.3886896802007733
+        ],
+        "columns_air_fits_1mm_bead": 2887,
+        "columns_inside_outer_surface": 2887,
+        "infill_clearance_p10_p50_p90": [
+          5.112338544551055,
+          8.299719866027038,
+          12.603905638733076
+        ],
+        "inner_wall_clearance_p10_p50_p90": [
+          0.6531667017278538,
+          2.5728221746954305,
+          5.556695978869936
+        ],
+        "columns_with_infill_within_1_5mm": 0
+      }
+    },
+    {
+      "layers": [
+        179,
+        412
+      ],
+      "layer_count": 234,
+      "columns": 2109,
+      "width_mm": 527.25,
+      "max_layer_width_mm": 6.0,
+      "x_mm": [
+        160.75,
+        183.5
+      ],
+      "contiguous_segments": 234,
+      "max_air_mm": 5.037832686880321,
+      "max_thickness_mm": 7.118258229332362,
+      "width_percentiles_mm": [
+        1.25,
+        2.25,
+        3.0
+      ],
+      "air_percentiles_mm": [
+        2.3188224400316875,
+        3.3156313668880006,
+        4.626465924773632
+      ],
+      "continuity": {
+        "consecutive_layers": 234,
+        "layer_breaks": 0,
+        "overlap_ratio_p10_p50_p90": [
+          0.9230769230769231,
+          1.0,
+          1.0
+        ],
+        "pairs_overlapping": 233,
+        "pairs": 233
+      },
+      "geometry": {
+        "columns": 2109,
+        "air_p10_p50_p90": [
+          1.258567938475938,
+          2.2409585468292708,
+          3.6305498957909883
+        ],
+        "columns_air_fits_1mm_bead": 2109,
+        "columns_inside_outer_surface": 2109,
+        "infill_clearance_p10_p50_p90": [
+          5.220831428422643,
+          8.828947457943311,
+          23.718403254127598
+        ],
+        "inner_wall_clearance_p10_p50_p90": [
+          0.8101411443744488,
+          2.6154785323725123,
+          5.371404848460709
+        ],
+        "columns_with_infill_within_1_5mm": 0
+      }
+    },
+    {
+      "layers": [
+        187,
+        190
+      ],
+      "layer_count": 4,
+      "columns": 78,
+      "width_mm": 19.5,
+      "max_layer_width_mm": 7.25,
+      "x_mm": [
+        170.0,
+        177.25
+      ],
+      "contiguous_segments": 4,
+      "max_air_mm": 2.523869286248555,
+      "max_thickness_mm": 4.604769141156755,
+      "width_percentiles_mm": [
+        2.6,
+        5.125,
+        6.95
+      ],
+      "air_percentiles_mm": [
+        2.487406352356779,
+        2.49856059642139,
+        2.517367105318838
+      ],
+      "continuity": {
+        "consecutive_layers": 4,
+        "layer_breaks": 0,
+        "overlap_ratio_p10_p50_p90": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pairs_overlapping": 3,
+        "pairs": 3
+      },
+      "geometry": {
+        "columns": 78,
+        "air_p10_p50_p90": [
+          2.3351809527826752,
+          2.4275653559577446,
+          2.502195349816165
+        ],
+        "columns_air_fits_1mm_bead": 78,
+        "columns_inside_outer_surface": 78,
+        "infill_clearance_p10_p50_p90": [
+          20.904696106254182,
+          23.705647242501307,
+          26.653492376870005
+        ],
+        "inner_wall_clearance_p10_p50_p90": [
+          0.25628395714469643,
+          1.2650164523602836,
+          2.8593770837406263
+        ],
+        "columns_with_infill_within_1_5mm": 0
+      }
+    },
+    {
+      "layers": [
+        330,
+        331
+      ],
+      "layer_count": 2,
+      "columns": 32,
+      "width_mm": 8.0,
+      "max_layer_width_mm": 5.75,
+      "x_mm": [
+        142.75,
+        148.5
+      ],
+      "contiguous_segments": 2,
+      "max_air_mm": 2.532494015988232,
+      "max_thickness_mm": 4.6132352031553445,
+      "width_percentiles_mm": [
+        2.6,
+        4.0,
+        5.4
+      ],
+      "air_percentiles_mm": [
+        2.499464657109929,
+        2.5141443721669523,
+        2.5288240872239762
+      ],
+      "continuity": {
+        "consecutive_layers": 2,
+        "layer_breaks": 0,
+        "overlap_ratio_p10_p50_p90": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pairs_overlapping": 1,
+        "pairs": 1
+      },
+      "geometry": {
+        "columns": 32,
+        "air_p10_p50_p90": [
+          2.4240780071173442,
+          2.4616067200087244,
+          2.526017129924008
+        ],
+        "columns_air_fits_1mm_bead": 32,
+        "columns_inside_outer_surface": 32,
+        "infill_clearance_p10_p50_p90": [
+          8.226839027949895,
+          10.014463294299581,
+          12.2161893037254
+        ],
+        "inner_wall_clearance_p10_p50_p90": [
+          0.22798983609230217,
+          1.028090446576257,
+          2.478253507965687
+        ],
+        "columns_with_infill_within_1_5mm": 0
+      }
+    },
+    {
+      "layers": [
+        393,
+        393
+      ],
+      "layer_count": 1,
+      "columns": 20,
+      "width_mm": 5.0,
+      "max_layer_width_mm": 5.0,
+      "x_mm": [
+        135.75,
+        140.75
+      ],
+      "contiguous_segments": 1,
+      "max_air_mm": 2.488919893796743,
+      "max_thickness_mm": 4.569339147414357,
+      "width_percentiles_mm": [
+        5.0,
+        5.0,
+        5.0
+      ],
+      "air_percentiles_mm": [
+        2.488919893796743,
+        2.488919893796743,
+        2.488919893796743
+      ],
+      "continuity": {
+        "consecutive_layers": 1,
+        "layer_breaks": 0,
+        "overlap_ratio_p10_p50_p90": null,
+        "pairs_overlapping": 0,
+        "pairs": 0
+      },
+      "geometry": {
+        "columns": 20,
+        "air_p10_p50_p90": [
+          2.392131421476844,
+          2.4214735361366206,
+          2.475673468229039
+        ],
+        "columns_air_fits_1mm_bead": 20,
+        "columns_inside_outer_surface": 20,
+        "infill_clearance_p10_p50_p90": [
+          8.812125955296175,
+          10.80808789908197,
+          12.13433739709474
+        ],
+        "inner_wall_clearance_p10_p50_p90": [
+          0.2745923302645493,
+          1.2749225679304552,
+          2.0949294306825754
+        ],
+        "columns_with_infill_within_1_5mm": 0
+      }
+    }
+  ],
+  "gap_infill_lines": {
+    "candidate": 0,
+    "pre29": 0,
+    "live": 409
+  },
+  "cura_reference": {
+    "layers": 538,
+    "x_mm": [
+      93.981,
+      186.006
+    ],
+    "y_mm": [
+      0.0,
+      37.158
+    ],
+    "types": {
+      "WALL-OUTER": 550,
+      "SKIN": 46,
+      "FILL": 532
+    }
+  },
+  "cross_section_layer": 295,
+  "locked_line_width_mm": 1.0
+}
