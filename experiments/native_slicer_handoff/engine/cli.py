@@ -20,6 +20,7 @@ from pathlib import Path
 from gcode import build_gcode
 from meshio import ramp_solid_triangles, read_stl, write_binary_stl
 from slice import slice_mesh
+from metrics import MEDIAN_MIN_MM, emitted_adjacent, required_positive
 from v3_layer_compare import (
     compare_transitions,
     side_travel_hits,
@@ -32,8 +33,7 @@ REPO = ENGINE.parents[2]
 FLOW_RAMP_MAX = 27.50
 ANCHOR_MIN = 0.2290
 ANCHOR_MAX = 0.23081
-GYROID_MEDIAN_MIN = 0.717238
-GYROID_POS_MIN = 0.993770
+GYROID_MEDIAN_MIN = MEDIAN_MIN_MM
 
 
 def _write_ramp(path: Path) -> None:
@@ -51,7 +51,7 @@ def _jsonable_advance(row):
     return out
 
 
-def _summary(report, *, comparison, top_audit, side_audit, delivery_ok: bool) -> dict:
+def _summary(report, *, comparison, top_audit, side_audit, adjacent, delivery_ok: bool) -> dict:
     beaded = [r for r in report["advances"] if r.get("prior_bead")]
 
     def col(name):
@@ -63,7 +63,6 @@ def _summary(report, *, comparison, top_audit, side_audit, delivery_ok: bool) ->
         return {"min": min(values), "max": max(values), "median": sorted(values)[len(values) // 2]}
 
     overlaps = report["anchor_overlaps"]
-    adj = report.get("adjacent_gyroid") or {}
     return {
         "layers": report["layers"],
         "extrusions": report["extrusions"],
@@ -86,12 +85,13 @@ def _summary(report, *, comparison, top_audit, side_audit, delivery_ok: bool) ->
             "max": max(overlaps) if overlaps else None,
             "median": sorted(overlaps)[len(overlaps) // 2] if overlaps else None,
         },
-        "adjacent_gyroid": adj,
+        "adjacent_gyroid": report.get("adjacent_gyroid"),
+        "emitted_adjacent": adjacent,
         "delivery_ok": delivery_ok,
     }
 
 
-def _delivery_ok(report, comparison, top_audit, side_audit) -> tuple[bool, list[str]]:
+def _delivery_ok(report, comparison, top_audit, side_audit, adjacent) -> tuple[bool, list[str]]:
     reasons = []
     overlaps = report["anchor_overlaps"]
     if overlaps:
@@ -99,11 +99,16 @@ def _delivery_ok(report, comparison, top_audit, side_audit) -> tuple[bool, list[
             reasons.append(
                 f"anchor overlap {min(overlaps):.6f}..{max(overlaps):.6f} outside {ANCHOR_MIN}..{ANCHOR_MAX}"
             )
-    adj = report.get("adjacent_gyroid") or {}
-    if adj.get("median_mm", 0) < GYROID_MEDIAN_MIN - 1e-6:
-        reasons.append(f"gyroid median {adj.get('median_mm')} < {GYROID_MEDIAN_MIN}")
-    if adj.get("positive_fraction", 0) < GYROID_POS_MIN - 1e-6:
-        reasons.append(f"gyroid positive fraction {adj.get('positive_fraction')} < {GYROID_POS_MIN}")
+    samples = adjacent.get("samples") or 0
+    positive = adjacent.get("positive") or 0
+    need = required_positive(samples)
+    if samples == 0 or positive < need:
+        reasons.append(
+            f"gyroid positive samples {positive} of {samples} below {need} "
+            f"(baseline 14406/14495 = {14406/14495:.16f})"
+        )
+    if (adjacent.get("median_mm") or 0) < GYROID_MEDIAN_MIN - 1e-9:
+        reasons.append(f"gyroid median {adjacent.get('median_mm')} < {GYROID_MEDIAN_MIN}")
     if report["peak_flow_mm3_s"] > FLOW_RAMP_MAX + 1e-6:
         reasons.append(f"peak flow {report['peak_flow_mm3_s']} > {FLOW_RAMP_MAX}")
     if report.get("rejected_narrow"):
@@ -206,9 +211,17 @@ def main(argv=None) -> int:
     comparison = compare_transitions(text)
     top_audit = top_surface_travel_hits(text, report["plans"])
     side_audit = side_travel_hits(text, report["plans"])
-    delivery_ok, delivery_reasons = _delivery_ok(report, comparison, top_audit, side_audit)
+    adjacent = emitted_adjacent(text)
+    delivery_ok, delivery_reasons = _delivery_ok(
+        report, comparison, top_audit, side_audit, adjacent
+    )
     summary = _summary(
-        report, comparison=comparison, top_audit=top_audit, side_audit=side_audit, delivery_ok=delivery_ok
+        report,
+        comparison=comparison,
+        top_audit=top_audit,
+        side_audit=side_audit,
+        adjacent=adjacent,
+        delivery_ok=delivery_ok,
     )
     summary["sha256"] = digest
     summary["gcode"] = str(gcode_path)

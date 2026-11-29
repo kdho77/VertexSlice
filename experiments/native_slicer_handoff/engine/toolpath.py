@@ -138,27 +138,23 @@ def _leave_loop(moves, seam_x, seam_y, y_bottom):
         _travel(moves, seam_x, seam_y, "low-edge return")
 
 
-def _add_gyroid(moves, polylines, seam_x, seam_y, width):
+def _add_gyroid(moves, polylines, seam_x, seam_y, width, xmin, xmax, ymax):
     if not polylines:
         return
-    # Stay on the centerline when entering and leaving so the travel does not
-    # run out a side. The outer wall is drawn after this, so these travels
-    # are not yet crossing a deposited outer surface.
-    cursor_y = seam_y
-    for chain in polylines:
-        sx, sy = chain[0]
-        if abs(sx - seam_x) > 1e-6 or abs(sy - cursor_y) > 1e-6:
-            if abs(cursor_y - sy) > 1e-6:
-                _travel(moves, seam_x, sy, "gyroid interior approach")
-            if abs(sx - seam_x) > 1e-6:
-                _travel(moves, sx, sy, "gyroid interior approach")
+    from travel_route import order_chains
+
+    planned = order_chains(polylines, seam_x, seam_y, width, xmin, xmax, ymax)
+    for path, chain in planned:
+        cursor = None
+        for x, y in path:
+            if cursor is not None and (abs(x - cursor[0]) > 1e-6 or abs(y - cursor[1]) > 1e-6):
+                comment = "gyroid return to belt center" if chain is None else "gyroid interior approach"
+                _travel(moves, x, y, comment)
+            cursor = (x, y)
+        if chain is None:
+            continue
         for x, y in chain[1:]:
             _extrude(moves, x, y, width, SPEED_INFILL, "gyroid", "gyroid")
-        cursor_y = chain[-1][1]
-        end_x = chain[-1][0]
-        if abs(end_x - seam_x) > 1e-6:
-            _travel(moves, seam_x, cursor_y, "gyroid interior approach")
-    _travel(moves, seam_x, seam_y, "gyroid return to belt center")
 
 
 def plan_rectangle(section, *, ramp_flow: bool) -> LayerPlan:
@@ -235,7 +231,16 @@ def plan_rectangle(section, *, ramp_flow: bool) -> LayerPlan:
         rect = clip_rect(inner, gap)
         if rect[2] - rect[0] > 0.3 and rect[3] - rect[1] > 0.05:
             gyroid_polylines = gyroid_chains(rect, section.c)
-            _add_gyroid(moves, gyroid_polylines, seam_x, seam_y, q5(gyroid_w))
+            _add_gyroid(
+                moves,
+                gyroid_polylines,
+                seam_x,
+                seam_y,
+                q5(gyroid_w),
+                x_left,
+                x_right,
+                y_top,
+            )
         _enter_loop(moves, seam_x, seam_y, inner[1])
         _rect_loop(
             moves, inner[0], inner[2], inner[1], inner[3], seam_x, width, SPEED_WALL, "inner", belt=False

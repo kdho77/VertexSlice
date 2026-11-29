@@ -1,7 +1,8 @@
 """Substitute gyroid. This is not the original coupon equation.
 
-f = sin(kx) cos(ky) + sin(ky) cos(kz) + sin(kz) cos(kx), k = 2π/4.2,
-evaluated at part coordinates (x, y_along, z_height). The phase is the
+f = sin(kx) cos(ky) + sin(ky) cos(kz) + sin(kz) cos(kx),
+k = (2π/4.2) / PERIOD_SCALE. PERIOD_SCALE is 1.05, so the repeat is 4.41 mm.
+Evaluated at part coordinates (x, y_along, z_height). The phase is the
 point's own height. It is not a layer index applied at a fixed height.
 """
 
@@ -176,12 +177,25 @@ def clip_rect(inner, gap):
     return (xmin + gap, ymin + gap, xmax - gap, ymax - gap)
 
 
-def gyroid_chains(rect, machine_z, step=0.25, k=GYROID_K):
+# Density knobs. The substitute period is not the original gyroid.
+# PERIOD_SCALE > 1 lengthens the repeat. LEVEL shifts the isosurface off zero.
+# 1.05 is the largest 0.01 step that still clears the adjacent median floor
+# (0.717238 mm) and the exact positive-sample floor. 1.06 misses that floor
+# by one sample. Longer repeats move volume further toward V3 and miss the median.
+PERIOD_SCALE = 1.05
+LEVEL = 0.0
+
+
+def gyroid_chains(rect, machine_z, step=0.25, k=None, level=None):
     """Polylines of the substitute gyroid inside `rect` (xmin, ymin, xmax, ymax).
 
     Each returned chain touches the rectangle boundary, which is the anchor
     curve one bead-overlap inside the inner wall.
     """
+    if k is None:
+        k = GYROID_K / PERIOD_SCALE
+    if level is None:
+        level = LEVEL
     xmin, ymin, xmax, ymax = rect
     if xmax - xmin < 0.2 or ymax - ymin < 0.05:
         return []
@@ -197,6 +211,7 @@ def gyroid_chains(rect, machine_z, step=0.25, k=GYROID_K):
         np.sin(k * x) * np.cos(k * y)
         + np.sin(k * y) * np.cos(k * z)
         + np.sin(k * z) * np.cos(k * x)
+        - level
     )
     segments = marching_squares(xs, ys, values)
     chains = []

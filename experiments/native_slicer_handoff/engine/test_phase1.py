@@ -194,9 +194,15 @@ class Phase1Test(unittest.TestCase):
         overlaps = self.report["anchor_overlaps"]
         self.assertGreater(len(overlaps), 100)
         self.assertTrue(all(abs(v - 0.230) <= 0.02 for v in overlaps))
-        adj = self.report["adjacent_gyroid"]
-        self.assertGreaterEqual(adj["median_mm"], 0.717238)
-        self.assertGreaterEqual(adj["positive_fraction"], 0.993770)
+        from metrics import BASE_FRACTION, emitted_adjacent, required_positive
+
+        emitted = emitted_adjacent(self.text)
+        self.assertGreaterEqual(emitted["positive"], required_positive(emitted["samples"]))
+        self.assertGreaterEqual(emitted["fraction"], BASE_FRACTION)
+        self.assertGreaterEqual(emitted["median_mm"], 0.717238)
+        self.assertEqual(required_positive(14495), 14406)
+        self.assertLess(14405, required_positive(14495))
+        self.assertLess(14405 / 14495, BASE_FRACTION)
         overlaps = self.report["anchor_overlaps"]
         self.assertGreaterEqual(min(overlaps), 0.2290)
         self.assertLessEqual(max(overlaps), 0.23081)
@@ -260,10 +266,65 @@ class Phase1Test(unittest.TestCase):
             cmd = [sys.executable, str(ENGINE / "cli.py"), "slice", "--stl", str(stl), "--gcode"]
             r1 = subprocess.run(cmd + [str(g1)], check=False, capture_output=True, text=True)
             r2 = subprocess.run(cmd + [str(g2)], check=False, capture_output=True, text=True)
-            self.assertEqual(r1.returncode, 0)
-            self.assertEqual(r2.returncode, 0)
+            self.assertEqual(r1.returncode, 0, r1.stdout[-2000:] + r1.stderr[-500:])
+            self.assertEqual(r2.returncode, 0, r2.stdout[-2000:] + r2.stderr[-500:])
             self.assertEqual(g1.read_bytes(), g2.read_bytes())
             self.assertEqual(hashlib.sha256(g1.read_bytes()).hexdigest(), hashlib.sha256(self.text.encode()).hexdigest())
+
+    def test_travel_router_does_not_cross_outer_surface(self):
+        from travel_route import crosses_top_or_side
+
+        self.assertTrue(crosses_top_or_side(0, 1, 10, 5, 0, 10, 3))
+        self.assertFalse(crosses_top_or_side(1, 1, 2, 1.2, 0, 10, 3))
+        plans = {p.index: p for p in self.report["plans"]}
+        layer = 0
+        x = y = None
+        feature = None
+        for line in self.text.splitlines():
+            if line.startswith(";LAYER_CHANGE"):
+                layer += 1
+                feature = None
+                continue
+            if line.startswith(";TYPE:"):
+                feature = line.split(":", 1)[1].strip()
+                continue
+            if feature != "Sparse infill":
+                continue
+            cmd = line.split(";")[0].strip()
+            if not cmd.startswith("G1"):
+                continue
+            axes = {
+                m.group(1): float(m.group(2))
+                for m in re.finditer(r"([XYE])(-?(?:\d+\.?\d*|\.\d+))", cmd)
+            }
+            if x is None:
+                x, y = axes.get("X", x), axes.get("Y", y)
+                continue
+            x1, y1 = axes.get("X", x), axes.get("Y", y)
+            if (axes.get("E") or 0) <= 0.01 and "gyroid" in line:
+                plan = plans[layer]
+                self.assertFalse(
+                    crosses_top_or_side(x, y, x1, y1, plan.outer_xmin, plan.outer_xmax, plan.outer_top_y)
+                )
+            x, y = x1, y1
+
+    def test_native_validation_does_not_pass_on_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cand.gcode"
+            path.write_text(self.text, encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(ENGINE / "native_validate.py"), str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("NATIVE VALIDATION", proc.stdout)
+        self.assertIn("does not treat SLICER-SKIP as a pass", proc.stdout)
+        self.assertIn("R3 CONFLICT", proc.stdout)
+        self.assertIn("R3-NO-Z-ONLY", proc.stdout)
+        self.assertNotIn("Safe to print", proc.stdout)
+        self.assertNotIn("0.993770", proc.stdout)
 
 
 if __name__ == "__main__":
