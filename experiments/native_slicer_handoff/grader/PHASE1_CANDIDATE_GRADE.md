@@ -1,6 +1,8 @@
 # Phase 1 candidate grade
 
-Independent validation of this file: **FAIL**.
+**Method note (t2916u):** This report used the earlier **absolute** clearance accept rule. The grader now uses **`V3_BASELINE.md`**: V3 is the empirical baseline, clearance is **additional risk versus V3** (unverified model), and forced **R3 is documented in `R3_HISTORY.md`** and is not disabled. Re-read the rows below under that method; manufacturing gyroid improvement and the eight top hits / coordinated lifts remain **additional risk**. Nothing here authorizes printing.
+
+Independent validation of this file: **FAIL** (under either method).
 
 The candidate is not authorized to print. This grade does not authorize Phase 2, a merge, a deploy, or a printer run.
 
