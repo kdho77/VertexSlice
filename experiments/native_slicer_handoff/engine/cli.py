@@ -91,7 +91,7 @@ def _summary(report, *, comparison, top_audit, side_audit, adjacent, delivery_ok
     }
 
 
-def _delivery_ok(report, comparison, top_audit, side_audit, adjacent) -> tuple[bool, list[str]]:
+def _delivery_ok(report, comparison, top_audit, side_audit, adjacent, standard="travel") -> tuple[bool, list[str]]:
     reasons = []
     overlaps = report["anchor_overlaps"]
     if overlaps:
@@ -99,16 +99,19 @@ def _delivery_ok(report, comparison, top_audit, side_audit, adjacent) -> tuple[b
             reasons.append(
                 f"anchor overlap {min(overlaps):.6f}..{max(overlaps):.6f} outside {ANCHOR_MIN}..{ANCHOR_MAX}"
             )
-    samples = adjacent.get("samples") or 0
-    positive = adjacent.get("positive") or 0
-    need = required_positive(samples)
-    if samples == 0 or positive < need:
-        reasons.append(
-            f"gyroid positive samples {positive} of {samples} below {need} "
-            f"(baseline 14406/14495 = {14406/14495:.16f})"
-        )
-    if (adjacent.get("median_mm") or 0) < GYROID_MEDIAN_MIN - 1e-9:
-        reasons.append(f"gyroid median {adjacent.get('median_mm')} < {GYROID_MEDIAN_MIN}")
+    # The exact 14406/14495 lock and the 0.717238 mm median are the travel-only
+    # standard. The density file is graded against V3, not against that lock.
+    if standard == "travel":
+        samples = adjacent.get("samples") or 0
+        positive = adjacent.get("positive") or 0
+        need = required_positive(samples)
+        if samples == 0 or positive < need:
+            reasons.append(
+                f"gyroid positive samples {positive} of {samples} below {need} "
+                f"(baseline 14406/14495 = {14406/14495:.16f})"
+            )
+        if (adjacent.get("median_mm") or 0) < GYROID_MEDIAN_MIN - 1e-9:
+            reasons.append(f"gyroid median {adjacent.get('median_mm')} < {GYROID_MEDIAN_MIN}")
     if report["peak_flow_mm3_s"] > FLOW_RAMP_MAX + 1e-6:
         reasons.append(f"peak flow {report['peak_flow_mm3_s']} > {FLOW_RAMP_MAX}")
     if report.get("rejected_narrow"):
@@ -194,6 +197,12 @@ def main(argv=None) -> int:
         action="store_true",
         help="enforce only the 35 mm^3/s ceiling",
     )
+    sl.add_argument(
+        "--standard",
+        choices=("travel", "density"),
+        default="travel",
+        help="travel keeps the exact 14406/14495 lock; density does not",
+    )
     args = parser.parse_args(argv)
 
     if args.cmd == "write-ramp":
@@ -213,7 +222,7 @@ def main(argv=None) -> int:
     side_audit = side_travel_hits(text, report["plans"])
     adjacent = emitted_adjacent(text)
     delivery_ok, delivery_reasons = _delivery_ok(
-        report, comparison, top_audit, side_audit, adjacent
+        report, comparison, top_audit, side_audit, adjacent, standard=args.standard
     )
     summary = _summary(
         report,

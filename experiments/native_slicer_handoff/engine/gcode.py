@@ -106,14 +106,17 @@ def _type_name(feature):
 
 
 def _header() -> list:
+    from gyroid import PERIOD_SCALE
+
+    period = 4.2 * PERIOD_SCALE
     return [
         "; EXPERIMENTAL CANDIDATE — UNAUTHORIZED FOR PRINTER EXECUTION",
         "; Phase 1 native slicer. Do not print. Do not upload. Not production.",
         "; ApexCore 95A, 1.00 mm nozzle, 1.75 mm filament, 225 C, pressure advance 0.05",
         "; physical layer height 0.46 mm. Belt map applied once: X=x+140, Y=sqrt(2)*z, Z=y+z",
         "; in-plane length is sqrt(dX^2+dY^2). Wide-bead area is not used below 0.46 mm.",
-        "; substitute gyroid sin(kx)cos(ky)+sin(ky)cos(kz)+sin(kz)cos(kx), k=2*pi/4.41",
-        "; The substitute is not the original gyroid. Period 4.41 mm is 4.2*1.05, not a 26% claim.",
+        f"; substitute gyroid sin(kx)cos(ky)+sin(ky)cos(kz)+sin(kz)cos(kx), k=2*pi/{period:.4f}",
+        f"; The substitute is not the original gyroid. Period {period:.4f} mm is not a 26% claim.",
         "; A ramp slice is not an insole.",
         "; Layer change matches the physically printed V3 belt advance: G1 Z at the belt-center seam.",
         "; Disk clearance is risk information versus V3 only. It is not an acceptance criterion.",
@@ -313,8 +316,11 @@ def build_gcode(sections, *, ramp_flow: bool = True) -> tuple[str, dict]:
         if prev is not None:
             out.goto(e=q5(RETRACT_MM), speed=RETRACT_SPEED)
         if plan.kind == "sparse" and plan.gyroid_polylines:
-            out.add("; CUSTOM_GYROID substitute zero isosurface; period 4.41 mm; not a 26% claim")
-            out.add("; gyroid phase is the point height k*z, k=2*pi/4.41, not a fixed-height layer index")
+            from gyroid import PERIOD_SCALE
+
+            period = 4.2 * PERIOD_SCALE
+            out.add(f"; CUSTOM_GYROID substitute zero isosurface; period {period:.4f} mm; not a 26% claim")
+            out.add(f"; gyroid phase is the point height k*z, k=2*pi/{period:.4f}, not a fixed-height layer index")
         for move in plan.moves:
             if move.feature == "travel":
                 # Gyroid travels are interior motion, not the belt advance. Mark

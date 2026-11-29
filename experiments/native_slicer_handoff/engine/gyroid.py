@@ -1,7 +1,7 @@
 """Substitute gyroid. This is not the original coupon equation.
 
 f = sin(kx) cos(ky) + sin(ky) cos(kz) + sin(kz) cos(kx),
-k = (2π/4.2) / PERIOD_SCALE. PERIOD_SCALE is 1.05, so the repeat is 4.41 mm.
+k = (2π/4.2) / PERIOD_SCALE. PERIOD_SCALE is 1 for the travel-only geometry.
 Evaluated at part coordinates (x, y_along, z_height). The phase is the
 point's own height. It is not a layer index applied at a fixed height.
 """
@@ -178,11 +178,10 @@ def clip_rect(inner, gap):
 
 
 # Density knobs. The substitute period is not the original gyroid.
-# PERIOD_SCALE > 1 lengthens the repeat. LEVEL shifts the isosurface off zero.
-# 1.05 is the largest 0.01 step that still clears the adjacent median floor
-# (0.717238 mm) and the exact positive-sample floor. 1.06 misses that floor
-# by one sample. Longer repeats move volume further toward V3 and miss the median.
-PERIOD_SCALE = 1.05
+# PERIOD_SCALE 1 keeps the travel-only geometry (the c5c38f86 extrusions).
+# A density build sets PERIOD_SCALE for that process only, against V3 volume.
+# LEVEL shifts the isosurface off zero. The 99.385995% lock is not a density floor.
+PERIOD_SCALE = 1.0
 LEVEL = 0.0
 
 

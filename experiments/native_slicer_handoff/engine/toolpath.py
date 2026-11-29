@@ -138,12 +138,12 @@ def _leave_loop(moves, seam_x, seam_y, y_bottom):
         _travel(moves, seam_x, seam_y, "low-edge return")
 
 
-def _add_gyroid(moves, polylines, seam_x, seam_y, width, xmin, xmax, ymax):
+def _add_gyroid(moves, polylines, seam_x, seam_y, width, xmin, xmax, ymax, inner=None):
     if not polylines:
         return
     from travel_route import order_chains
 
-    planned = order_chains(polylines, seam_x, seam_y, width, xmin, xmax, ymax)
+    planned = order_chains(polylines, seam_x, seam_y, width, xmin, xmax, ymax, inner)
     for path, chain in planned:
         cursor = None
         for x, y in path:
@@ -240,6 +240,7 @@ def plan_rectangle(section, *, ramp_flow: bool) -> LayerPlan:
                 x_left,
                 x_right,
                 y_top,
+                inner,
             )
         _enter_loop(moves, seam_x, seam_y, inner[1])
         _rect_loop(

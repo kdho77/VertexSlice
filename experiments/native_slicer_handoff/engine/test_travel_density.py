@@ -16,6 +16,7 @@ from metrics import (
     same_layer_interior_contact,
     sparse_chain_count,
 )
+from avoid_walls import path_crossing_count, route_avoiding_walls, wall_hits
 from travel_route import crosses_top_or_side, interior_contact_length, order_chains
 
 
@@ -47,14 +48,17 @@ class TravelRouterTest(unittest.TestCase):
         self.assertGreater(interior_contact_length(10.0, 2.0, 10.0, 4.0, beads), 0.05)
         self.assertEqual(interior_contact_length(0.0, 6.0, 4.0, 6.0, beads), 0.0)
 
-    def test_side_crossing_uses_the_belt(self):
+    def test_side_crossing_walks_the_wall(self):
+        from avoid_walls import path_crossing_count
+
         chains = [[(5.0, 2.0), (8.0, 2.0)]]
+        outer = [(0.0, 0.09), (10.0, 0.09), (10.0, 4.0), (0.0, 4.0)]
         planned = order_chains(chains, 16.0, 0.09, 0.7, 0.0, 10.0, 4.0)
         path = planned[0][0]
         self.assertGreater(len(path), 2)
         self.assertEqual(path[0], (16.0, 0.09))
-        self.assertIn((8.0, 0.09), path)
         self.assertEqual(path[-1], (8.0, 2.0))
+        self.assertEqual(path_crossing_count(path, [outer]), 0)
 
 
 class DensityAndPrecisionTest(unittest.TestCase):
@@ -76,6 +80,23 @@ class DensityAndPrecisionTest(unittest.TestCase):
         self.assertAlmostEqual(row["volume_mm3"], 10.0 * bead_area(1.0), places=6)
         self.assertAlmostEqual(account["travel_mm"], 5.0, places=6)
         self.assertGreater(account["move_time_s"], 0.0)
+
+    def test_chord_inside_the_outline_still_fails_if_it_cuts_a_wall(self):
+        # A notch. Both ends are inside the outline. The straight chord cuts the notch.
+        ring = [(0, 0), (10, 0), (10, 4), (6, 4), (6, 1), (4, 1), (4, 4), (0, 4)]
+        start, end = (1, 2), (9, 2)
+        self.assertGreater(len(wall_hits(start, end, [ring])), 0)
+        path = route_avoiding_walls(start, end, [ring])
+        self.assertEqual(path_crossing_count(path, [ring]), 0)
+        self.assertEqual(path[0], start)
+        self.assertEqual(path[-1], end)
+        self.assertGreater(len(path), 2)
+
+    def test_exact_lock_is_not_the_rounded_cutoff(self):
+        root = Path(__file__).resolve().parent
+        for name in ("cli.py", "metrics.py", "gyroid.py"):
+            text = (root / name).read_text(encoding="utf-8")
+            self.assertNotIn("GYROID_POS_MIN", text)
 
     def test_cutoff_is_the_exact_baseline(self):
         self.assertEqual(required_positive(14495), 14406)

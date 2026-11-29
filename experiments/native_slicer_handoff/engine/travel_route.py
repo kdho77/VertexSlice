@@ -88,13 +88,41 @@ def _belt_via(cursor, start, seam_y):
     return points
 
 
-def order_chains(chains, seam_x, seam_y, width, xmin, xmax, ymax):
-    """Deterministic clearance-aware order.
+def _rect_ring(xmin, ymin, xmax, ymax):
+    return [(xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)]
+
+
+def _wall_rings(seam_y, xmin, xmax, ymax, inner):
+    rings = []
+    if None not in (xmin, xmax, ymax):
+        rings.append(_rect_ring(xmin, seam_y, xmax, ymax))
+    if inner is not None:
+        ix0, iy0, ix1, iy1 = inner
+        rings.append(_rect_ring(ix0, iy0, ix1, iy1))
+    return rings
+
+
+def _contained_connector(start, end, rings):
+    """Avoid crossing walls. A clear chord stays straight. A crossing chord walks the wall."""
+    from avoid_walls import route_avoiding_walls
+
+    if not rings:
+        return [start, end] if start != end else [start]
+    return route_avoiding_walls(start, end, rings)
+
+
+def order_chains(chains, seam_x, seam_y, width, xmin, xmax, ymax, inner=None):
+    """Deterministic chain order. Connectors use Avoid crossing walls.
 
     Returns a list of (connector, chain). `connector` is the polyline from the
     previous nozzle position to the chain start, including both ends. A chain
     may be reversed. That does not change the deposited segments.
+
+    The rectangle top-or-side test is not the travel rule. Every connector is
+    the straight chord only when that entire chord misses the outer and inner
+    walls. Otherwise it is the shorter inward boundary walk, with no detour cap.
     """
+    rings = _wall_rings(seam_y, xmin, xmax, ymax, inner)
     remaining = [(i, list(chain)) for i, chain in enumerate(chains)]
     cursor = (seam_x, seam_y)
     beads = []
@@ -152,21 +180,15 @@ def order_chains(chains, seam_x, seam_y, width, xmin, xmax, ymax):
             path = [cursor, start] if cursor != start else [cursor]
             best = ((0, 0, 0, index, rev), pos, seq, path)
         _, pos, seq, path = best
+        # Chain choice can use a short list. The emitted connector cannot.
+        # A direct hop that misses the open top can still cut the inner wall.
+        start = seq[0]
+        path = _contained_connector(cursor, start, rings)
         remaining.pop(pos)
         planned.append((path, seq))
         _deposit(seq, width, beads)
         cursor = seq[-1]
-    straight = [cursor, (seam_x, seam_y)]
-    via = _belt_via(cursor, (seam_x, seam_y), seam_y)
-    def worst(path):
-        score = 0.0
-        for a, b in zip(path, path[1:]):
-            if crosses_top_or_side(a[0], a[1], b[0], b[1], xmin, xmax, ymax):
-                return 1e9
-            score = max(score, interior_contact_length(a[0], a[1], b[0], b[1], beads))
-        return score
-    back = via if worst(via) < worst(straight) else straight
-    planned.append((back, None))
+    planned.append((_contained_connector(cursor, (seam_x, seam_y), rings), None))
     return planned
 
 
