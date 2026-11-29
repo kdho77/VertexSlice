@@ -1,81 +1,60 @@
-# Phase 1 rule-compliance report (Cap 2/3 — V3 layer advance)
+# Phase 1 rule-compliance report (Cap 3/3)
 
-Candidate G-code remains **experimental and unauthorized for printer execution**. This cap replaces the Y-lift layer advance with the physically printed V3 `G1 Z` advance. Disk clearance is reported as risk information only. Phase 2 is not authorized.
+Candidate G-code remains experimental and unauthorized for printer execution. This cap changes gyroid travel order, records measured infill density against the approved V3 ramp, corrects the gyroid positive-sample cutoff, and adds a native validation entry. It does not start general-purpose insole slicing.
 
-## Evidence
+## Hard prohibition
 
-| Check | Command | Result |
-|---|---|---|
-| Unit tests | `python3 experiments/native_slicer_handoff/engine/test_phase1.py` | 11 tests OK |
-| Slice (cold ×2) | `python3 experiments/native_slicer_handoff/engine/cli.py slice --stl experiments/native_slicer_handoff/phase1/ramp_solid.stl --gcode experiments/native_slicer_handoff/phase1/ramp_candidate.gcode --report experiments/native_slicer_handoff/phase1/clearance_report.json --clearance-md experiments/native_slicer_handoff/phase1/PHASE1_CLEARANCE.md --layer-compare-md experiments/native_slicer_handoff/phase1/LAYER_TRANSITIONS_VS_V3.md` | slicer exit **0** both runs; SHA-256 `36553dc98c0665c9ec229eba8a730d6049fe1fa88ba7e30c1a094faf1c4dc07f`; `cmp` byte-identical |
-| Production gate CLI | `python3 validation/belt_gcode_gate.py experiments/native_slicer_handoff/phase1/ramp_candidate.gcode` (no `--upload`) | process exit **0**, `SLICER-SKIP` — not a pass and not permission to print |
-| `belt_gcode_gate.py` SHA-256 | read-only | `a7e0a5e9c3763b14ec26ff5da4289f313dd7654f8f835763586f44379e1bc995` unchanged |
-| V3 reference SHA-256 | read-only | `3425054763c89875b60770da70ac0e2c704153c1aa58c7520adf7e8aee562afa` unchanged |
-| Prior candidate (38f59a1a) | SHA-256 `ded7b7f3…` | superseded by this file |
+Kendon t2923u, followed on this run: "You may not change the outer surface, the bottom-center seam, layer-change placement, or surface quality. Never put seams or layer changes on the top surface or the sides. Never add a travel that crosses the intended top or a side. V3 layer transitions stay bare G1 Z… F600 at machine (140.000, 0.090), 146 layers, same Z sequence. Wall geometry, layer height 0.46 mm, temperatures, extrusion parameters, and speeds stay unchanged. Top-surface travel hits must be 0. Side hits must be 0."
 
-## Kendon t2916u direction (Cap 2/3)
+The outer surface, the bottom-center seam, layer-change placement, and surface quality were not changed. Seams and layer changes are not on the top or the sides. Gyroid travels are rejected when they properly cross the open top or a side. The final file has 146 bare `G1 Z… F600` advances, first `G1 Z0.651 F600`, last `G1 Z94.979 F600`, at machine (140.000, 0.090). 145/145 beaded advances match V3. Top-surface pre-wall travel hits are 0. Side pre-wall hits are 0. The top/side method is the one in `engine/v3_layer_compare.py` (travels after `;LAYER_CHANGE` and before the first `;TYPE:`). That is the method that counted the 8 top hits on commit 38f59a1a.
 
-> Use V3 as the empirical manufacturing baseline. … The clearance model is useful for identifying potential risks, but it should not become an absolute acceptance criterion until its predictions have been validated against actual printer behavior.
+## What was not edited
 
-**PASS.** Layer advance now matches V3. Clearance is in `PHASE1_CLEARANCE.md` as risk-versus-V3 only. Slicer exit is no longer tied to disk clearance.
+- `validation/belt_gcode_gate.py` was not edited. Its SHA-256 is still `a7e0a5e9c3763b14ec26ff5da4289f313dd7654f8f835763586f44379e1bc995`.
+- `experiments/native_slicer_handoff/references/approved_ramp_v3.gcode` was not edited. Its SHA-256 is still `3425054763c89875b60770da70ac0e2c704153c1aa58c7520adf7e8aee562afa`.
+- Nothing under `experiments/native_slicer_handoff/grader/` was edited.
+- Item 6 was not implemented. Rectangle-only planning was not replaced. No anatomical insole STL slicing was added. The ramp was not hardcoded into a general-purpose engine.
+- This run did not print, merge, deploy, or upload. The header remains `EXPERIMENTAL CANDIDATE — UNAUTHORIZED FOR PRINTER EXECUTION`. The native entry says `NOT AUTHORIZED FOR PRINTER EXECUTION`.
 
-> Do not silently disable R3.
+## Precision correction
 
-**PASS.** `validation/belt_gcode_gate.py` was not edited. R3 was not disabled. We did not add X or Y on the Z advance to satisfy R3.
+`GYROID_POS_MIN = 0.993770` was removed from `engine/cli.py`. That lowered cutoff is not the requirement. The replacement is the independent sample set: every other emitted sparse segment, which measures exactly 14406 of 14495 (fraction 0.9938599517074853) on the c5c38f86 candidate. A file passes only when its positive count is at least `ceil(n × 14406/14495 − 1e-9)` and the median is at least 0.717238 mm. There is no 1e-6 slop that would accept 14405 of 14495. This is a precision correction, not a reduced manufacturing requirement. The grader was not edited.
 
-> Remove the eight top-surface travels from the Y-lift.
+On the final file the same metric is 13173 of 13250 (fraction 0.994189), median 0.720257 mm. The sample count changed because the period changed. The required positive count for 13250 samples is 13169.
 
-**PASS.** Pre-wall top-surface travel hits **0** (was 8 on layers 2–5 at commit 38f59a1a). Side pre-wall hits **0**. Method: `engine/v3_layer_compare.py`, travels after `;LAYER_CHANGE` and before the first `;TYPE:` versus each layer’s intended outer top edge (`LAYER_TRANSITIONS_VS_V3.md`).
+## Native validation
 
-> REPLACE … with V3's exact printed layer advance … G1 Z{z} F600 with no X and no Y on that command.
+Entry point: `experiments/native_slicer_handoff/engine/native_validate.py`. It parses the file and runs the production rule functions. It does not set the slicer identity to OrcaSlicer. Production `detect_slicer` on this header is `unknown`, so `python3 validation/belt_gcode_gate.py` still exits 0 with SLICER-SKIP. That skip is not a pass, and this entry does not treat it as one.
 
-**PASS.** 145 / 145 beaded advances match V3 command sequences (`v3_exact_beaded_matches`: 145, `v3_transition_differences`: 0). Example layer 2: retract, `G1 Z1.301 F600`, unretract at the belt-center seam. No residual Y lift on any layer. Sideways chord not emitted.
+```
+python3 experiments/native_slicer_handoff/engine/native_validate.py experiments/native_slicer_handoff/phase1/ramp_candidate.gcode
+```
 
-## Manufacturing preservation
+Exit code 1.
 
-| Metric | Threshold | Measured | |
-|---|---:|---:|---|
-| Wall / gyroid anchor overlap | 0.230 ± 0.020 mm (±0.02) | min 0.229000, median 0.230000, max 0.230000 | PASS |
-| Gyroid adjacent median | ≥ 0.717238 mm | 0.717372 | PASS |
-| Gyroid adjacent connectivity | ≥ 0.993770 (≥ V3 96.74%) | 0.993779 | PASS |
-| Peak ramp flow | ≤ 27.50 mm³/s | 27.4615 | PASS |
-| Layers / Z step | 146, round(i·√2·0.46, 3) | unchanged schedule | PASS |
-| Outer seam | (140.000, 0.090) start/end | `test_seams_flow_and_efix` | PASS |
-| Substitute gyroid | unchanged equation | yes | PASS |
+R3 conflict, labeled comparison, not clearance and not a pass: forced R3-NO-Z-ONLY fails the same bare-Z advance on this file (145 Z-only, first `G1 Z1.301 F600` at line 57) and on V3 (145 Z-only, first `G1 Z1.301 F600` at line 59). R3 was not disabled. No X or Y word was added to the Z move. The production CLI behavior is unchanged.
 
-## Gate reporting (honest)
+## Density and travel
 
-**Production CLI** (`validate()`, slicer detected `unknown`):
+Deposited gyroid geometry was changed. The travel-only file keeps the c5c38f86 extrusions and only changes non-extruding moves. Its sparse volume is 5312.596 mm³ against V3's 2338.412 mm³, so the 4.2 mm period is not equivalent to V3. The final file uses period 4.41 mm (`PERIOD_SCALE` 1.05). Sparse volume is 5005.769 mm³. Scales of 1.06 and above miss the median floor or the exact positive count. The remainder of the gap was not closed, because closing it would miss those floors or would require changing walls, the seam, speeds, or the layer advances. The substitute is not called the original gyroid.
 
-- `OK SLICER-SKIP` — OBP belt checks apply to OrcaSlicer only. **Not a pass. Not permission to print.**
+Interior travel contact on the final file is 2852 travels, longest 7.581 mm. The longest is within V3's 11.892 mm. The count is not within V3's 1197. Details, the density table, and both SHA-256 values are in `phase1/GYROID_TRAVEL_AND_DENSITY.md`.
 
-**Forced read-only rules** (`slicer = orcaslicer`, `parse()`, check methods only):
+## Cold runs of the shipped file
 
-| File | R3 | R7 | R11 | R8 |
-|---|---|---|---|---|
-| `phase1/ramp_candidate.gcode` | **FAIL** (145 Z-only, first line 56 `G1 Z1.301 F600`) | OK [0.090, 0.090] mm | OK | WARN avg step 0.651 mm |
-| `references/approved_ramp_v3.gcode` | **FAIL** (145 Z-only, first line 59) | OK [0.090, 0.090] mm | OK | WARN avg step 0.651 mm |
+```
+python3 experiments/native_slicer_handoff/engine/cli.py slice --stl experiments/native_slicer_handoff/phase1/ramp_solid.stl --gcode /tmp/final_a.gcode --report /tmp/final_report.json --clearance-md /tmp/PHASE1_CLEARANCE.md --layer-compare-md /tmp/LAYER_TRANSITIONS_VS_V3.md
+python3 experiments/native_slicer_handoff/engine/cli.py slice --stl experiments/native_slicer_handoff/phase1/ramp_solid.stl --gcode /tmp/final_b.gcode
+```
 
-R3 failure matches V3’s printed advance. R3 was not edited or relaxed. A separate agent is documenting whether R3’s stated purpose applies to that V3 behavior.
+Both exited 0. Both SHA-256 values were `7ee9d841212659aead4502b87f9504c1ad3701759be0d3b75b2b4207cc286b9c`. The two files were byte-identical. That digest is `phase1/ramp_candidate.gcode`.
 
-## Prohibitions (this cap)
+`phase1/ramp_candidate_travel_only.gcode` is the earlier period-4.2 travel-only slice, SHA-256 `fb3ca1b4c8813ffd8fe121c155d7d5ca8cb2e7467adf1d0bca04b6e0bda455f9`.
 
-- **PASS** — No nozzle measurements. Disk model not “corrected.” No new advance trajectory. No token XY on Z moves. No edit to gate, V3 file, Orca, server, Railway, or `grader/`.
-- **PASS** — Did not change outer surface, wall/gyroid/solid infill geometry, seam placement of extruded loops, E values on walls, or the ramp STL. Only layer-advance emit and reporting changed.
-- **PASS** — Did not print, merge, deploy, or `--upload`. Header still `EXPERIMENTAL CANDIDATE — UNAUTHORIZED FOR PRINTER EXECUTION`; no “authorized” wording.
-- **PASS** — Layer changes stay at belt-center seam `(140.000, 0.090)`, not on the top or a side. No seam on top/side of candidate loops.
-
-## Exit status (two executables)
+## Exit status
 
 | Executable | Exit | Meaning |
 |---|---:|---|
-| Phase 1 slicer `cli.py slice` | **0** | Delivery OK: V3 advances, zero top/side pre-wall hits, manufacturing thresholds, determinism |
-| `validation/belt_gcode_gate.py` on candidate | **0** | `SLICER-SKIP` only — not manufacturing approval |
-
-## Artifacts
-
-- `phase1/ramp_candidate.gcode` — `36553dc98c0665c9ec229eba8a730d6049fe1fa88ba7e30c1a094faf1c4dc07f`
-- `phase1/LAYER_TRANSITIONS_VS_V3.md` — per-advance table, 145/145 exact
-- `phase1/PHASE1_CLEARANCE.md` — disk risk vs V3, not acceptance
-
-**STOP.** Phase 2 not requested. File prepared for independent grader only, not for print authorization.
+| `engine/cli.py slice` on the shipped candidate | 0 | Delivery floors, V3 advances, zero top and side pre-wall hits |
+| `engine/native_validate.py` on that file | 1 | Rules ran. R3 failed. SLICER-SKIP was not a pass |
+| `validation/belt_gcode_gate.py` on that file | 0 | SLICER-SKIP only. Not manufacturing approval |
