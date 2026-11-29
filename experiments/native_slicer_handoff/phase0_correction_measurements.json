@@ -1,0 +1,1876 @@
+{
+  "hashes": {
+    "public_ramp": "3425054763c89875b60770da70ac0e2c704153c1aa58c7520adf7e8aee562afa",
+    "extracted_v3": "7e2c14fab60ffc1e4c8213fa89a2fee3f204ea7ba14da446c7137cf452b4bbf9",
+    "original_pre_redaction_not_in_repo": "5ded7340959c5307434880d9d504e5c1b1413803c53ecba9779e502d3777c3ab"
+  },
+  "command_equivalence": {
+    "public_n": 17605,
+    "extracted_n": 17605,
+    "identical": true,
+    "first_mismatch": null
+  },
+  "length": {
+    "layers": 146,
+    "machine_X_face_span_mm": 36.00099,
+    "machine_X_face_min": 121.999505,
+    "machine_X_face_max": 158.000495,
+    "machine_X_face_span_max_abs_deviation_from_36": 0.0009900000000016007,
+    "machine_Z_first": 0.651,
+    "machine_Z_last": 94.979,
+    "machine_Z_span": 94.328,
+    "belt_edge_y_along_first": 0.5873603896932107,
+    "belt_edge_y_along_last": 94.9153603896932,
+    "belt_edge_height_mm": 0.06363961030678927,
+    "part_station_first": 0.00046176130837627394,
+    "part_station_last": 84.9812172208034,
+    "part_thickness_first": 0.6505382386916237,
+    "part_thickness_last": 9.997782779196594,
+    "fitted_slope_mm_per_mm": 0.09999974187095037,
+    "fitted_intercept_mm": 1.4999945809246693,
+    "max_abs_error_vs_1_5_plus_0_1_station": 0.00042372711572058464,
+    "slope_mm_thickness_per_10_mm_travel": 0.9999974187095038,
+    "spec_slope_length_mm": 85.0,
+    "max_abs_thickness_vs_comment": 0.0007775002644763163,
+    "max_abs_station_vs_comment": 0.0011943315196987214,
+    "samples": [
+      {
+        "layer": 1,
+        "Z": 0.651,
+        "comment_station": 0.0,
+        "comment_thickness": 0.651,
+        "thickness": 0.6505,
+        "station": 0.0005,
+        "x_face_lo": 122.0,
+        "x_face_hi": 158.0,
+        "y_bot_c": 0.09,
+        "y_top_c": 0.09,
+        "y_bot_face": -0.37,
+        "y_top_face": 0.55,
+        "y_along_belt_center": 0.5874,
+        "z_height_belt_center": 0.0636,
+        "y_along_top_face": 0.2621,
+        "z_height_top_face": 0.3889
+      },
+      {
+        "layer": 2,
+        "Z": 1.301,
+        "comment_station": 0.0,
+        "comment_thickness": 1.301,
+        "thickness": 1.3011,
+        "station": -0.0001,
+        "x_face_lo": 121.9995,
+        "x_face_hi": 158.0005,
+        "y_bot_c": 0.09,
+        "y_top_c": 0.895,
+        "y_bot_face": -0.4275,
+        "y_top_face": 1.4125,
+        "y_along_belt_center": 1.2374,
+        "z_height_belt_center": 0.0636,
+        "y_along_top_face": 0.3022,
+        "z_height_top_face": 0.9988
+      },
+      {
+        "layer": 3,
+        "Z": 1.952,
+        "comment_station": 0.411,
+        "comment_thickness": 1.541,
+        "thickness": 1.5413,
+        "station": 0.4107,
+        "x_face_lo": 121.9996,
+        "x_face_hi": 158.0004,
+        "y_bot_c": 0.09,
+        "y_top_c": 1.065,
+        "y_bot_face": -0.5123,
+        "y_top_face": 1.6673,
+        "y_along_belt_center": 1.8884,
+        "z_height_belt_center": 0.0636,
+        "y_along_top_face": 0.773,
+        "z_height_top_face": 1.179
+      },
+      {
+        "layer": 28,
+        "Z": 18.215,
+        "comment_station": 15.196,
+        "comment_thickness": 3.02,
+        "thickness": 3.0193,
+        "station": 15.1957,
+        "x_face_lo": 122.0,
+        "x_face_hi": 158.0,
+        "y_bot_c": 0.09,
+        "y_top_c": 3.36,
+        "y_bot_face": -0.41,
+        "y_top_face": 3.86,
+        "y_along_belt_center": 18.1514,
+        "z_height_belt_center": 0.0636,
+        "y_along_top_face": 15.4856,
+        "z_height_top_face": 2.7294
+      },
+      {
+        "layer": 146,
+        "Z": 94.979,
+        "comment_station": 84.981,
+        "comment_thickness": 9.998,
+        "thickness": 9.9978,
+        "station": 84.9812,
+        "x_face_lo": 122.0,
+        "x_face_hi": 158.0,
+        "y_bot_c": 0.09,
+        "y_top_c": 13.229,
+        "y_bot_face": -0.41,
+        "y_top_face": 13.729,
+        "y_along_belt_center": 94.9154,
+        "z_height_belt_center": 0.0636,
+        "y_along_top_face": 85.2711,
+        "z_height_top_face": 9.7079
+      }
+    ],
+    "note": "36 mm is the machine-X face width. 85 mm is (10-1.5)/0.1, the part-frame slope. Machine Z at the thick end is station + thickness, about 95 mm, because Z = y + z."
+  },
+  "z_advances": {
+    "n": 146,
+    "r3_counted": 145,
+    "all_dy_zero": true,
+    "all_dx_zero": true,
+    "y_before": {
+      "n": 146,
+      "min": 0.09,
+      "p50": 0.09,
+      "p95": 0.09,
+      "max": 0.09,
+      "mean": 0.08999999999999998
+    },
+    "x_before_unique": [
+      140.0
+    ],
+    "feed_unique": [
+      600.0
+    ],
+    "dz": {
+      "n": 145,
+      "min": 0.6499999999999915,
+      "p50": 0.6509999999999962,
+      "p95": 0.651000000000009,
+      "max": 0.6510000000000105,
+      "mean": 0.6505379310344828
+    },
+    "moves": [
+      {
+        "line": 43,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": null,
+        "z_after": 0.651,
+        "feed": 600.0,
+        "r3_counts": false,
+        "r3_measures": "before first extrusion, R3 does not count it"
+      },
+      {
+        "line": 59,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 0.651,
+        "z_after": 1.301,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 81,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 1.301,
+        "z_after": 1.952,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 103,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 1.952,
+        "z_after": 2.602,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 125,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 2.602,
+        "z_after": 3.253,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 147,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 3.253,
+        "z_after": 3.903,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 184,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 3.903,
+        "z_after": 4.554,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 219,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 4.554,
+        "z_after": 5.204,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 254,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 5.204,
+        "z_after": 5.855,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 289,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 5.855,
+        "z_after": 6.505,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 324,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 6.505,
+        "z_after": 7.156,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 359,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 7.156,
+        "z_after": 7.806,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 394,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 7.806,
+        "z_after": 8.457,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 429,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 8.457,
+        "z_after": 9.108,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 464,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 9.108,
+        "z_after": 9.758,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 499,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 9.758,
+        "z_after": 10.409,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 534,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 10.409,
+        "z_after": 11.059,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 569,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 11.059,
+        "z_after": 11.71,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 604,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 11.71,
+        "z_after": 12.36,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 639,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 12.36,
+        "z_after": 13.011,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 674,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 13.011,
+        "z_after": 13.661,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 709,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 13.661,
+        "z_after": 14.312,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 756,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 14.312,
+        "z_after": 14.962,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 803,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 14.962,
+        "z_after": 15.613,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 850,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 15.613,
+        "z_after": 16.263,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 897,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 16.263,
+        "z_after": 16.914,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 944,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 16.914,
+        "z_after": 17.565,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 991,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 17.565,
+        "z_after": 18.215,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1051,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 18.215,
+        "z_after": 18.866,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1111,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 18.866,
+        "z_after": 19.516,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1171,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 19.516,
+        "z_after": 20.167,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1270,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 20.167,
+        "z_after": 20.817,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1351,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 20.817,
+        "z_after": 21.468,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1420,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 21.468,
+        "z_after": 22.118,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1489,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 22.118,
+        "z_after": 22.769,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1558,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 22.769,
+        "z_after": 23.419,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1627,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 23.419,
+        "z_after": 24.07,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1730,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 24.07,
+        "z_after": 24.72,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1825,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 24.72,
+        "z_after": 25.371,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1897,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 25.371,
+        "z_after": 26.022,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 1977,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 26.022,
+        "z_after": 26.672,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 2061,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 26.672,
+        "z_after": 27.323,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 2145,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 27.323,
+        "z_after": 27.973,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 2278,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 27.973,
+        "z_after": 28.624,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 2411,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 28.624,
+        "z_after": 29.274,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 2539,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 29.274,
+        "z_after": 29.925,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 2652,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 29.925,
+        "z_after": 30.575,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 2783,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 30.575,
+        "z_after": 31.226,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 2942,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 31.226,
+        "z_after": 31.876,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 3171,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 31.876,
+        "z_after": 32.527,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 3351,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 32.527,
+        "z_after": 33.177,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 3495,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 33.177,
+        "z_after": 33.828,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 3639,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 33.828,
+        "z_after": 34.479,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 3823,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 34.479,
+        "z_after": 35.129,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 4018,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 35.129,
+        "z_after": 35.78,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 4203,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 35.78,
+        "z_after": 36.43,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 4342,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 36.43,
+        "z_after": 37.081,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 4473,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 37.081,
+        "z_after": 37.731,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 4621,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 37.731,
+        "z_after": 38.382,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 4808,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 38.382,
+        "z_after": 39.032,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 4959,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 39.032,
+        "z_after": 39.683,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 5130,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 39.683,
+        "z_after": 40.333,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 5257,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 40.333,
+        "z_after": 40.984,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 5381,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 40.984,
+        "z_after": 41.634,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 5542,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 41.634,
+        "z_after": 42.285,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 5717,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 42.285,
+        "z_after": 42.936,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 5910,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 42.936,
+        "z_after": 43.586,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 6119,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 43.586,
+        "z_after": 44.237,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 6313,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 44.237,
+        "z_after": 44.887,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 6503,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 44.887,
+        "z_after": 45.538,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 6732,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 45.538,
+        "z_after": 46.188,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 6981,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 46.188,
+        "z_after": 46.839,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 7270,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 46.839,
+        "z_after": 47.489,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 7506,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 47.489,
+        "z_after": 48.14,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 7736,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 48.14,
+        "z_after": 48.79,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 7962,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 48.79,
+        "z_after": 49.441,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 8259,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 49.441,
+        "z_after": 50.091,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 8553,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 50.091,
+        "z_after": 50.742,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 8815,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 50.742,
+        "z_after": 51.393,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 9071,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 51.393,
+        "z_after": 52.043,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 9305,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 52.043,
+        "z_after": 52.694,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 9551,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 52.694,
+        "z_after": 53.344,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 9874,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 53.344,
+        "z_after": 53.995,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 10169,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 53.995,
+        "z_after": 54.645,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 10436,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 54.645,
+        "z_after": 55.296,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 10707,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 55.296,
+        "z_after": 55.946,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 10961,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 55.946,
+        "z_after": 56.597,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 11210,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 56.597,
+        "z_after": 57.247,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 11467,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 57.247,
+        "z_after": 57.898,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 11722,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 57.898,
+        "z_after": 58.548,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 11981,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 58.548,
+        "z_after": 59.199,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 12284,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 59.199,
+        "z_after": 59.85,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 12568,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 59.85,
+        "z_after": 60.5,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 12866,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 60.5,
+        "z_after": 61.151,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 13167,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 61.151,
+        "z_after": 61.801,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 13498,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 61.801,
+        "z_after": 62.452,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 13831,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 62.452,
+        "z_after": 63.102,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 14134,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 63.102,
+        "z_after": 63.753,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 14447,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 63.753,
+        "z_after": 64.403,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 14786,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 64.403,
+        "z_after": 65.054,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 15150,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 65.054,
+        "z_after": 65.704,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 15484,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 65.704,
+        "z_after": 66.355,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 15808,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 66.355,
+        "z_after": 67.005,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 16160,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 67.005,
+        "z_after": 67.656,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 16496,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 67.656,
+        "z_after": 68.307,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 16888,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 68.307,
+        "z_after": 68.957,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 17233,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 68.957,
+        "z_after": 69.608,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 17580,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 69.608,
+        "z_after": 70.258,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 17933,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 70.258,
+        "z_after": 70.909,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 18351,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 70.909,
+        "z_after": 71.559,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 18720,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 71.559,
+        "z_after": 72.21,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 19058,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 72.21,
+        "z_after": 72.86,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 19406,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 72.86,
+        "z_after": 73.511,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 19778,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 73.511,
+        "z_after": 74.161,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 20265,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 74.161,
+        "z_after": 74.812,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 20707,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 74.812,
+        "z_after": 75.462,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 21091,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 75.462,
+        "z_after": 76.113,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 21481,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 76.113,
+        "z_after": 76.764,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 21892,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 76.764,
+        "z_after": 77.414,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 22379,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 77.414,
+        "z_after": 78.065,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 22817,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 78.065,
+        "z_after": 78.715,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 23212,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 78.715,
+        "z_after": 79.366,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 23591,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 79.366,
+        "z_after": 80.016,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 24000,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 80.016,
+        "z_after": 80.667,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 24454,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 80.667,
+        "z_after": 81.317,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 24870,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 81.317,
+        "z_after": 81.968,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 25276,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 81.968,
+        "z_after": 82.618,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 25654,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 82.618,
+        "z_after": 83.269,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 26088,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 83.269,
+        "z_after": 83.919,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 26507,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 83.919,
+        "z_after": 84.57,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 26937,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 84.57,
+        "z_after": 85.221,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 27363,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 85.221,
+        "z_after": 85.871,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 27839,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 85.871,
+        "z_after": 86.522,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 28314,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 86.522,
+        "z_after": 87.172,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 28752,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 87.172,
+        "z_after": 87.823,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 29198,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 87.823,
+        "z_after": 88.473,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 29712,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 88.473,
+        "z_after": 89.124,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 30265,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 89.124,
+        "z_after": 89.774,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 30777,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 89.774,
+        "z_after": 90.425,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 31257,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 90.425,
+        "z_after": 91.075,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 31715,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 91.075,
+        "z_after": 91.726,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 32220,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 91.726,
+        "z_after": 92.376,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 32798,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 92.376,
+        "z_after": 93.027,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 33334,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 93.027,
+        "z_after": 93.678,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 33800,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 93.678,
+        "z_after": 94.328,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      },
+      {
+        "line": 34262,
+        "x": 140.0,
+        "y": 0.09,
+        "z_before": 94.328,
+        "z_after": 94.979,
+        "feed": 600.0,
+        "r3_counts": true,
+        "r3_measures": "Z word and no X, Y, or E word"
+      }
+    ]
+  },
+  "chord": {
+    "n": 146,
+    "dx": {
+      "n": 146,
+      "min": 0.78007,
+      "p50": 1.0,
+      "p95": 1.0257525,
+      "max": 1.28833,
+      "mean": 0.9918653424657534
+    },
+    "min_dx": 0.78007,
+    "all_on_belt_face": true,
+    "y_values": [
+      0.09
+    ],
+    "extrusion_identical": true,
+    "extrusion_n": 15645,
+    "before_fails": [
+      "R3-NO-Z-ONLY"
+    ],
+    "after_fails": [],
+    "after_warns": [
+      "R8-Z-STEP"
+    ],
+    "after_ok": [
+      "R1-Z-CONST",
+      "R2-NO-NEG-Z",
+      "R3-NO-Z-ONLY",
+      "R4-Z-ONCE",
+      "R5-EXT-NO-Z",
+      "R6-Y-HOPS",
+      "R7-1ST-Y",
+      "R9-Z-MONO",
+      "R11-GANTRY"
+    ],
+    "path": "/tmp/vertexslice-phase0-rewrite/ramp_v3_belt_chord.gcode",
+    "contact": {
+      "rows": [
+        {
+          "bead_width": 0.78007,
+          "along_belt_half_width": 0.27579639340009504,
+          "dz": 0.6505382386916237,
+          "pure_z_contact_mm": 0.27579639340009504,
+          "chord_length_mm": 1.015730872278676,
+          "chord_contact_mm": 0.43062020735784057,
+          "return_is_past_the_previous_bead": true
+        },
+        {
+          "bead_width": 1.0,
+          "along_belt_half_width": 0.35355339059327373,
+          "dz": 0.6505382386916237,
+          "pure_z_contact_mm": 0.35355339059327373,
+          "chord_length_mm": 1.1929794633605393,
+          "chord_contact_mm": 0.6483584040002931,
+          "return_is_past_the_previous_bead": true
+        },
+        {
+          "bead_width": 1.28833,
+          "along_belt_half_width": 0.45549343970303235,
+          "dz": 0.6505382386916237,
+          "pure_z_contact_mm": 0.45549343970303235,
+          "chord_length_mm": 1.4432581851144999,
+          "chord_contact_mm": 1.0105395747981323,
+          "return_is_past_the_previous_bead": true
+        }
+      ]
+    }
+  },
+  "anchor": {
+    "same_layer_inner_wall_envelope_overlap_mm": {
+      "n": 14181,
+      "min": -4.634034999999999,
+      "p50": -0.9669649999999996,
+      "p95": 0.23000000000000043,
+      "max": 0.23053499999999982,
+      "mean": -1.1798843343205696
+    },
+    "same_layer_positive_overlap_fraction": 0.15711162823496228,
+    "same_layer_overlap_ge_0_05_fraction": 0.13764896692757916,
+    "adjacent_layer_gyroid_envelope_overlap_mm": {
+      "n": 6996,
+      "min": -3.7676295997067655,
+      "p50": 0.6896354782166619,
+      "p95": 0.99997,
+      "max": 1.0000799999999996,
+      "mean": 0.61853384758528
+    },
+    "adjacent_positive_overlap_fraction": 0.967409948542024,
+    "definition": "overlap = (w_a+w_b)/2 - centerline distance. Positive means the bead envelopes intersect. Same-layer uses the inner wall. Adjacent-layer uses the next sparse layer's gyroid, in machine XY."
+  },
+  "chain_anchor": {
+    "n_chains": 786,
+    "closest_centerline_mm": {
+      "n": 786,
+      "min": 0.6199999999999999,
+      "p50": 0.7699999999999996,
+      "p95": 0.7699999999999999,
+      "max": 0.7700000000000102,
+      "mean": 0.76463740458015
+    },
+    "envelope_overlap_mm": {
+      "n": 786,
+      "min": 0.2297300000000001,
+      "p50": 0.2300000000000182,
+      "p95": 0.23004500000000017,
+      "max": 0.23053499999999982,
+      "mean": 0.23001033078880673
+    },
+    "positive_overlap_fraction": 1.0,
+    "overlap_ge_0_05_fraction": 1.0,
+    "closest": {
+      "distance": 0.6199999999999999,
+      "overlap": 0.23053499999999982,
+      "widths": [
+        0.70707,
+        1.0
+      ]
+    },
+    "x_spacing_samples": [
+      {
+        "layer": 36,
+        "n_chains": 6,
+        "median_x_gap": 4.175499999999971,
+        "min_x_gap": 4.166749999999979
+      },
+      {
+        "layer": 100,
+        "n_chains": 7,
+        "median_x_gap": 4.662039022707972,
+        "min_x_gap": 2.711115763546786
+      },
+      {
+        "layer": 146,
+        "n_chains": 7,
+        "median_x_gap": 5.0169263191763065,
+        "min_x_gap": 1.7959523809523716
+      }
+    ]
+  },
+  "wall_overlap": {
+    "n_adjacent_pairs": 614,
+    "overlap_mm": {
+      "n": 614,
+      "min": 0.22925000000000006,
+      "p50": 0.22999999999999998,
+      "p95": 0.23043999999999998,
+      "max": 0.23080000000000012,
+      "mean": 0.23000130293159488
+    },
+    "definition": "overlap = (w_a+w_b)/2 - centerline spacing, adjacent parallel beads only (spacing under 1.2 mm)"
+  },
+  "crossing_control": {
+    "top_edge": [
+      [
+        157.5,
+        13.229
+      ],
+      [
+        122.5,
+        13.229
+      ]
+    ],
+    "travel_that_ends_on_the_edge_is_a_proper_crossing": false,
+    "travel_that_continues_2mm_past_the_edge_is_a_proper_crossing": true
+  },
+  "gyroid_fit": {
+    "formula": "gyroid",
+    "period_mm": 10.0,
+    "phase_xyz": [
+      1.5707963267948966,
+      0.0,
+      1.5707963267948966
+    ],
+    "rotation_deg": 45.0,
+    "scale_xyz": [
+      1,
+      1,
+      1.4142135623730951
+    ],
+    "frame": "part x=X-140, y=Y/sqrt(2), z=Z-Y/sqrt(2)",
+    "train_n": 3777,
+    "hold_n": 1426,
+    "train_median_abs": 0.7166021190782585,
+    "hold_median_abs": 0.7285252561433238,
+    "hold_p90_abs": 1.311206743133969,
+    "recovered": false,
+    "time_box": "periods 4/6/8/10 mm, independent phases {0, pi/2}, rotations {0, 45} deg, scales including the belt sqrt(2), gyroid and Schwarz P, held-out layers with index multiple of 5"
+  },
+  "flows": [
+    {
+      "w": 0.92,
+      "speed": 10,
+      "A": 0.3777902513749001,
+      "Q": 3.7779025137490008
+    },
+    {
+      "w": 1.0,
+      "speed": 20,
+      "A": 0.41459025137490013,
+      "Q": 8.291805027498002
+    },
+    {
+      "w": 1.0,
+      "speed": 35,
+      "A": 0.41459025137490013,
+      "Q": 14.510658798121504
+    },
+    {
+      "w": 1.0,
+      "speed": 60,
+      "A": 0.41459025137490013,
+      "Q": 24.87541508249401
+    },
+    {
+      "w": 1.09372,
+      "speed": 60,
+      "A": 0.4577014513749001,
+      "Q": 27.462087082494005
+    },
+    {
+      "w": 1.2,
+      "speed": 60,
+      "A": 0.5065902513749001,
+      "Q": 30.395415082494004
+    },
+    {
+      "w": 1.3668,
+      "speed": 60,
+      "A": 0.5833182513749001,
+      "Q": 34.99909508249401
+    },
+    {
+      "w": 1.4,
+      "speed": 60,
+      "A": 0.5985902513749001,
+      "Q": 35.91541508249401
+    },
+    {
+      "w": 2.0,
+      "speed": 60,
+      "A": 0.8745902513749001,
+      "Q": 52.475415082494
+    }
+  ],
+  "swept_classes": {
+    "collinear_envelope|Outer wall": 1,
+    "swept_nozzle|Outer wall": 464,
+    "swept_nozzle|Sparse infill": 551,
+    "centerline_crossing|Sparse infill": 181,
+    "collinear_envelope|Sparse infill": 1
+  },
+  "swept_rule": "A travel is a swept hit when its interior, with 0.15 mm trimmed off each end, comes within 0.5 + bead_width/2 of an already deposited centerline. Endpoint contact and collinear overlap are separate. Previous-layer hits are in-plane only.",
+  "previous_layer_swept_hits": 1193,
+  "outer_wall_contact_band": {
+    "belt": 531
+  }
+}
