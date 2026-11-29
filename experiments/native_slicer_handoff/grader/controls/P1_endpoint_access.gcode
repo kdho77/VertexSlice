@@ -1,0 +1,10 @@
+;CONTROL P1_endpoint_access
+;PLANE belt-k
+;LEVEL 144.98811590
+;WALL_SPACING_MM 0.99
+; MUST PASS. Localized departure from an extrusion endpoint, then the interior.
+M83
+G1 X-31.16633 Y5.56433 F12000
+G1 X-31.12624 Y5.62384 E0.20000 F600
+G1 X-30.32457 Y6.81403 F12000
+G1 X-20.10843 Y1.83221 F12000

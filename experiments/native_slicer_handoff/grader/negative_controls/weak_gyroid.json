@@ -1,0 +1,6 @@
+{
+  "median_overlap_mm": 0.21,
+  "positive_fraction": 0.90,
+  "minimum_mm": -3.77,
+  "note": "Synthetic statistic. Not a measured coupon. Not patient geometry."
+}
