@@ -362,12 +362,14 @@ def run_gate(mod, text: str, force: bool):
 
 
 def rewrite_coordinated(text: str) -> dict:
-    """Fold each bare belt advance into one XYZ move.
+    """Earlier fold of a bare belt advance into one XYZ line.
 
-    If a later non-extruding XY move occurs before the next extrusion, the
-    advance goes to that XY at the original Z feed and the later XY line is
-    dropped. Otherwise the current XY is restated on the Z line. Extrusion
-    lines are not edited.
+    Kept so the measurement can be repeated. It is not the accepted advance.
+    When the next motion is already an extrusion, this restates the current
+    XY with a zero delta. That restatement does not move the nozzle and is
+    rejected. The accepted analysis is the bead-width chord in
+    analyze_phase0_corrections.py, which keeps Y on the belt face and
+    requires a real X displacement.
     """
     lines = text.splitlines()
     # modal position from the start of the file

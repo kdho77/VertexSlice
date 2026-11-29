@@ -227,7 +227,7 @@ That is drag through the belt-edge bead. A coupon that printed does not make the
 
 ## Belt-face chord
 
-The advance that replaces all 146, including the six layers that have no later travel to fold into, is a real move along the belt-facing centerline. It is analysis only, written under `/tmp/vertexslice-phase0-rewrite/ramp_v3_belt_chord.gcode`.
+The advance that replaces all 146, including the six layers that have no later travel to fold into, is a real move along the belt-facing centerline. It is analysis only, written under `/tmp/vertexslice-phase0-rewrite/ramp_v3_belt_chord.gcode`. An earlier fold in `analyze_phase0_bundle.py` restated X and Y with a zero delta on those six layers. That restatement is rejected and is not this result.
 
 For each bare `G1 Zz F600`, with the nozzle already at `(x, 0.090)` and `w` the local bead width:
 
