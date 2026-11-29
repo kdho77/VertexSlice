@@ -284,6 +284,13 @@ def _analytical_belt_contact(x0, y0, z0, x1, y1, z1, bead, extra: float) -> floa
     half = (bead["w"] / 2.0) / G.SQRT2 + extra
     xlo = bead["x0"] - extra
     xhi = bead["x1"] + extra
+    # A sample can land in the ribbon only if the move's own X and Y ranges
+    # reach it. This drops no contact the sampler would have counted.
+    if max(x0, x1) < xlo or min(x0, x1) > xhi:
+        return 0.0
+    y_reach = (extra * G.SQRT2 + 1e-4) if extra > 0 else 1e-4
+    if max(y0, y1) < bead["y"] - y_reach or min(y0, y1) > bead["y"] + y_reach:
+        return 0.0
     if abs(y0 - bead["y"]) > BELT_Y_TOL or abs(y1 - bead["y"]) > BELT_Y_TOL or abs(y1 - y0) > 1e-6:
         return _sample_belt_contact(x0, y0, z0, x1, y1, z1, bead, extra)
     dz = z1 - z0
@@ -449,15 +456,23 @@ def clearance_report(parsed) -> dict:
                         "line": m["line"],
                         "center_mm": center,
                         "nozzle_mm": nozzle,
+                        "return_center_mm": 0.0,
+                        "return_nozzle_mm": 0.0,
                         "dx": dx,
                         "dy": dy,
                         "dz": m["z1"] - m["z0"],
-                        "y": m["y0"],
+                        "y0": m["y0"],
+                        "y1": m["y1"],
+                        "has_x": "X" in m["has"],
+                        "n_belt_beads": len(belt),
                     })
                     pending_return = True
                 else:
                     if pending_return:
                         returns.append({"line": m["line"], "center_mm": center, "nozzle_mm": nozzle})
+                        if advances:
+                            advances[-1]["return_center_mm"] = max(advances[-1]["return_center_mm"], center)
+                            advances[-1]["return_nozzle_mm"] = max(advances[-1]["return_nozzle_mm"], nozzle)
                     if same_len > CONTACT_MAX_MM:
                         same_fail.append({"line": m["line"], "inside_mm": same_len, "layer": layer["index"]})
             if extrude:
@@ -479,6 +494,14 @@ def clearance_report(parsed) -> dict:
     nozzles = [a["nozzle_mm"] for a in advances if a["nozzle_mm"] > 1e-6]
     center_fail = [a for a in advances if a["center_mm"] > CONTACT_MAX_MM]
     nozzle_fail = [a for a in advances if a["nozzle_mm"] > CONTACT_MAX_MM]
+    beaded = [a for a in advances if a["n_belt_beads"] > 0]
+    beaded_clear = [
+        a for a in beaded
+        if a["center_mm"] <= CONTACT_MAX_MM
+        and a["nozzle_mm"] <= CONTACT_MAX_MM
+        and a["return_center_mm"] <= CONTACT_MAX_MM
+        and a["return_nozzle_mm"] <= CONTACT_MAX_MM
+    ]
     status = "FAIL" if center_fail or nozzle_fail or same_fail or delta_bad or belt_retrace_n else "PASS"
     return {
         "status": status,
@@ -486,6 +509,13 @@ def clearance_report(parsed) -> dict:
         "n_advances": len(advances),
         "n_center_fail": len(center_fail),
         "n_nozzle_fail": len(nozzle_fail),
+        "n_beaded": len(beaded),
+        "n_beaded_clear": len(beaded_clear),
+        "n_with_x": sum(1 for a in advances if a["has_x"]),
+        "beaded_return_nozzle_max_mm": max((a["return_nozzle_mm"] for a in beaded), default=0.0),
+        "beaded_return_nozzle_min_mm": min((a["return_nozzle_mm"] for a in beaded), default=0.0),
+        "beaded_nozzle_max_mm": max((a["nozzle_mm"] for a in beaded), default=0.0),
+        "beaded_center_max_mm": max((a["center_mm"] for a in beaded), default=0.0),
         "n_same_layer_fail": len(same_fail),
         "n_delta_fail": len(delta_bad),
         "n_return_nozzle_fail": sum(1 for r in returns if r["nozzle_mm"] > CONTACT_MAX_MM),
@@ -501,6 +531,7 @@ def clearance_report(parsed) -> dict:
         "belt_retrace_max_mm": belt_retrace_max,
         "belt_retrace_line": belt_retrace_line,
         "max_center_mm": max_center,
+        "advances": advances,
         "advances_head": advances[:3],
         "same_layer_head": same_fail[:3],
         "delta_head": delta_bad[:3],
@@ -655,7 +686,10 @@ def surface_report(parsed) -> dict:
     return {
         "bands": bands,
         "n_bad": len(bad),
+        "bad": bad,
         "bad_head": bad[:6],
+        "n_closest_band_would_call_belt": len(closest_would_miss),
+        "n_deposition_order_would_clear": len(order_would_miss),
         "closest_band_would_call_belt": closest_would_miss[:6],
         "deposition_order_would_clear": order_would_miss[:6],
     }
@@ -667,8 +701,8 @@ def grade_surface(parsed) -> list[Check]:
     side = report["bands"].get("side", 0)
     measured = (
         f"top hits {top}, side hits {side}, belt hits {report['bands'].get('belt', 0)}; "
-        f"closest-band would hide {len(report['closest_band_would_call_belt'])}; "
-        f"draw-order would hide {len(report['deposition_order_would_clear'])}"
+        f"closest-band would hide {report['n_closest_band_would_call_belt']}; "
+        f"draw-order would hide {report['n_deposition_order_would_clear']}"
     )
     threshold = "top hits = 0 and side hits = 0, using the intended outline and every intersection"
     check = ok("SURFACE-TOP-SIDE", measured, threshold) if top == 0 and side == 0 else fail(
