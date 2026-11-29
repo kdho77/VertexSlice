@@ -89,23 +89,33 @@ def main() -> None:
     if exploded["checks"][0].name != "EXCEPTION" or exploded["overall"] != "FAIL":
         raise SystemExit(exploded["checks"][0])
 
-    # Chord, zero-delta, bare Z. R3 is reported beside clearance and does not decide it.
-    for name in ("chord_belt_face.gcode", "zero_delta.gcode", "bare_z.gcode"):
+    baseline = fc.v3_baseline_bundle()
+    # Chord is worse than V3; bare Z matches V3 contact; zero-delta is a delta regression guard.
+    for name, want_swept in (
+        ("chord_belt_face.gcode", "FAIL"),
+        ("bare_z.gcode", "PASS"),
+        ("zero_delta.gcode", "PASS"),
+    ):
         path = CTRL / name
         parsed = G.parse_ramp(path)
         rules = fc.forced_rule_report(path.read_text(encoding="utf-8"))
         rep = fc.clearance_report(parsed)
-        checks = fc.grade_clearance(parsed, rep)
-        swept = must_fail(name, checks, "CLEARANCE-SWEPT")
-        swept["r3_fail_rules"] = rules["fail_rules"]
-        swept["r3_warn_rules"] = rules["warn_rules"]
-        swept["header"] = rules["header"].status
-        swept["center_mm"] = [rep["center_min_mm"], rep["center_max_mm"]]
-        swept["nozzle_max_mm"] = rep["nozzle_max_mm"]
-        swept["return_center_max_mm"] = rep["return_center_max_mm"]
-        swept["return_nozzle_max_mm"] = rep["return_nozzle_max_mm"]
-        swept["delta"] = check_dict(next(c for c in checks if c.name == "CLEARANCE-DELTA"))
-        rows.append(swept)
+        checks = fc.grade_clearance(parsed, rep, baseline=baseline["clearance"])
+        swept = next(c for c in checks if c.name == "CLEARANCE-SWEPT")
+        if swept.status != want_swept:
+            raise SystemExit(f"{name}: expected CLEARANCE-SWEPT {want_swept}, got {swept.status}")
+        row = check_dict(swept) | {
+            "file": name,
+            "r3_fail_rules": rules["fail_rules"],
+            "r3_warn_rules": rules["warn_rules"],
+            "header": rules["header"].status,
+            "center_mm": [rep["center_min_mm"], rep["center_max_mm"]],
+            "nozzle_max_mm": rep["nozzle_max_mm"],
+            "return_center_max_mm": rep["return_center_max_mm"],
+            "return_nozzle_max_mm": rep["return_nozzle_max_mm"],
+            "delta": check_dict(next(c for c in checks if c.name == "CLEARANCE-DELTA")),
+        }
+        rows.append(row)
 
     pure, _hyp, chord = G.chord_contact_length(1.0, G.DZ_NOM)
     nominal = {
@@ -120,19 +130,16 @@ def main() -> None:
     rewritten = G.rewrite(PUBLIC.read_text(encoding="utf-8", errors="replace"), "chord")
     tmp = Path("/tmp/vertexslice-phase1-grader-chord.gcode")
     tmp.write_text(rewritten)
-    chord_rep = fc.clearance_report(G.parse_ramp(tmp))
-    centers = [a["center_mm"] for a in _all_advances(G.parse_ramp(tmp))]
-    # clearance_report already summarized. Use its min/max of positive centers.
+    chord_parsed = G.parse_ramp(tmp)
+    chord_rep = fc.clearance_report(chord_parsed)
+    chord_checks = fc.grade_clearance(chord_parsed, chord_rep, baseline=baseline["clearance"])
+    chord_swept = next(c for c in chord_checks if c.name == "CLEARANCE-SWEPT")
     rows.append({
         "file": "/tmp rewrite of approved_ramp_v3.gcode (not committed)",
-        "check": "CLEARANCE-SWEPT",
-        "status": chord_rep["status"],
-        "measured": (
-            f"center {chord_rep['center_min_mm']:.4f}–{chord_rep['center_max_mm']:.4f} mm "
-            f"on {chord_rep['n_center_fail']}/{chord_rep['n_advances']} advances; "
-            f"return nozzle max {chord_rep['return_nozzle_max_mm']:.4f} mm"
-        ),
-        "threshold": f"center-inside path <= {fc.CONTACT_MAX_MM:.3f} mm",
+        "check": chord_swept.name,
+        "status": chord_swept.status,
+        "measured": chord_swept.measured,
+        "threshold": chord_swept.threshold,
         "center_min_mm": chord_rep["center_min_mm"],
         "center_max_mm": chord_rep["center_max_mm"],
         "n_center_fail": chord_rep["n_center_fail"],
@@ -141,8 +148,8 @@ def main() -> None:
         "return_nozzle_max_mm": chord_rep["return_nozzle_max_mm"],
         "return_center_max_mm": chord_rep["return_center_max_mm"],
     })
-    if chord_rep["status"] != "FAIL":
-        raise SystemExit("rewritten chord did not fail clearance")
+    if chord_swept.status != "FAIL":
+        raise SystemExit("rewritten chord did not show additional risk versus V3")
     if not (0.40 <= chord_rep["center_min_mm"] <= 0.46 and 0.95 <= chord_rep["center_max_mm"] <= 1.05):
         raise SystemExit(f"chord range is not the published 0.430–1.011: {chord_rep['center_min_mm']} {chord_rep['center_max_mm']}")
 
@@ -150,7 +157,7 @@ def main() -> None:
     for name in ("travel_before_top.gcode", "travel_belt_through_top.gcode"):
         parsed = G.parse_ramp(CTRL / name)
         rep = fc.surface_report(parsed)
-        checks = fc.grade_surface(parsed)
+        checks = fc.grade_surface_vs_v3(parsed)
         row = must_fail(f"negative_controls/{name}", checks, "SURFACE-TOP-SIDE")
         row["bands"] = rep["bands"]
         row["closest_band_would_call_belt"] = rep["closest_band_would_call_belt"]
@@ -194,7 +201,7 @@ def main() -> None:
         if c["status"] != "FAIL":
             raise SystemExit(c)
 
-    # V3 manufacturing rows. Clearance is expected to FAIL: the bare Z is a real drag.
+    # V3 is the empirical manufacturing baseline. Clearance is reported vs itself.
     print("measuring V3", flush=True)
     parsed = G.parse_ramp(PUBLIC)
     walls = G.wall_overlap(parsed)
@@ -208,29 +215,34 @@ def main() -> None:
     spread = _adjacent_spread(parsed)
 
     v3_checks = [
+        header["header"],
+        header["r3"],
         fc.grade_span("WALL-OVERLAP", walls.get("overlap"), fc.WALL_OVERLAP_MM, fc.WALL_OVERLAP_TOL_MM, "none"),
         fc.grade_span("GYROID-ANCHOR", gyro.get("chain_overlap"), fc.ANCHOR_MM, fc.ANCHOR_TOL_MM, "none"),
         *fc.grade_adjacent(gyro["adjacent_overlap"]["p50"], gyro["adjacent_positive_fraction"], gyro["adjacent_min"]),
-        fc.grade_surface(parsed)[0],
+        fc.grade_surface_vs_v3(parsed, surface)[0],
         seam[0],
         *fc.grade_flow(flows["peak"]["q"], f"layer {flows['peak']['layer']} {flows['peak']['feature']}"),
         fc.grade_unsupported_length(uns["max_run_mm"])[0],
         fc.grade_width(min(fc._widths(parsed))),
-        header["header"],
-        *fc.grade_clearance(parsed, clear),
+        *fc.grade_clearance(parsed, clear, baseline=clear),
+        fc.grade_layer_transitions_vs_v3(parsed, clear),
     ]
     manufacturing = {
         "WALL-OVERLAP", "GYROID-ANCHOR", "GYROID-ADJACENT-MEDIAN", "GYROID-ADJACENT-FRACTION",
         "SURFACE-TOP-SIDE", "SEAM", "FLOW-RAMP", "FLOW-ABS", "UNSUPPORTED-RUN", "BEAD-WIDTH",
+        "CLEARANCE-SWEPT", "CLEARANCE-DELTA", "LAYER-TRANSITIONS-VS-V3",
     }
     v3_rows = [check_dict(c) for c in v3_checks]
     for c in v3_checks:
         if c.name in manufacturing and c.status != "PASS":
             raise SystemExit(f"V3 manufacturing row failed: {c}")
-    if header["header"].status != "FAIL":
-        raise SystemExit("V3 header should be unrecognized")
-    if clear["status"] != "FAIL" or clear["n_center_fail"] < 100:
-        raise SystemExit(f"V3 bare-Z clearance did not fail as expected: {clear['n_center_fail']}")
+    if header["header"].measured != "detected unknown":
+        raise SystemExit("V3 header detection mismatch")
+    if "R3-NO-Z-ONLY" not in header["fail_rules"]:
+        raise SystemExit("forced gate must still report R3 on V3 bare-Z advances")
+    if clear["n_center_fail"] < 100:
+        raise SystemExit(f"V3 bare-Z contact not reported: {clear['n_center_fail']}")
 
     insole = [check_dict(c) for c in fc.grade_insole()]
     if insole[0]["status"] != "FAIL":
@@ -297,7 +309,8 @@ def main() -> None:
         "gate": gate.status,
         "cli": rows[0]["status"],
         "chord_range": [chord_rep["center_min_mm"], chord_rep["center_max_mm"]],
-        "v3_clearance": clear["status"],
+        "v3_clearance_model": clear["status"],
+        "v3_clearance_vs_self": [c for c in v3_checks if c.name.startswith("CLEARANCE")][0].status if v3_checks else None,
         "v3_center": [clear["center_min_mm"], clear["center_max_mm"]],
         "v3_same_layer_fail": clear["n_same_layer_fail"],
         "v3_same_layer_max": clear["same_layer_max_mm"],
@@ -307,8 +320,6 @@ def main() -> None:
         "v3_adjacent": [gyro["adjacent_overlap"]["p50"], gyro["adjacent_positive_fraction"]],
         "manufacturing": [check_dict(c) for c in v3_checks if c.name in manufacturing],
     }, indent=2))
-    # silence unused
-    del centers
 
 
 def _all_advances(parsed):

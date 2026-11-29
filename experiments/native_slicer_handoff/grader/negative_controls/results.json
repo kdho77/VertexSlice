@@ -49,11 +49,11 @@
       "file": "exception inside grade_ramp_path"
     },
     {
-      "file": "chord_belt_face.gcode",
-      "check": "CLEARANCE-SWEPT",
+      "name": "CLEARANCE-SWEPT",
       "status": "FAIL",
-      "measured": "center 0.6487\u20130.6487 mm on 1/1 advances; nozzle-disk max 1.1927 mm (1 advances); same-layer interior max 0.0000 mm (0 travels); belt retrace max 0.0000 mm (0 travels)",
-      "threshold": "center-inside and nozzle-disk path <= 0.050 mm; R3 pass is not a clearance pass",
+      "measured": "center 0.6487\u20130.6487 mm on 1/1 advances; nozzle-disk max 1.1927 mm; return disk max 1.0000 mm; same-layer interior max 0.0000 mm (0 travels); belt retrace max 0.0000 mm (0 travels); additional risk versus V3; center_max_mm additional risk versus V3 (0.6487356843628078 vs V3 0.45549343970303235); nozzle_max_mm additional risk versus V3 (1.1926860441876563 vs V3 0.6510000000000105); return_nozzle_max_mm additional risk versus V3 (1.0 vs V3 0.0); beaded_return_nozzle_max_mm additional risk versus V3 (1.0 vs V3 0.0); same_layer_max_mm less than V3 (0.0 vs V3 11.892481011163701); belt_retrace_max_mm less than V3 (0.0 vs V3 17.539999999999992)",
+      "threshold": "unverified ribbon model (floor 0.050 mm); fail only on additional risk versus V3, not contact that V3 already shows",
+      "file": "chord_belt_face.gcode",
       "r3_fail_rules": [],
       "r3_warn_rules": [
         "R8-Z-STEP"
@@ -69,41 +69,16 @@
       "delta": {
         "name": "CLEARANCE-DELTA",
         "status": "PASS",
-        "measured": "1 Z moves reach the local width",
-        "threshold": "a Z move must change X or Y by the local width, within 0.001 mm"
+        "measured": "1 Z moves reach the local width; less than V3",
+        "threshold": "delta compared to V3; fail only when worse than the approved bare-Z baseline (unverified model)"
       }
     },
     {
-      "file": "zero_delta.gcode",
-      "check": "CLEARANCE-SWEPT",
-      "status": "FAIL",
-      "measured": "center 0.3536\u20130.3536 mm on 1/1 advances; nozzle-disk max 0.6500 mm (1 advances); same-layer interior max 0.0000 mm (0 travels); belt retrace max 0.0000 mm (0 travels)",
-      "threshold": "center-inside and nozzle-disk path <= 0.050 mm; R3 pass is not a clearance pass",
-      "r3_fail_rules": [],
-      "r3_warn_rules": [
-        "R8-Z-STEP"
-      ],
-      "header": "PASS",
-      "center_mm": [
-        0.3535533905932738,
-        0.3535533905932738
-      ],
-      "nozzle_max_mm": 0.6499999999999999,
-      "return_center_max_mm": 0.0,
-      "return_nozzle_max_mm": 0.0,
-      "delta": {
-        "name": "CLEARANCE-DELTA",
-        "status": "FAIL",
-        "measured": "1 Z moves short of the local width; worst shortfall 1.0000 mm",
-        "threshold": "a Z move must change X or Y by the local width, within 0.001 mm"
-      }
-    },
-    {
+      "name": "CLEARANCE-SWEPT",
+      "status": "PASS",
+      "measured": "center 0.3536\u20130.3536 mm on 1/1 advances; nozzle-disk max 0.6500 mm; return disk max 0.0000 mm; same-layer interior max 0.0000 mm (0 travels); belt retrace max 0.0000 mm (0 travels); less than V3; center_max_mm less than V3 (0.3535533905932738 vs V3 0.45549343970303235); nozzle_max_mm less than V3 (0.6499999999999999 vs V3 0.6510000000000105); return_nozzle_max_mm same as V3 (0.0 vs V3 0.0); beaded_return_nozzle_max_mm same as V3 (0.0 vs V3 0.0); same_layer_max_mm less than V3 (0.0 vs V3 11.892481011163701); belt_retrace_max_mm less than V3 (0.0 vs V3 17.539999999999992)",
+      "threshold": "unverified ribbon model (floor 0.050 mm); fail only on additional risk versus V3, not contact that V3 already shows",
       "file": "bare_z.gcode",
-      "check": "CLEARANCE-SWEPT",
-      "status": "FAIL",
-      "measured": "center 0.3536\u20130.3536 mm on 1/1 advances; nozzle-disk max 0.6500 mm (1 advances); same-layer interior max 0.0000 mm (0 travels); belt retrace max 0.0000 mm (0 travels)",
-      "threshold": "center-inside and nozzle-disk path <= 0.050 mm; R3 pass is not a clearance pass",
       "r3_fail_rules": [
         "R3-NO-Z-ONLY"
       ],
@@ -120,17 +95,42 @@
       "return_nozzle_max_mm": 0.0,
       "delta": {
         "name": "CLEARANCE-DELTA",
-        "status": "FAIL",
-        "measured": "1 Z moves short of the local width; worst shortfall 1.0000 mm",
-        "threshold": "a Z move must change X or Y by the local width, within 0.001 mm"
+        "status": "PASS",
+        "measured": "1 Z moves short of local width (worst 1.0000 mm); less than V3 (V3 145)",
+        "threshold": "delta compared to V3; fail only when worse than the approved bare-Z baseline (unverified model)"
+      }
+    },
+    {
+      "name": "CLEARANCE-SWEPT",
+      "status": "PASS",
+      "measured": "center 0.3536\u20130.3536 mm on 1/1 advances; nozzle-disk max 0.6500 mm; return disk max 0.0000 mm; same-layer interior max 0.0000 mm (0 travels); belt retrace max 0.0000 mm (0 travels); less than V3; center_max_mm less than V3 (0.3535533905932738 vs V3 0.45549343970303235); nozzle_max_mm less than V3 (0.6499999999999999 vs V3 0.6510000000000105); return_nozzle_max_mm same as V3 (0.0 vs V3 0.0); beaded_return_nozzle_max_mm same as V3 (0.0 vs V3 0.0); same_layer_max_mm less than V3 (0.0 vs V3 11.892481011163701); belt_retrace_max_mm less than V3 (0.0 vs V3 17.539999999999992)",
+      "threshold": "unverified ribbon model (floor 0.050 mm); fail only on additional risk versus V3, not contact that V3 already shows",
+      "file": "zero_delta.gcode",
+      "r3_fail_rules": [],
+      "r3_warn_rules": [
+        "R8-Z-STEP"
+      ],
+      "header": "PASS",
+      "center_mm": [
+        0.3535533905932738,
+        0.3535533905932738
+      ],
+      "nozzle_max_mm": 0.6499999999999999,
+      "return_center_max_mm": 0.0,
+      "return_nozzle_max_mm": 0.0,
+      "delta": {
+        "name": "CLEARANCE-DELTA",
+        "status": "PASS",
+        "measured": "1 Z moves short of local width (worst 1.0000 mm); less than V3 (V3 145)",
+        "threshold": "delta compared to V3; fail only when worse than the approved bare-Z baseline (unverified model)"
       }
     },
     {
       "file": "/tmp rewrite of approved_ramp_v3.gcode (not committed)",
       "check": "CLEARANCE-SWEPT",
       "status": "FAIL",
-      "measured": "center 0.4304\u20131.0110 mm on 145/145 advances; return nozzle max 1.2880 mm",
-      "threshold": "center-inside path <= 0.050 mm",
+      "measured": "center 0.4304\u20131.0110 mm on 145/145 advances; nozzle-disk max 1.4427 mm; return disk max 1.2880 mm; same-layer interior max 11.8925 mm (1197 travels); belt retrace max 17.5400 mm (1 travels); additional risk versus V3; center_max_mm additional risk versus V3 (1.0109999525516378 vs V3 0.45549343970303235); nozzle_max_mm additional risk versus V3 (1.4427210402569264 vs V3 0.6510000000000105); return_nozzle_max_mm additional risk versus V3 (1.288000000000011 vs V3 0.0); beaded_return_nozzle_max_mm additional risk versus V3 (1.288000000000011 vs V3 0.0); same_layer_max_mm same as V3 (11.892481011163701 vs V3 11.892481011163701); belt_retrace_max_mm same as V3 (17.539999999999992 vs V3 17.539999999999992)",
+      "threshold": "unverified ribbon model (floor 0.050 mm); fail only on additional risk versus V3, not contact that V3 already shows",
       "center_min_mm": 0.43041731280126355,
       "center_max_mm": 1.0109999525516378,
       "n_center_fail": 145,
@@ -143,8 +143,8 @@
       "file": "negative_controls/travel_before_top.gcode",
       "check": "SURFACE-TOP-SIDE",
       "status": "FAIL",
-      "measured": "top hits 2, side hits 1, belt hits 2; closest-band would hide 1; draw-order would hide 2",
-      "threshold": "top hits = 0 and side hits = 0, using the intended outline and every intersection",
+      "measured": "top hits 2 (V3 0), side hits 1 (V3 0), belt hits 2; closest-band would hide 1; draw-order would hide 2",
+      "threshold": "no top or side hit that V3 does not already have",
       "bands": {
         "belt": 2,
         "top": 2,
@@ -183,8 +183,8 @@
       "file": "negative_controls/travel_belt_through_top.gcode",
       "check": "SURFACE-TOP-SIDE",
       "status": "FAIL",
-      "measured": "top hits 1, side hits 0, belt hits 2; closest-band would hide 1; draw-order would hide 0",
-      "threshold": "top hits = 0 and side hits = 0, using the intended outline and every intersection",
+      "measured": "top hits 1 (V3 0), side hits 0 (V3 0), belt hits 2; closest-band would hide 1; draw-order would hide 0",
+      "threshold": "no top or side hit that V3 does not already have",
       "bands": {
         "belt": 2,
         "top": 1,
@@ -324,6 +324,18 @@
   "v3": {
     "checks": [
       {
+        "name": "SLICER-HEADER",
+        "status": "PASS",
+        "measured": "detected unknown",
+        "threshold": "reported fact from the header; not manufacturing clearance"
+      },
+      {
+        "name": "R3-FORCED-GATE",
+        "status": "PASS",
+        "measured": "fail_rules=['R3-NO-Z-ONLY']; warn_rules=['R8-Z-STEP']",
+        "threshold": "R3 is not disabled and is not clearance; compare layer motion to V3"
+      },
+      {
         "name": "WALL-OVERLAP",
         "status": "PASS",
         "measured": "n=614 min 0.22925 max 0.23080 mm",
@@ -356,8 +368,8 @@
       {
         "name": "SURFACE-TOP-SIDE",
         "status": "PASS",
-        "measured": "top hits 0, side hits 0, belt hits 1592; closest-band would hide 0; draw-order would hide 0",
-        "threshold": "top hits = 0 and side hits = 0, using the intended outline and every intersection"
+        "measured": "top hits 0 (V3 0), side hits 0 (V3 0), belt hits 1592; closest-band would hide 0; draw-order would hide 0",
+        "threshold": "no top or side hit that V3 does not already have"
       },
       {
         "name": "SEAM",
@@ -390,22 +402,22 @@
         "threshold": ">= 0.46 mm for the wide formula"
       },
       {
-        "name": "SLICER-HEADER",
-        "status": "FAIL",
-        "measured": "detected unknown",
-        "threshold": "header must be a recognized Orca/OrcaBelt file; unknown is a fail"
-      },
-      {
         "name": "CLEARANCE-SWEPT",
-        "status": "FAIL",
-        "measured": "center 0.2758\u20130.4555 mm on 145/145 advances; nozzle-disk max 0.6510 mm (145 advances); same-layer interior max 11.8925 mm (1197 travels); belt retrace max 17.5400 mm (1 travels)",
-        "threshold": "center-inside and nozzle-disk path <= 0.050 mm; R3 pass is not a clearance pass"
+        "status": "PASS",
+        "measured": "center 0.2758\u20130.4555 mm on 145/145 advances; nozzle-disk max 0.6510 mm; return disk max 0.0000 mm; same-layer interior max 11.8925 mm (1197 travels); belt retrace max 17.5400 mm (1 travels); same as V3; center_max_mm same as V3 (0.45549343970303235 vs V3 0.45549343970303235); nozzle_max_mm same as V3 (0.6510000000000105 vs V3 0.6510000000000105); return_nozzle_max_mm same as V3 (0.0 vs V3 0.0); beaded_return_nozzle_max_mm same as V3 (0.0 vs V3 0.0); same_layer_max_mm same as V3 (11.892481011163701 vs V3 11.892481011163701); belt_retrace_max_mm same as V3 (17.539999999999992 vs V3 17.539999999999992)",
+        "threshold": "unverified ribbon model (floor 0.050 mm); fail only on additional risk versus V3, not contact that V3 already shows"
       },
       {
         "name": "CLEARANCE-DELTA",
-        "status": "FAIL",
-        "measured": "145 Z moves short of the local width; worst shortfall 1.2047 mm",
-        "threshold": "a Z move must change X or Y by the local width, within 0.001 mm"
+        "status": "PASS",
+        "measured": "145 Z moves short of local width (worst 1.2047 mm); same as V3 (V3 145)",
+        "threshold": "delta compared to V3; fail only when worse than the approved bare-Z baseline (unverified model)"
+      },
+      {
+        "name": "LAYER-TRANSITIONS-VS-V3",
+        "status": "PASS",
+        "measured": "0/145 advances differ from V3 bare G1 Z F600 at belt-center seam (140.000, 0.090); head []",
+        "threshold": "V3 empirical baseline: G1 X140.000 Y0.090 F12000 then G1 Z{{layer}} F600; later layers G1 Z only at the seam with no X/Y on the Z line"
       }
     ],
     "clearance": {

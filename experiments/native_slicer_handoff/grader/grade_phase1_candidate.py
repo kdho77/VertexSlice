@@ -97,6 +97,7 @@ def main() -> None:
 
     cli = fc.run_production_cli(path)
     rules = fc.forced_rule_report(text)
+    baseline = fc.v3_baseline_bundle()
     parsed = G.parse_ramp(path)
     regions = annotate_regions(path, parsed)
     clear = fc.clearance_report(parsed)
@@ -112,9 +113,11 @@ def main() -> None:
     checks = [
         fc.ok("FILE-HASH", digest, EXPECTED_SHA),
         rules["header"],
+        rules["r3"],
         cli["check"],
-        *fc.grade_clearance(parsed, clear),
-        fc.grade_surface(parsed)[0],
+        *fc.grade_clearance(parsed, clear, baseline=baseline["clearance"]),
+        fc.grade_layer_transitions_vs_v3(parsed, clear),
+        fc.grade_surface_vs_v3(parsed, baseline["surface"])[0],
         seam[0],
         fc.grade_span("WALL-OVERLAP", walls.get("overlap"), fc.WALL_OVERLAP_MM, fc.WALL_OVERLAP_TOL_MM, "no wall pairs"),
         fc.grade_span("GYROID-ANCHOR", gyro.get("chain_overlap"), fc.ANCHOR_MM, fc.ANCHOR_TOL_MM, "no gyroid chains"),
@@ -124,6 +127,8 @@ def main() -> None:
             gyro["adjacent_overlap"]["p50"],
             gyro["adjacent_positive_fraction"],
             gyro.get("adjacent_min"),
+            reference_median_mm=fc.PHASE1_CANDIDATE_ADJ_MEDIAN_MM,
+            reference_fraction=fc.PHASE1_CANDIDATE_ADJ_FRAC,
         ))
     else:
         checks.append(fc.fail("GYROID-ADJACENT-MEDIAN", "no adjacent samples", f">= {fc.ADJACENT_MEDIAN_MIN_MM:.3f} mm"))

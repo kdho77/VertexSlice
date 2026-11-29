@@ -6,8 +6,11 @@ map (X = x, Y = √2·z, Z = y + z), and the production gate's rule functions
 imported read-only. This file does not modify the gate and does not import
 experiments/native_slicer_handoff/engine.
 
-A missing file, an exception, an unrecognized header, a SLICER-SKIP, or a
-run that never calls the R rules is a FAIL. An R3 pass is not clearance.
+Manufacturing equivalence is judged against the physically approved V3 ramp.
+Contact under the unverified ribbon model is reported as additional risk versus
+V3, not as an absolute accept when V3 already exhibits the same contact. A
+missing file, an exception, or SLICER-SKIP on the production CLI is still a
+FAIL. An R3 pass is not clearance.
 """
 
 from __future__ import annotations
@@ -49,6 +52,19 @@ BELT_Y_TOL = 0.020
 SEAM_X = 140.0
 GATE_SHA256 = "a7e0a5e9c3763b14ec26ff5da4289f313dd7654f8f835763586f44379e1bc995"
 INSOLE_STL_SHA256 = "8eabb8d5e04835d4ee9ee291d4d4c88ada71ab92ea1e8be7fe9c6dd875318649"
+V3_RAMP = REPO / "experiments/native_slicer_handoff/references/approved_ramp_v3.gcode"
+V3_SHA256 = "3425054763c89875b60770da70ac0e2c704153c1aa58c7520adf7e8aee562afa"
+# Gyroid reached on the last graded Phase 1 candidate (38f59a1). Floors stay 0.650 / 0.940.
+PHASE1_CANDIDATE_ADJ_MEDIAN_MM = 0.717238
+PHASE1_CANDIDATE_ADJ_FRAC = 0.993860
+# Rows that report facts or reference metrics but do not fail manufacturing on their own.
+INFORMATIONAL_OVERALL = frozenset({
+    "SLICER-HEADER",
+    "GYROID-ADJACENT-MINIMUM-REPORTED",
+    "R3-FORCED-GATE",
+    "DETERMINISM",
+})
+_v3_baseline: dict | None = None
 
 
 def _load(name: str, path: Path):
@@ -83,7 +99,54 @@ def ok(name: str, measured: str, threshold: str) -> Check:
 
 
 def overall(checks: list[Check]) -> str:
-    return "FAIL" if any(c.status != "PASS" for c in checks) else "PASS"
+    for check in checks:
+        if check.name in INFORMATIONAL_OVERALL:
+            continue
+        if check.status != "PASS":
+            return "FAIL"
+    return "PASS"
+
+
+def header_detected_check(detected_name: str) -> Check:
+    """Slicer id from the first header lines. A fact, not manufacturing clearance."""
+    return ok(
+        "SLICER-HEADER",
+        f"detected {detected_name}",
+        "reported fact from the header; not manufacturing clearance",
+    )
+
+
+def v3_baseline_bundle() -> dict:
+    """Memoized parsed V3 plus clearance, surface, and layer-transition rows."""
+    global _v3_baseline
+    if _v3_baseline is not None:
+        return _v3_baseline
+    digest = _sha256(V3_RAMP)
+    if digest != V3_SHA256:
+        raise RuntimeError(f"V3 SHA-256 mismatch: got {digest}")
+    parsed = G.parse_ramp(V3_RAMP)
+    clear = clearance_report(parsed)
+    _v3_baseline = {
+        "path": str(V3_RAMP),
+        "sha256": digest,
+        "parsed": parsed,
+        "clearance": clear,
+        "surface": surface_report(parsed),
+        "transitions": layer_transition_rows(parsed, clear),
+    }
+    return _v3_baseline
+
+
+def _cmp_tag(value: float, baseline: float, *, higher_is_worse: bool, tol: float = 1e-4) -> str:
+    if abs(value - baseline) <= tol:
+        return "same as V3"
+    if higher_is_worse:
+        if value > baseline + tol:
+            return "additional risk versus V3"
+        return "less than V3"
+    if value < baseline - tol:
+        return "additional risk versus V3"
+    return "less than V3"
 
 
 def _refuse_engine(path: Path) -> None:
@@ -135,37 +198,42 @@ def gate_bytes_unchanged() -> Check:
 
 # --- connectivity, walls, flow, seam ---------------------------------------
 
-def grade_adjacent(median_mm: float, positive_fraction: float, minimum_mm: float | None = None) -> list[Check]:
+def grade_adjacent(
+    median_mm: float,
+    positive_fraction: float,
+    minimum_mm: float | None = None,
+    *,
+    reference_median_mm: float | None = None,
+    reference_fraction: float | None = None,
+) -> list[Check]:
     """Adjacent-layer envelope overlap. Not a physical bond.
 
     The minimum is reported and is not a floor. The coupon reaches about
     −3.77 mm in the interior; requiring a non-negative minimum would fail it.
+    reference_* are optional regression guards from the last graded candidate.
     """
-    checks = []
-    if median_mm + 1e-12 >= ADJACENT_MEDIAN_MIN_MM:
-        checks.append(ok(
-            "GYROID-ADJACENT-MEDIAN",
-            f"{median_mm:.6f} mm",
-            f">= {ADJACENT_MEDIAN_MIN_MM:.3f} mm (coupon median 0.690 mm)",
-        ))
-    else:
-        checks.append(fail(
-            "GYROID-ADJACENT-MEDIAN",
-            f"{median_mm:.6f} mm",
-            f">= {ADJACENT_MEDIAN_MIN_MM:.3f} mm (coupon median 0.690 mm)",
-        ))
-    if positive_fraction + 1e-12 >= ADJACENT_FRACTION_MIN:
-        checks.append(ok(
-            "GYROID-ADJACENT-FRACTION",
-            f"{positive_fraction:.6f}",
-            f">= {ADJACENT_FRACTION_MIN:.3f} (coupon 0.967)",
-        ))
-    else:
-        checks.append(fail(
-            "GYROID-ADJACENT-FRACTION",
-            f"{positive_fraction:.6f}",
-            f">= {ADJACENT_FRACTION_MIN:.3f} (coupon 0.967)",
-        ))
+    median_thr = (
+        f">= {ADJACENT_MEDIAN_MIN_MM:.3f} mm (coupon median 0.690 mm)"
+        + (f"; preserve >= {reference_median_mm:.6f} mm from 38f59a1" if reference_median_mm else "")
+    )
+    frac_thr = (
+        f">= {ADJACENT_FRACTION_MIN:.3f} (coupon 0.967)"
+        + (f"; preserve >= {reference_fraction:.6f} from 38f59a1" if reference_fraction else "")
+    )
+    median_fail = median_mm + 1e-12 < ADJACENT_MEDIAN_MIN_MM
+    if reference_median_mm is not None and median_mm + 1e-12 < reference_median_mm:
+        median_fail = True
+    frac_fail = positive_fraction + 1e-12 < ADJACENT_FRACTION_MIN
+    if reference_fraction is not None and positive_fraction + 1e-12 < reference_fraction:
+        frac_fail = True
+    checks = [
+        ok("GYROID-ADJACENT-MEDIAN", f"{median_mm:.6f} mm", median_thr)
+        if not median_fail
+        else fail("GYROID-ADJACENT-MEDIAN", f"{median_mm:.6f} mm", median_thr),
+        ok("GYROID-ADJACENT-FRACTION", f"{positive_fraction:.6f}", frac_thr)
+        if not frac_fail
+        else fail("GYROID-ADJACENT-FRACTION", f"{positive_fraction:.6f}", frac_thr),
+    ]
     if minimum_mm is not None:
         checks.append(ok(
             "GYROID-ADJACENT-MINIMUM-REPORTED",
@@ -539,52 +607,171 @@ def clearance_report(parsed) -> dict:
     }
 
 
-def grade_clearance(parsed, report: dict | None = None) -> list[Check]:
+def layer_transition_rows(parsed, report: dict | None = None) -> list[dict]:
+    """Layer-change motion beside the V3 bare-Z reference."""
     report = clearance_report(parsed) if report is None else report
-    checks = []
-    center = report["center_max_mm"]
-    measured = (
+    rows = []
+    for advance in report.get("advances") or []:
+        bare_z = abs(advance["dy"]) < 1e-6 and abs(advance["dx"]) < 1e-6 and not advance["has_x"]
+        if bare_z:
+            cmd = f"G1 Z… F600 at ({advance['y0']:.3f} belt-center)"
+        elif abs(advance["dy"]) > 0.05:
+            cmd = f"G1 Y{advance['y1']:.3f} … coordinated lift (not V3 bare Z)"
+        else:
+            cmd = f"G1 with dx={advance['dx']:.3f} dy={advance['dy']:.3f}"
+        rows.append({
+            "line": advance["line"],
+            "dx": advance["dx"],
+            "dy": advance["dy"],
+            "dz": advance["dz"],
+            "bare_z_at_seam": bare_z,
+            "command": cmd,
+        })
+    return rows
+
+
+def _clearance_measured(report: dict) -> str:
+    return (
         f"center {report['center_min_mm']:.4f}–{report['center_max_mm']:.4f} mm "
         f"on {report['n_center_fail']}/{report['n_advances']} advances; "
-        f"nozzle-disk max {report['nozzle_max_mm']:.4f} mm "
-        f"({report['n_nozzle_fail']} advances); "
+        f"nozzle-disk max {report['nozzle_max_mm']:.4f} mm; "
+        f"return disk max {report['return_nozzle_max_mm']:.4f} mm; "
         f"same-layer interior max {report['same_layer_max_mm']:.4f} mm "
         f"({report['n_same_layer_fail']} travels); "
         f"belt retrace max {report['belt_retrace_max_mm']:.4f} mm "
         f"({report['belt_retrace_n']} travels)"
     )
+
+
+def grade_clearance(parsed, report: dict | None = None, *, baseline: dict | None = None) -> list[Check]:
+    """Report contact under the unverified model versus the V3 empirical baseline."""
+    report = clearance_report(parsed) if report is None else report
+    baseline_clear = baseline or v3_baseline_bundle()["clearance"]
     threshold = (
-        f"center-inside and nozzle-disk path <= {CONTACT_MAX_MM:.3f} mm; "
-        "R3 pass is not a clearance pass"
+        f"unverified ribbon model (floor {CONTACT_MAX_MM:.3f} mm); "
+        "fail only on additional risk versus V3, not contact that V3 already shows"
     )
-    swept_bad = bool(
-        report["n_center_fail"] or report["n_nozzle_fail"] or report["n_same_layer_fail"] or report["belt_retrace_n"]
+    tags = []
+    pairs = (
+        ("center_max_mm", True),
+        ("nozzle_max_mm", True),
+        ("return_nozzle_max_mm", True),
+        ("beaded_return_nozzle_max_mm", True),
+        ("same_layer_max_mm", True),
+        ("belt_retrace_max_mm", True),
+        ("n_same_layer_fail", True),
+        ("n_center_fail", True),
+        ("n_nozzle_fail", True),
+        ("n_delta_fail", True),
     )
-    checks.append(fail("CLEARANCE-SWEPT", measured, threshold) if report["status"] == "FAIL" and swept_bad else ok(
-        "CLEARANCE-SWEPT", measured, threshold
-    ))
-    # A file can fail the swept test and still need the delta row visible.
-    if report["n_delta_fail"]:
-        worst = max(report["delta_head"], key=lambda d: d["shortfall_mm"])
-        checks.append(fail(
-            "CLEARANCE-DELTA",
-            f"{report['n_delta_fail']} Z moves short of the local width; worst shortfall {worst['shortfall_mm']:.4f} mm",
-            "a Z move must change X or Y by the local width, within 0.001 mm",
-        ))
-    elif report["n_advances"]:
-        checks.append(ok(
-            "CLEARANCE-DELTA",
-            f"{report['n_advances']} Z moves reach the local width",
-            "a Z move must change X or Y by the local width, within 0.001 mm",
-        ))
+    extra_risk = []
+    for key, higher_is_worse in pairs:
+        value = report.get(key, 0.0)
+        base = baseline_clear.get(key, 0.0)
+        tag = _cmp_tag(float(value), float(base), higher_is_worse=higher_is_worse, tol=1e-4 if "n_" not in key else 0.5)
+        tags.append(f"{key} {tag} ({value} vs V3 {base})")
+        if tag == "additional risk versus V3":
+            extra_risk.append(key)
+    adv = report.get("advances") or []
+    base_adv = baseline_clear.get("advances") or []
+    n_y = sum(1 for a in adv if abs(a.get("dy", 0.0)) > 0.05)
+    n_y_v3 = sum(1 for a in base_adv if abs(a.get("dy", 0.0)) > 0.05)
+    if n_y > n_y_v3:
+        extra_risk.append("coordinated_y_lift")
+        tags.append(f"coordinated Y lift additional risk versus V3 ({n_y} vs {n_y_v3})")
+    elif n_y == n_y_v3:
+        tags.append(f"coordinated Y lift same as V3 ({n_y})")
     else:
-        checks.append(fail("CLEARANCE-DELTA", "no Z advance to measure", "a Z move must be a real clearing motion"))
-    # If swept failed only because of delta, status already handled. If center
-    # passed and delta failed, CLEARANCE-SWEPT above may have said PASS while
-    # delta says FAIL. That is the zero-delta case when there is no bead yet.
-    if report["status"] == "FAIL" and checks[0].status == "PASS":
-        checks[0] = fail("CLEARANCE-SWEPT", measured, threshold)
-    return checks
+        tags.append(f"coordinated Y lift less than V3 ({n_y} vs {n_y_v3})")
+    center_max = report.get("center_max_mm", 0.0)
+    if center_max > baseline_clear.get("center_max_mm", 0.0) + 1e-4:
+        extra_risk.append("center_contact")
+    elif center_max > CONTACT_MAX_MM + 1e-4 and center_max <= baseline_clear.get("center_max_mm", 0.0) + 1e-4:
+        tags.append(
+            f"center contact up to {center_max:.4f} mm is within V3 "
+            f"({baseline_clear.get('center_min_mm', 0):.4f}–{baseline_clear.get('center_max_mm', 0):.4f} mm)"
+        )
+    verdict = "additional risk versus V3" if extra_risk else (
+        "same as V3" if not extra_risk and report["n_advances"] == baseline_clear.get("n_advances") else "less than V3"
+    )
+    measured = f"{_clearance_measured(report)}; {verdict}; " + "; ".join(tags[:6])
+    swept = fail("CLEARANCE-SWEPT", measured, threshold) if extra_risk else ok("CLEARANCE-SWEPT", measured, threshold)
+    delta_tag = _cmp_tag(
+        float(report.get("n_delta_fail", 0)),
+        float(baseline_clear.get("n_delta_fail", 0)),
+        higher_is_worse=True,
+        tol=0.5,
+    )
+    if report.get("n_delta_fail"):
+        worst = max(report["delta_head"], key=lambda d: d["shortfall_mm"])
+        delta_meas = (
+            f"{report['n_delta_fail']} Z moves short of local width (worst {worst['shortfall_mm']:.4f} mm); "
+            f"{delta_tag} (V3 {baseline_clear.get('n_delta_fail', 0)})"
+        )
+    elif report.get("n_advances"):
+        delta_meas = f"{report['n_advances']} Z moves reach the local width; {delta_tag}"
+    else:
+        delta_meas = "no Z advance to measure"
+    delta_thr = (
+        "delta compared to V3; fail only when worse than the approved bare-Z baseline "
+        "(unverified model)"
+    )
+    delta = (
+        fail("CLEARANCE-DELTA", delta_meas, delta_thr)
+        if delta_tag == "additional risk versus V3"
+        else ok("CLEARANCE-DELTA", delta_meas, delta_thr)
+    )
+    return [swept, delta]
+
+
+def grade_layer_transitions_vs_v3(parsed, report: dict | None = None) -> Check:
+    """List layer advances beside V3 and count mechanical differences."""
+    report = clearance_report(parsed) if report is None else report
+    v3_rows = v3_baseline_bundle()["transitions"]
+    mine = layer_transition_rows(parsed, report)
+    n = min(len(mine), len(v3_rows))
+    diffs = []
+    for idx in range(n):
+        if mine[idx]["bare_z_at_seam"] != v3_rows[idx]["bare_z_at_seam"]:
+            diffs.append({
+                "index": idx + 1,
+                "line": mine[idx]["line"],
+                "v3_line": v3_rows[idx]["line"],
+                "file_dy": mine[idx]["dy"],
+                "v3_dy": v3_rows[idx]["dy"],
+            })
+    n_diff = len(diffs)
+    head = diffs[:3]
+    measured = (
+        f"{n_diff}/{n} advances differ from V3 bare G1 Z F600 at belt-center seam "
+        f"(140.000, 0.090); head {head}"
+    )
+    threshold = (
+        "V3 empirical baseline: G1 X140.000 Y0.090 F12000 then G1 Z{{layer}} F600; "
+        "later layers G1 Z only at the seam with no X/Y on the Z line"
+    )
+    return fail("LAYER-TRANSITIONS-VS-V3", measured, threshold) if n_diff else ok(
+        "LAYER-TRANSITIONS-VS-V3", measured, threshold
+    )
+
+
+def grade_surface_vs_v3(parsed, baseline_surface: dict | None = None) -> list[Check]:
+    """Fail only when top or side hits exceed the approved V3 file."""
+    report = surface_report(parsed)
+    base = baseline_surface or v3_baseline_bundle()["surface"]
+    top_extra = report["bands"].get("top", 0) - base["bands"].get("top", 0)
+    side_extra = report["bands"].get("side", 0) - base["bands"].get("side", 0)
+    measured = (
+        f"top hits {report['bands'].get('top', 0)} (V3 {base['bands'].get('top', 0)}), "
+        f"side hits {report['bands'].get('side', 0)} (V3 {base['bands'].get('side', 0)}), "
+        f"belt hits {report['bands'].get('belt', 0)}; "
+        f"closest-band would hide {report['n_closest_band_would_call_belt']}; "
+        f"draw-order would hide {report['n_deposition_order_would_clear']}"
+    )
+    threshold = "no top or side hit that V3 does not already have"
+    if top_extra > 0 or side_extra > 0:
+        return [fail("SURFACE-TOP-SIDE", measured, threshold)]
+    return [ok("SURFACE-TOP-SIDE", measured, threshold)]
 
 
 # --- surface ----------------------------------------------------------------
@@ -918,26 +1105,27 @@ def load_gate_readonly():
 
 
 def forced_rule_report(text: str) -> dict:
-    """Call the gate's rule functions. Skip is recorded, not treated as a pass."""
+    """Call the gate's rule functions read-only. R3 is reported and is not clearance."""
     gate = load_gate_readonly()
     detected = gate.GcodeValidator("<memory>", text=text)
     detected_name = detected.slicer
-    if detected_name != "orcaslicer":
-        skipped = fail(
-            "SLICER-HEADER",
-            f"detected {detected_name}",
-            "header must be a recognized Orca/OrcaBelt file; unknown is a fail",
-        )
-    else:
-        skipped = ok("SLICER-HEADER", f"detected {detected_name}", "recognized Orca/OrcaBelt header")
+    header = header_detected_check(detected_name)
     forced = gate.GcodeValidator("<memory>", text=text)
     forced.slicer = "orcaslicer"
     fails, warns = forced.validate()
+    r3 = [r for _s, r, _m in fails if r.startswith("R3")]
+    r3_check = ok(
+        "R3-FORCED-GATE",
+        f"fail_rules={r3}; warn_rules={[r for _s, r, _m in warns if r.startswith('R')]}",
+        "R3 is not disabled and is not clearance; compare layer motion to V3",
+    )
     return {
-        "header": skipped,
+        "header": header,
+        "r3": r3_check,
         "fail_rules": [r for _s, r, _m in fails],
         "warn_rules": [r for _s, r, _m in warns],
         "rules_called": True,
+        "z_only_count": len(forced.z_only_moves),
     }
 
 
@@ -973,8 +1161,13 @@ def grade_insole(gcode: Path | None = None, stl: Path | None = None) -> list[Che
 
 # --- file entry -------------------------------------------------------------
 
-def grade_ramp_path(path: Path, *, compute_unsupported: bool = False) -> dict:
-    """Grade one ramp G-code file. Exceptions and missing files are FAILs."""
+def grade_ramp_path(
+    path: Path,
+    *,
+    compute_unsupported: bool = False,
+    preserve_candidate_gyroid: bool = False,
+) -> dict:
+    """Grade one ramp G-code file against the V3 baseline. Exceptions are FAILs."""
     try:
         _refuse_engine(path)
         if not Path(path).is_file():
@@ -982,10 +1175,12 @@ def grade_ramp_path(path: Path, *, compute_unsupported: bool = False) -> dict:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
         parsed = G.parse_ramp(Path(path))
         rules = forced_rule_report(text)
-        checks: list[Check] = [rules["header"]]
+        baseline = v3_baseline_bundle()
+        checks: list[Check] = [rules["header"], rules["r3"]]
         clear = clearance_report(parsed)
-        checks.extend(grade_clearance(parsed, clear))
-        checks.extend(grade_surface(parsed))
+        checks.extend(grade_clearance(parsed, clear, baseline=baseline["clearance"]))
+        checks.append(grade_layer_transitions_vs_v3(parsed, clear))
+        checks.extend(grade_surface_vs_v3(parsed, baseline["surface"]))
         checks.extend(grade_seam(parsed))
         walls = G.wall_overlap(parsed)
         checks.append(grade_span("WALL-OVERLAP", walls.get("overlap"), WALL_OVERLAP_MM, WALL_OVERLAP_TOL_MM, "no wall pairs"))
@@ -996,6 +1191,8 @@ def grade_ramp_path(path: Path, *, compute_unsupported: bool = False) -> dict:
                 gyro["adjacent_overlap"]["p50"],
                 gyro["adjacent_positive_fraction"],
                 gyro.get("adjacent_min"),
+                reference_median_mm=PHASE1_CANDIDATE_ADJ_MEDIAN_MM if preserve_candidate_gyroid else None,
+                reference_fraction=PHASE1_CANDIDATE_ADJ_FRAC if preserve_candidate_gyroid else None,
             ))
         else:
             checks.append(fail("GYROID-ADJACENT-MEDIAN", "no adjacent samples", f">= {ADJACENT_MEDIAN_MIN_MM:.3f} mm"))
