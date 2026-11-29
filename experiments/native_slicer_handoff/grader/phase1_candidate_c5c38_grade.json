@@ -1,0 +1,1277 @@
+{
+  "sha256": "36553dc98c0665c9ec229eba8a730d6049fe1fa88ba7e30c1a094faf1c4dc07f",
+  "layer_advances": {
+    "v3_bare_z_count": 146,
+    "new_bare_z_count": 146,
+    "z_sequence_match": true,
+    "n_context_diffs": 146,
+    "context_diffs_head": [
+      {
+        "index": 1,
+        "v3_line": 43,
+        "new_line": 38,
+        "before_diff": {
+          "v3": [
+            [
+              42,
+              "G1 X140.000 Y0.090 F12000"
+            ]
+          ],
+          "new": [
+            [
+              37,
+              "G1 X140.000 Y0.090 F12000"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            46,
+            "G1 X157.540 Y0.090 E2.75495 F600"
+          ],
+          "new": [
+            41,
+            "G1 X157.540 E2.75713 F600"
+          ]
+        }
+      },
+      {
+        "index": 2,
+        "v3_line": 59,
+        "new_line": 56,
+        "before_diff": {
+          "v3": [
+            [
+              58,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              55,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            60,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            57,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 3,
+        "v3_line": 81,
+        "new_line": 79,
+        "before_diff": {
+          "v3": [
+            [
+              80,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              78,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            82,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            80,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 4,
+        "v3_line": 103,
+        "new_line": 102,
+        "before_diff": {
+          "v3": [
+            [
+              102,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              101,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            104,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            103,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 5,
+        "v3_line": 125,
+        "new_line": 125,
+        "before_diff": {
+          "v3": [
+            [
+              124,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              124,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            126,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            126,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 6,
+        "v3_line": 147,
+        "new_line": 148,
+        "before_diff": {
+          "v3": [
+            [
+              146,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              147,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            148,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            149,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 7,
+        "v3_line": 184,
+        "new_line": 184,
+        "before_diff": {
+          "v3": [
+            [
+              183,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              183,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            185,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            185,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 8,
+        "v3_line": 219,
+        "new_line": 220,
+        "before_diff": {
+          "v3": [
+            [
+              218,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              219,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            220,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            221,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 9,
+        "v3_line": 254,
+        "new_line": 256,
+        "before_diff": {
+          "v3": [
+            [
+              253,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              255,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            255,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            257,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 10,
+        "v3_line": 289,
+        "new_line": 292,
+        "before_diff": {
+          "v3": [
+            [
+              288,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              291,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            290,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            293,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 11,
+        "v3_line": 324,
+        "new_line": 328,
+        "before_diff": {
+          "v3": [
+            [
+              323,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              327,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            325,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            329,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 12,
+        "v3_line": 359,
+        "new_line": 364,
+        "before_diff": {
+          "v3": [
+            [
+              358,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              363,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            360,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            365,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 13,
+        "v3_line": 394,
+        "new_line": 400,
+        "before_diff": {
+          "v3": [
+            [
+              393,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              399,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            395,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            401,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 14,
+        "v3_line": 429,
+        "new_line": 436,
+        "before_diff": {
+          "v3": [
+            [
+              428,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              435,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            430,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            437,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 15,
+        "v3_line": 464,
+        "new_line": 472,
+        "before_diff": {
+          "v3": [
+            [
+              463,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              471,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            465,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            473,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 16,
+        "v3_line": 499,
+        "new_line": 508,
+        "before_diff": {
+          "v3": [
+            [
+              498,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              507,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            500,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            509,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 17,
+        "v3_line": 534,
+        "new_line": 544,
+        "before_diff": {
+          "v3": [
+            [
+              533,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              543,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            535,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            545,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 18,
+        "v3_line": 569,
+        "new_line": 580,
+        "before_diff": {
+          "v3": [
+            [
+              568,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              579,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            570,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            581,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 19,
+        "v3_line": 604,
+        "new_line": 616,
+        "before_diff": {
+          "v3": [
+            [
+              603,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              615,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            605,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            617,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      },
+      {
+        "index": 20,
+        "v3_line": 639,
+        "new_line": 652,
+        "before_diff": {
+          "v3": [
+            [
+              638,
+              "G1 E-0.5 F1800"
+            ]
+          ],
+          "new": [
+            [
+              651,
+              "G1 E-0.50000 F1800"
+            ]
+          ]
+        },
+        "after_diff": {
+          "v3": [
+            640,
+            "G1 E0.50 F1800"
+          ],
+          "new": [
+            653,
+            "G1 E0.50000 F1800"
+          ]
+        }
+      }
+    ],
+    "y_z_combined_moves": 0,
+    "y_return_immediately_after_z": 0
+  },
+  "diff_prev": {
+    "old_exec_lines": 39255,
+    "new_exec_lines": 39109,
+    "n_changed": 292,
+    "changes_head": [
+      {
+        "old": "G1 Y1.011 Z0.651 F600 ;lift with belt step",
+        "new": "G1 Z0.651 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y1.009 Z1.301 F600 ;lift with belt step",
+        "new": "G1 Z1.301 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.491 Z1.952 F600 ;lift with belt step",
+        "new": "G1 Z1.952 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.577 Z2.602 F600 ;lift with belt step",
+        "new": "G1 Z2.602 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.598 Z3.253 F600 ;lift with belt step",
+        "new": "G1 Z3.253 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.618 Z3.903 F600 ;lift with belt step",
+        "new": "G1 Z3.903 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.914 Z4.554 F600 ;lift with belt step",
+        "new": "G1 Z4.554 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.946 Z5.204 F600 ;lift with belt step",
+        "new": "G1 Z5.204 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.977 Z5.855 F600 ;lift with belt step",
+        "new": "G1 Z5.855 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y1.008 Z6.505 F600 ;lift with belt step",
+        "new": "G1 Z6.505 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y1.011 Z7.156 F600 ;lift with belt step",
+        "new": "G1 Z7.156 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y1.009 Z7.806 F600 ;lift with belt step",
+        "new": "G1 Z7.806 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y1.011 Z8.457 F600 ;lift with belt step",
+        "new": "G1 Z8.457 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y1.011 Z9.108 F600 ;lift with belt step",
+        "new": "G1 Z9.108 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      },
+      {
+        "old": "G1 Y1.009 Z9.758 F600 ;lift with belt step",
+        "new": "G1 Z9.758 F600 ;V3 belt advance",
+        "class": "other"
+      },
+      {
+        "old": "G1 Y0.090 F12000 ;return to belt-center seam",
+        "new": null,
+        "class": "other"
+      }
+    ],
+    "extrusion_identical": true,
+    "extrusion_count_old": 31061,
+    "extrusion_count_new": 31061
+  },
+  "gyroid_pair": {
+    "38f59a1": {
+      "median_mm": 0.7172380710765451,
+      "fraction": 0.9938599517074853,
+      "min_mm": -0.911343876556101,
+      "n_samples": 14495,
+      "chains": 2390
+    },
+    "c5c38f86": {
+      "median_mm": 0.7172380710765451,
+      "fraction": 0.9938599517074853,
+      "min_mm": -0.911343876556101,
+      "n_samples": 14495,
+      "chains": 2390
+    }
+  },
+  "grade_new": {
+    "checks": [
+      {
+        "name": "FILE-HASH",
+        "status": "PASS",
+        "measured": "36553dc98c0665c9ec229eba8a730d6049fe1fa88ba7e30c1a094faf1c4dc07f",
+        "threshold": "36553dc98c0665c9ec229eba8a730d6049fe1fa88ba7e30c1a094faf1c4dc07f"
+      },
+      {
+        "name": "SLICER-HEADER",
+        "status": "PASS",
+        "measured": "detected unknown",
+        "threshold": "reported fact from the header; not manufacturing clearance"
+      },
+      {
+        "name": "R3-FORCED-GATE",
+        "status": "PASS",
+        "measured": "fail_rules=['R3-NO-Z-ONLY']; warn_rules=['R8-Z-STEP']",
+        "threshold": "R3 is not disabled and is not clearance; compare layer motion to V3"
+      },
+      {
+        "name": "CLI-RULES",
+        "status": "FAIL",
+        "measured": "exit 0; SLICER-SKIP=True; rules_called=False",
+        "threshold": "R rules must have been called; SLICER-SKIP is a fail even when exit code is 0"
+      },
+      {
+        "name": "CLEARANCE-SWEPT",
+        "status": "FAIL",
+        "measured": "center 0.2758\u20130.4555 mm on 145/145 advances; nozzle-disk max 0.6510 mm; return disk max 0.0000 mm; same-layer interior max 14.3141 mm (5076 travels); belt retrace max 17.5400 mm (1 travels); additional risk versus V3; center_max_mm same as V3 (0.455500510770844 vs V3 0.45549343970303235); nozzle_max_mm same as V3 (0.6510000000000105 vs V3 0.6510000000000105); return_nozzle_max_mm same as V3 (0.0 vs V3 0.0); beaded_return_nozzle_max_mm same as V3 (0.0 vs V3 0.0); same_layer_max_mm additional risk versus V3 (14.314125000000029 vs V3 11.892481011163701); belt_retrace_max_mm same as V3 (17.539999999999992 vs V3 17.539999999999992)",
+        "threshold": "unverified ribbon model (floor 0.050 mm); fail only on additional risk versus V3, not contact that V3 already shows"
+      },
+      {
+        "name": "CLEARANCE-DELTA",
+        "status": "PASS",
+        "measured": "145 Z moves short of local width (worst 1.2047 mm); same as V3 (V3 145)",
+        "threshold": "delta compared to V3; fail only when worse than the approved bare-Z baseline (unverified model)"
+      },
+      {
+        "name": "LAYER-TRANSITIONS-VS-V3",
+        "status": "PASS",
+        "measured": "0/145 advances differ from V3 bare G1 Z F600 at belt-center seam (140.000, 0.090); head []",
+        "threshold": "V3 empirical baseline: G1 X140.000 Y0.090 F12000 then G1 Z{{layer}} F600; later layers G1 Z only at the seam with no X/Y on the Z line"
+      },
+      {
+        "name": "SURFACE-TOP-SIDE",
+        "status": "PASS",
+        "measured": "top hits 0 (V3 0), side hits 0 (V3 0), belt hits 1598; closest-band would hide 0; draw-order would hide 0",
+        "threshold": "no top or side hit that V3 does not already have"
+      },
+      {
+        "name": "SEAM",
+        "status": "PASS",
+        "measured": "146 outer loops, 0 off the belt seam",
+        "threshold": "seam on the belt face (140, 0.090); not on a distinct top or side"
+      },
+      {
+        "name": "WALL-OVERLAP",
+        "status": "PASS",
+        "measured": "n=614 min 0.22918 max 0.23081 mm",
+        "threshold": "every value within 0.230 \u00b1 0.020 mm"
+      },
+      {
+        "name": "GYROID-ANCHOR",
+        "status": "PASS",
+        "measured": "n=2390 min 0.22900 max 0.23000 mm",
+        "threshold": "every value within 0.230 \u00b1 0.020 mm"
+      },
+      {
+        "name": "GYROID-ADJACENT-MEDIAN",
+        "status": "PASS",
+        "measured": "0.717238 mm",
+        "threshold": ">= 0.650 mm (coupon median 0.690 mm); preserve >= 0.717238 mm from 38f59a1"
+      },
+      {
+        "name": "GYROID-ADJACENT-FRACTION",
+        "status": "FAIL",
+        "measured": "0.993860",
+        "threshold": ">= 0.940 (coupon 0.967); preserve >= 0.993860 from 38f59a1"
+      },
+      {
+        "name": "GYROID-ADJACENT-MINIMUM-REPORTED",
+        "status": "PASS",
+        "measured": "-0.911344 mm (not a floor)",
+        "threshold": "reported only; coupon interior minimum is about -3.77 mm"
+      }
+    ],
+    "overall": "FAIL",
+    "clearance": {
+      "status": "FAIL",
+      "threshold_mm": 0.05,
+      "n_advances": 145,
+      "n_center_fail": 145,
+      "n_nozzle_fail": 145,
+      "n_beaded": 145,
+      "n_beaded_clear": 0,
+      "n_with_x": 0,
+      "beaded_return_nozzle_max_mm": 0.0,
+      "beaded_return_nozzle_min_mm": 0.0,
+      "beaded_nozzle_max_mm": 0.6510000000000105,
+      "beaded_center_max_mm": 0.455500510770844,
+      "n_same_layer_fail": 5076,
+      "n_delta_fail": 145,
+      "n_return_nozzle_fail": 0,
+      "return_nozzle_max_mm": 0.0,
+      "return_center_max_mm": 0.0,
+      "returns_head": [],
+      "center_min_mm": 0.2757963934000949,
+      "center_max_mm": 0.455500510770844,
+      "nozzle_max_mm": 0.6510000000000105,
+      "same_layer_max_mm": 14.314125000000029,
+      "same_layer_longest": {
+        "line": 64190,
+        "inside_mm": 14.314125000000029,
+        "layer": 137,
+        "feature_nearby": null
+      },
+      "belt_retrace_n": 1,
+      "belt_retrace_max_mm": 17.539999999999992,
+      "belt_retrace_line": 42,
+      "max_center_mm": 17.539999999999992,
+      "advances_head": [
+        {
+          "line": 56,
+          "center_mm": 0.32549892904969746,
+          "nozzle_mm": 0.6499999999999999,
+          "return_center_mm": 0.0,
+          "return_nozzle_mm": 0.0,
+          "dx": 0.0,
+          "dy": 0.0,
+          "dz": 0.6499999999999999,
+          "y0": 0.09,
+          "y1": 0.09,
+          "has_x": false,
+          "n_belt_beads": 2
+        },
+        {
+          "line": 79,
+          "center_mm": 0.36591008159450866,
+          "nozzle_mm": 0.651,
+          "return_center_mm": 0.0,
+          "return_nozzle_mm": 0.0,
+          "dx": 0.0,
+          "dy": 0.0,
+          "dz": 0.651,
+          "y0": 0.09,
+          "y1": 0.09,
+          "has_x": false,
+          "n_belt_beads": 4
+        },
+        {
+          "line": 102,
+          "center_mm": 0.4259328407155287,
+          "nozzle_mm": 0.6499999999999999,
+          "return_center_mm": 0.0,
+          "return_nozzle_mm": 0.0,
+          "dx": 0.0,
+          "dy": 0.0,
+          "dz": 0.6499999999999999,
+          "y0": 0.09,
+          "y1": 0.09,
+          "has_x": false,
+          "n_belt_beads": 6
+        }
+      ],
+      "same_layer_head": [
+        {
+          "line": 150,
+          "inside_mm": 0.25,
+          "layer": 6
+        },
+        {
+          "line": 162,
+          "inside_mm": 0.25,
+          "layer": 6
+        },
+        {
+          "line": 186,
+          "inside_mm": 0.2379166666666667,
+          "layer": 7
+        }
+      ],
+      "delta_head": [
+        {
+          "line": 56,
+          "shortfall_mm": 0.92065,
+          "dx": 0.0,
+          "dy": 0.0,
+          "w": 0.92065
+        },
+        {
+          "line": 79,
+          "shortfall_mm": 1.03495,
+          "dx": 0.0,
+          "dy": 0.0,
+          "w": 1.03495
+        },
+        {
+          "line": 102,
+          "shortfall_mm": 1.20472,
+          "dx": 0.0,
+          "dy": 0.0,
+          "w": 1.20472
+        }
+      ],
+      "r3_not_used": true
+    },
+    "surface": {
+      "bands": {
+        "belt": 1598,
+        "top": 0,
+        "side": 0
+      },
+      "n_bad": 0,
+      "bad": [],
+      "bad_head": [],
+      "n_closest_band_would_call_belt": 0,
+      "n_deposition_order_would_clear": 0,
+      "closest_band_would_call_belt": [],
+      "deposition_order_would_clear": []
+    },
+    "rules": {
+      "header": {
+        "name": "SLICER-HEADER",
+        "status": "PASS",
+        "measured": "detected unknown",
+        "threshold": "reported fact from the header; not manufacturing clearance"
+      },
+      "r3": {
+        "name": "R3-FORCED-GATE",
+        "status": "PASS",
+        "measured": "fail_rules=['R3-NO-Z-ONLY']; warn_rules=['R8-Z-STEP']",
+        "threshold": "R3 is not disabled and is not clearance; compare layer motion to V3"
+      },
+      "fail_rules": [
+        "R3-NO-Z-ONLY"
+      ],
+      "warn_rules": [
+        "R8-Z-STEP"
+      ],
+      "z_only_count": 145
+    },
+    "cli": {
+      "exit_code": 0,
+      "output_tail": "\n============================================================\n  Belt G-code Validation: ramp_candidate.gcode\n  Slicer: unknown  |  Layers: 0  |  Moves: 0\n============================================================\n\n    PASS  [SLICER-SKIP] Slicer detected: 'unknown' \u2014 OBP belt checks apply to OrcaSlicer only. Passing without checks.\n\n\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\n  RESULT: PASSED \u2014 Safe to print\n  All 1 checks passed.\n\n"
+    },
+    "gyroid": {
+      "n_chains": 2390,
+      "chain_overlap": {
+        "n": 2390,
+        "min": 0.22900000000000098,
+        "p50": 0.2300000000000001,
+        "max": 0.23000000000002385,
+        "mean": 0.22999958158995956
+      },
+      "chain_distance": {
+        "n": 2390,
+        "min": 0.6199999999999761,
+        "p50": 0.7699999999999999,
+        "max": 0.770999999999999,
+        "mean": 0.7626573221757308
+      },
+      "chain_all_within_0_230_pm_0_02": true,
+      "x_spacing": [
+        {
+          "layer": 36,
+          "n_chains": 13,
+          "median_x_gap": 2.798500000000004,
+          "min_x_gap": 0.9654999999999916
+        },
+        {
+          "layer": 100,
+          "n_chains": 17,
+          "median_x_gap": 2.0242079670329645,
+          "min_x_gap": 1.052107142857139
+        },
+        {
+          "layer": 146,
+          "n_chains": 32,
+          "median_x_gap": 1.6208562500000028,
+          "min_x_gap": 0.3160928571428485
+        }
+      ],
+      "adjacent_n": 14495,
+      "adjacent_overlap": {
+        "n": 14495,
+        "min": -0.911343876556101,
+        "p50": 0.7172380710765451,
+        "max": 1.0,
+        "mean": 0.7079701740238282
+      },
+      "adjacent_positive_fraction": 0.9938599517074853,
+      "adjacent_min": -0.911343876556101
+    },
+    "walls": {
+      "n": 614,
+      "overlap": {
+        "n": 614,
+        "min": 0.22918000000000016,
+        "p50": 0.22999999999999998,
+        "max": 0.23081000000000018,
+        "mean": 0.22999977198696944
+      },
+      "max_abs_machine_gap_minus_physical_mm": 1.1102230246251565e-16
+    },
+    "flows": {
+      "n_extrusions": 30916,
+      "narrow": 0,
+      "peak": {
+        "q": 27.461535082494002,
+        "w": 1.0937,
+        "speed": 60.0,
+        "layer": 21,
+        "feature": "Gap infill"
+      },
+      "e_over_prediction": {
+        "X": {
+          "n": 1173,
+          "min": 0.9998877072555813,
+          "p50": 0.9999998524034032,
+          "max": 1.0000657909763848,
+          "mean": 0.9999939585667235
+        },
+        "Y": {
+          "n": 2059,
+          "min": 0.9997126838989464,
+          "p50": 0.9999998206870532,
+          "max": 1.0002738131111915,
+          "mean": 0.9999983261329036
+        },
+        "diag": {
+          "n": 27684,
+          "min": 0.9995718631000109,
+          "p50": 1.0000019423148734,
+          "max": 1.0003048233757261,
+          "mean": 1.0000015939618743
+        }
+      }
+    },
+    "unsupported": {
+      "max_run_mm": 0.0,
+      "max_run": null,
+      "min_support_overlap_mm": 0.17279999999999995,
+      "min_support": {
+        "line": 64,
+        "layer": 2,
+        "feature": "Outer wall",
+        "overlap_mm": 0.17279999999999995
+      },
+      "n_extrusions": 30916
+    }
+  },
+  "surface_prev": {
+    "bands": {
+      "belt": 2472,
+      "top": 8,
+      "side": 0
+    },
+    "n_bad": 8,
+    "bad": [
+      {
+        "layer": 2,
+        "line": 58,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      },
+      {
+        "layer": 2,
+        "line": 59,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "top"
+      },
+      {
+        "layer": 3,
+        "line": 82,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      },
+      {
+        "layer": 3,
+        "line": 83,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      },
+      {
+        "layer": 4,
+        "line": 105,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      },
+      {
+        "layer": 4,
+        "line": 106,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      },
+      {
+        "layer": 5,
+        "line": 128,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      },
+      {
+        "layer": 5,
+        "line": 129,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      }
+    ],
+    "bad_head": [
+      {
+        "layer": 2,
+        "line": 58,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      },
+      {
+        "layer": 2,
+        "line": 59,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "top"
+      },
+      {
+        "layer": 3,
+        "line": 82,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      },
+      {
+        "layer": 3,
+        "line": 83,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      },
+      {
+        "layer": 4,
+        "line": 105,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      },
+      {
+        "layer": 4,
+        "line": 106,
+        "hits": [
+          "belt",
+          "top"
+        ],
+        "closest_only": "belt"
+      }
+    ],
+    "n_closest_band_would_call_belt": 7,
+    "n_deposition_order_would_clear": 8,
+    "closest_band_would_call_belt": [
+      58,
+      82,
+      83,
+      105,
+      106,
+      128
+    ],
+    "deposition_order_would_clear": [
+      58,
+      59,
+      82,
+      83,
+      105,
+      106
+    ]
+  }
+}
