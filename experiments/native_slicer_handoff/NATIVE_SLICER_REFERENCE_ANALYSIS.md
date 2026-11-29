@@ -1,10 +1,10 @@
 # Native slicer reference analysis (Phase 0)
 
-The approved test piece is a 36 mm wide wedge. It starts about 1.5 mm thick and rises to about 10 mm over 85 mm, with a 45 degree cut at the back. The seam sits in the middle of the face that rides on the belt. Thin sections are solid. Thicker sections use two walls and a gyroid fill. This phase only measured files. It did not change the slicer, and it did not send anything to a printer.
+The approved test piece is 36 mm wide, across the belt. That 36 mm figure is the width, not the length. The length is an 85 mm slope: thickness rises from 1.5 mm to 10 mm at 1 mm per 10 mm of travel, then a 45 degree cut adds 10 mm at the back. The seam sits in the middle of the face that rides on the belt. Thin sections are solid. Thicker sections use two walls and a gyroid fill. This phase measured files and wrote the acceptance tests. It did not change the slicer, and it did not send anything to a printer.
 
-All five reference files are now in the branch. Their checksums match the manifest. The public ramp and the extracted V3 ramp have the same 17,605 machine commands. V2 is the same path with slower speeds. The Cura file is a different object at a 0.6 mm layer height; V3 copied its speed targets, not its toolpath. The experimental insole is not an approved print. It follows the same belt step and the same wide-bead formula in most places, and it also contains narrow beads, travels across the outer wall, and a first layer that fails an existing safety check.
+All five reference files are in the branch. Their checksums match the manifest. The public ramp and the extracted V3 ramp have the same 17,605 machine commands. That identity is between the two repository copies. The pre-redaction bytes are not in the repository, so their hash was not recomputed. V2 is the same path with slower speeds. The Cura file is a different object. The experimental insole is not an approved print and is not evidence that a ramp pass is an insole pass.
 
-The outer shape of the ramp can be rebuilt from the rules below. The largest miss against the file is 0.0011 mm. The gyroid formula is still unknown. A belt advance that puts X, Y, and Z on one line passes every existing safety rule that the bare `G1 Z` move fails, and it does not move any extruded bead. That was checked on a copy under `/tmp`. No safety rule was edited. The native engine is not started.
+The outer shape rebuilds to 0.0011 mm. Every gyroid chain meets the inner wall with the same 0.230 mm bead-envelope overlap the walls use. A centerline gap of 0.20 mm is the wrong test: the closest centerline is 0.62 mm away, and the envelopes still overlap by 0.230 mm. The original gyroid equation was not recovered in a bounded search. Phase 1 can use a stated gyroid and grade it on those measured characteristics. The belt advance that keeps the layer change on the belt face moves one bead width in X while Z changes, then returns to the seam. Restating the same XY with a zero move is rejected. Deposited beads do not move. No safety rule was edited. Phase 0 does not claim a physical bond. That is a later print.
 
 ## Scope
 
@@ -52,10 +52,12 @@ Public ramp SHA-256 remains `3425054763c89875b60770da70ac0e2c704153c1aa58c7520ad
 | Peak ramp flow 27.462 mm³/s | Known | Layer 21 gap bead, 1.09372 mm at 60 mm/s |
 | Insole peak flow 29.641 mm³/s | Known | Measured. Under 35. Not a target |
 | Orca `efix` was not applied to V3 | Known | X, Y, and diagonal moves share E per millimetre |
-| 146 bare `G1 Z` advances fail R3; a combined XYZ form passes R3, R7, and R11 with extrusion unchanged | Known | Forced gate run, before and after, on a `/tmp` copy |
+| 146 bare `G1 Z` advances, 145 of them counted by R3, all at (140, 0.090) and F600 | Known | Every move is listed in `phase0_correction_measurements.json` |
+| A bead-width chord along Y=0.090 clears forced R3 and leaves all 15,645 extrusions identical | Known | `/tmp` copy only. A zero-delta XY restatement is not this result |
+| Adjacent bead overlap 0.230 mm, and every gyroid chain overlaps the inner wall by the same amount | Known | 614 wall pairs and 786 chains, both widths used |
 | Cura speed targets that V3 states (belt 20, other outer 35, infill 60, travel 200) | Known | Counted from Cura motion, including standalone `G1 F` lines |
 | Generator source | Unknown | Not in this tree and not in `git log -S` across all history |
-| Gyroid equation | Unknown | Textbook surface still misses the V3 points. The insole file has no equation |
+| Original gyroid equation | Not recovered | Held-out median \|f\| is 0.73. Phase 1 uses the stated substitute and the measured overlap, not this equation |
 | Extrusion rule for `w < 0.46` | Unknown | The ramp has none. The insole emits 19,351 and they do not fit the wide-bead formula |
 | Body of `PRINT_START` | Unknown | The line is a macro call |
 | Deployed Railway image | Not verified | The Docker file was read. The running image was not pulled |
@@ -130,7 +132,51 @@ Against all 146 layers, that prediction misses the file by at most 0.00065 mm in
 
 Orca `efix` is not in the file. Median filament per gantry millimetre is the same on X, Y, and diagonal moves, and it is the rounded-rectangle area divided by the 1.75 mm filament area. Running `efix` would lighten the Y beads. Native paths must not apply it.
 
-The gyroid comment says "zero isosurface" and that phase advances with physical layer height. On 5,576 thick-layer midpoints the usual `sin·cos` and `sin·sin` surfaces, periods 4 to 10 mm, still have a best median absolute value of 0.54. Points on the surface would sit near 0. The equation remains unknown. Chains do not meet the inner wall: the nearest endpoint on the ramp is 0.62 mm from the inner centerline.
+## Length, in both frames
+
+36 mm and 85 mm are both in the executed moves. They are not two estimates of one length.
+
+Machine frame, from the outer faces of the extruded walls. Face = centerline ± `w/2`.
+
+| Quantity | From the moves |
+|---|---|
+| Across-belt width | 36.001 mm. Faces sit at X = 122.000 and X = 158.000. The largest layer misses 36.00 mm by 0.001 mm |
+| Belt coordinate of the layer planes | Z = 0.651 on layer 1 and Z = 94.979 on layer 146. The span is 94.328 mm |
+| Belt-edge centerline | Y = 0.090 on every layer. Inverse map: height `Y/√2` = 0.064 mm, along-belt position `Z − Y/√2` runs from 0.587 mm to 94.915 mm |
+
+Part frame, from the same faces. Thickness `T` is the outer-face Y span divided by `√2`. Station is `Z − T`. The file's own comments use that identity (`station + thickness = Z`). Move-derived thickness misses the comment by at most 0.0008 mm, and station misses it by at most 0.0012 mm.
+
+| Layer | Machine Y bottom, top | Machine Z | Part station | Part thickness |
+|---|---|---:|---:|---:|
+| 1 | 0.090, 0.090 | 0.651 | 0.000 | 0.651 |
+| 2 | 0.090, 0.895 | 1.301 | 0.000 | 1.301 |
+| 3 | 0.090, 1.065 | 1.952 | 0.411 | 1.541 |
+| 28 | 0.090, 3.360 | 18.215 | 15.196 | 3.019 |
+| 146 | 0.090, 13.229 | 94.979 | 84.981 | 9.998 |
+
+Layers 1 and 2 are the vertical toe at station 0. Their thickness is the layer's own Z, 0.651 mm and then 1.301 mm, still under the 1.5 mm toe. From station 0.2 onward, thickness is `1.5 + 0.1 · station`. A straight fit on those layers has slope 0.10000 mm of thickness per mm of station, which is 1.000 mm per 10 mm of travel. The largest miss against `1.5 + 0.1 · station` is 0.0004 mm. The last station is 84.981 mm and the last thickness is 9.998 mm. The spec length `(10 − 1.5) / 0.1` is 85 mm. The slope in the file is that slope.
+
+Machine Z at the thick end is about 95 mm because `Z = y + z`, and `84.981 + 9.998 = 94.979`. Treating that belt coordinate as the ramp length mixes the along-belt position with the height. The width is the 36 mm X span. The physical ramp length is the 85 mm station run.
+
+## Wall overlap and gyroid anchoring
+
+Overlap uses both bead widths: `(w_a + w_b) / 2 − centerline distance`. A positive value means the envelopes intersect. A centerline test of 0.20 mm does not.
+
+Adjacent parallel beads, spacing under 1.2 mm so opposite faces of a thick section are not paired: 614 pairs. Overlap minimum 0.2293 mm, median 0.2300 mm, maximum 0.2308 mm. That 0.230 mm is a feature of the approved coupon. A pair at 0.10 mm or at 0.40 mm fails a `0.230 ± 0.02` check.
+
+Same-layer gyroid anchoring, separately: 786 chains. Every chain's closest approach to the inner wall has envelope overlap between 0.2297 mm and 0.2305 mm. The closest centerline gap is 0.620 mm, on a 0.707 mm gyroid bead against a 1.00 mm wall: `(0.707 + 1.00) / 2 − 0.620 = 0.230`. A 1.00 mm gyroid bead meets the wall at a 0.770 mm centerline gap and the same 0.230 mm overlap. Interior gyroid segments are far from the wall. The anchor is the chain's closest approach, not the median segment.
+
+Adjacent-layer gyroid connectivity, separately, in machine XY: 6,996 sampled segments against the next sparse layer. Median envelope overlap 0.690 mm. 96.7% have positive overlap. The minimum is −3.77 mm, so some interior segments do not sit on a bead in the next layer. This is a geometric connectivity figure. It is not a physical bond. Phases 2 and 3 print the part.
+
+## Gyroid equation, time-boxed
+
+The comment says "zero isosurface" and that phase advances with physical layer height. The search used the part frame `x = X − 140`, `y = Y/√2`, `z = Z − Y/√2`, the standard gyroid and Schwarz P, periods 4, 6, 8 and 10 mm, independent phases `{0, π/2}` on each axis, rotations 0° and 45°, and scales `(1,1,1)`, `(1, √2, 1)` and `(1, 1, √2)`. Layers whose index is a multiple of 5 were held out. The best train median \|f\| is 0.717. The same coefficients on the held-out layers score 0.729, with a 90th percentile of 1.31. Points on the surface would score near 0. The original equation is not recovered. The search stops.
+
+Phase 1 does not wait on that equation. The substitute, in the part frame:
+
+`f = sin(kx) cos(ky) + sin(ky) cos(kz) + sin(kz) cos(kx)`, `k = 2π / 4.2`.
+
+4.2 mm is the median spacing of gyroid chains on layer 36, which measures 4.175 mm. It is the manufacturing scale, not a recovered period. The z phase advances by `k · 0.46` each physical layer. Bead width follows the coupon, 0.70 mm on the early sparse layers and 1.00 mm from layer 36, at 60 mm/s. A 1.00 mm bead at 60 mm/s is 24.88 mm³/s. Chains are clipped inside the inner wall and each chain's closest approach overlaps that wall by `0.230 ± 0.02` mm. Adjacent layers must keep median envelope overlap at least 0.20 mm and a positive fraction of at least 0.90. The coupon measures 0.690 mm and 0.967. Grade those characteristics. Do not grade pointwise distance to the original polylines, and do not call the substitute the original gyroid.
 
 ## Profile that was commanded
 
@@ -150,39 +196,94 @@ V3 preamble, in order: `M201 X5000 Y5000 Z100 E5000`, `M203 X500 Y500 Z20 E60`, 
 
 The appended Orca config block disagrees with this motion: it describes a 0.40 mm nozzle in one header field, speeds 26 and 42, a 0.32 mm layer cap, pressure advance off, retraction length 0, and flow ratios that are not in the E values. `;Dimension … 0.400` is the stale nozzle field. The motion is a 1.00 mm nozzle. `check_gcode.py` passes the file because a config block exists, `print_direction` is `toe_first`, and `slow_down_layer_time` is 4. It does not read a move.
 
-## Coordinated belt advance
+## The 146 belt advances, and what R3 measures
 
-`validation/belt_gcode_gate.py` was not modified. As a command-line run, both the original and the rewritten file are detected as `unknown` and return `SLICER-SKIP`, because the header does not say OrcaSlicer. The results below force the slicer flag to `orcaslicer` and call the same rule functions. A skip is not a pass.
+`validation/belt_gcode_gate.py` was not modified. Every one of the 146 advances is in `phase0_correction_measurements.json` with its line number, the position before, the Z after, the feed, and whether R3 counts it. They are not 146 different motions.
 
-R3 counts a move that contains Z and does not contain X, Y, or E, after the first extrusion. The ramp has 145 such moves. The rule text says the v7 crash was a split Z/XY travel, whose corner let the nozzle descend through the model, and tells the writer to use one combined XYZ layer change. R7 is the first model layer's Y in `[0, 2.0]`. R11 is gantry Y at or above −0.05 mm. Neither one is the Z-only rule. On the original ramp R7 and R11 already pass. R3 does not. R8 warns because 0.651 mm is not the 0.283 mm constant baked in for a 0.2 mm layer. That warning is expected and is not a failure.
+| | All 146 |
+|---|---|
+| Position before | X = 140.000, Y = 0.090. No other XY occurs |
+| Command | `G1 Z… F600`, so ΔX = 0 and ΔY = 0 |
+| Feed | 600 mm/min, which is 10 mm/s |
+| ΔZ | 0.650 to 0.651 mm after the first. The mean is 0.65054 mm |
+| First | Line 43, `G1 Z0.651 F600`, before any extrusion. R3 does not count it |
+| Second | Line 59, from Z 0.651 to 1.301. R3 counts it |
+| Last | Line 34262, from Z 94.328 to 94.979. R3 counts it |
+| Counted by R3 | 145 |
 
-The rewrite, applied only to a copy in `/tmp`:
+R3 measures a syntactic pattern: a `G0` or `G1` that contains a Z word and does not contain an X, Y, or E word, after the first model extrusion. It does not measure whether the gantry moved. Writing `X140 Y0.090` on that line with no change in X or Y satisfies the parser and leaves the nozzle stationary. That restatement is not an acceptable fix.
 
-- If a non-extruding XY move occurs before the next extrusion, replace the bare `G1 Z… F600` and that XY line with one `G1 X… Y… Z… F600`. The belt feed stays 10 mm/s. The XY endpoint does not move.
-- If the next motion is already an extrusion at the current point, restate the current X and Y on the Z line. Feed stays 600.
+What the motion does on this printer: a Z word advances the belt. With X and Y unchanged the nozzle stays put, and plastic that is stuck to the belt slides under it. The rule's own note describes the v7 crash as a split travel whose corner let the nozzle descend through the model, and it tells the writer to combine XYZ. The ramp's advances are not that descent. They sit on the belt-face seam. They are still a stationary nozzle while the belt moves.
 
-Result on V3: 140 advances fold into a real diagonal (median XY length 1.71 mm, maximum 4.27 mm). 6 advances, the first six layers, restate X = 140 and Y = 0.090, so their geometric path is the same as the bare Z move. Those six have no second leg, so there is no split corner to remove, and a Y lift is not required. A lift above 2 mm on the way out of layer 1 would be scored by R7 and could fail it. None was added.
+The bead is a line along X. Its half-extent along the belt is `(w/2)/√2`, because a machine-Y offset of `w/2` is that far along the belt at constant machine Z. A pure +Z move travels `ΔZ = 0.6505` mm in that direction. Contact lasts only for the half-width, then the nozzle is in air, because 0.6505 mm is longer than the half-width:
 
-All 15,645 extrusion segments, including E and F, are identical before and after. Maximum deviation of deposited paths is 0. The seam stays at (140.000, 0.090).
+| Bead width | Along-belt half-width | Pure-Z contact |
+|---|---:|---:|
+| 0.780 mm | 0.276 mm | 0.276 mm |
+| 1.000 mm | 0.354 mm | 0.354 mm |
+| 1.288 mm | 0.455 mm | 0.455 mm |
 
-| Rule | V3 original, forced | Coordinated copy, forced |
+That is drag through the belt-edge bead. A coupon that printed does not make the drag allowed. R3 is the right model of the stationary-nozzle move. The gate stays as it is.
+
+## Belt-face chord
+
+The advance that replaces all 146, including the six layers that have no later travel to fold into, is a real move along the belt-facing centerline. It is analysis only, written under `/tmp/vertexslice-phase0-rewrite/ramp_v3_belt_chord.gcode`.
+
+For each bare `G1 Zz F600`, with the nozzle already at `(x, 0.090)` and `w` the local bead width:
+
+`G1 X{x+w} Y0.090 Zz F600`
+
+`G1 X{x} Y0.090 F600`
+
+Y stays 0.090, so the layer change stays on the belt face and returns to the center before any extrusion. `|ΔX|` is the local bead width: minimum 0.780 mm, median 1.000 mm, maximum 1.288 mm. It is never zero. The seam of the extrusion stays at (140.000, 0.090). No travel is added on the top or the sides.
+
+All 15,645 extrusion segments, including E and F, are identical. Maximum deviation of deposited paths is 0.
+
+The chord does not reduce plastic contact. At w = 1.00 mm the path length is 1.193 mm and the portion inside the previous bead is 0.648 mm, against 0.354 mm for the pure Z move. At the narrowest bead the chord contact is 0.431 mm against 0.276 mm. The return is at the new Z, one layer step past the previous bead, so that return is beyond the previous bead's along-belt half-width. The chord removes the stationary nozzle. It does not claim a shorter drag. Phase 2 is the print that measures the drag.
+
+Forced gate, slicer flag set to `orcaslicer`, same rule functions, gate file unchanged:
+
+| Rule | V3 original | Chord copy |
 |---|---|---|
-| R1 Z constant in a layer | pass | pass |
-| R2 no negative Z | pass | pass |
 | R3 no Z-only move | fail, 145 | pass |
-| R4 Z on at most 3 moves | pass | pass |
-| R5 extrusion has no Z | pass | pass |
-| R6 Y-lift heuristic | pass | pass |
-| R7 first-layer Y | pass, [0.090, 0.090] | pass, [0.090, 0.090] |
+| R1, R2, R4, R5, R6, R7, R9, R11 | pass | pass |
+| R7 first-layer Y | [0.090, 0.090] | [0.090, 0.090] |
 | R8 step versus 0.283 mm | warn, 0.651 | warn, 0.651 |
-| R9 Z increases | pass | pass |
-| R11 gantry Y | pass | pass |
 
-The same rewrite on the insole copy folds all 347 advances, keeps every extrusion tuple, and clears R3. R7 still fails at Y = 2.002 because the first layer's wall is that tall. R11 still passes. The form generalizes. It does not waive a first layer that is itself over the R7 limit.
+The command-line gate still returns `SLICER-SKIP` on both files, because the header does not say OrcaSlicer. That skip is not a pass. See the fail-closed design below.
+
+## Travels against beads already deposited
+
+A centerline crossing uses parameters in `(1e-4, 1−1e-4)`, so a travel that ends on a segment is not a crossing. On the last layer the top edge runs from (157.5, 13.229) to (122.5, 13.229). A travel from (140, 0.090) to the midpoint of that edge is not a proper crossing. A travel from (140, 0.090) to (140, 15.229), which goes 2 mm past the edge, is a proper crossing. The negative control is the second travel.
+
+Against beads already deposited on the same layer, the ramp's travels classify as:
+
+| Class | Count | What it hits |
+|---|---:|---|
+| Collinear overlap of the outer wall | 1 | Layer 1 belt-only return, lying on the toe bead |
+| Swept nozzle on the outer wall | 464 | Interior of the travel within `0.5 + w/2` of an outer centerline |
+| Swept nozzle on gyroid | 551 | Same test, gyroid already extruded |
+| Centerline crossing of gyroid | 181 | Proper intersection of a travel with gyroid already extruded |
+| Collinear overlap of gyroid | 1 | A retrace of a gyroid segment |
+
+The 531 travels whose closest outer wall is inside the nozzle-plus-bead limit are all on the belt face, Y under 0.25 mm. None of them is the top edge. None of them is a side. Endpoint contact at the seam is the belt-face case, not a top-surface failure.
+
+Previous-layer walls, in machine XY only: 1,193 of 2,971 travels come within `0.5 + w/2` of a wall from the layer below. Those walls are one belt step, 0.651 mm, away in Z. The bead's along-belt half-width is about 0.35 mm at w = 1, so the new plane is past that bead. An in-plane footprint overlap at the next Z is not, by itself, a collision.
+
+## Fail-closed check for native G-code
+
+Design only. `validation/belt_gcode_gate.py` is unchanged, and its command-line skip of an unrecognized header stays.
+
+A native safety check fails closed:
+
+- `detect_slicer()` returning unknown, a `SLICER-SKIP` exit, or a path that never called the R rules is a failure. It is not a passed safety check.
+- The grader forces the slicer flag and calls the rule functions, and separately records that the command-line skip on this header is a fail for native output.
+- A native emitter that omits validation does not get a pass by default.
+- The production gate is not edited to do this. Orca files keep the behavior they have today.
 
 ## Feasibility
 
-The native engine can reproduce the approved ramp's walls, solid fill, seam, speeds, and extrusion from the analytic solid above. The rebuilt centerlines are within 0.0011 mm. It cannot yet claim the gyroid, because the equation is unknown. It should not be asked to copy the experimental insole. That file shows the same layer step, the same speed policy, placement at X = 140, and a half-millimetre width inset, and it also shows the defects listed above. A full insole is a later test of those rules against the STL, graded by exterior error and by the frozen gates, not by matching the experimental G-code.
+The native engine can reproduce the approved ramp's walls, solid fill, seam, speeds, and extrusion from the analytic solid above. The rebuilt centerlines are within 0.0011 mm. The gyroid is the stated substitute, graded on envelope overlap, flow, and containment. It should not be asked to copy the experimental insole. That file shows the same layer step and the same speed policy, and it also shows the defects listed above. A ramp that passes does not establish the insole. The insole is Phase 3, graded against the STL and the frozen gates, not against the experimental G-code.
 
 Pure Python is enough for the ramp. The earlier micro-benchmark on this machine (450 gyroid grids, rectangular offsets, one plane test of the OrthoCAD fixture) still puts a vectorized insole in the seconds-to-tens-of-seconds range, and a Python loop over every triangle and every segment on every layer can reach the 260 s HTTP cutoff. That is an implementation risk. No insole was sliced here.
 
@@ -194,79 +295,103 @@ Unchanged by this update. `main` is still `97f117af1c`. The new handoff commit `
 
 ## Conflicts with the spec
 
-1. The bare `G1 Z` moves fail R3. R7 and R11 pass on the ramp. A plan that only checks R7 and R11 accepts the move the gate calls the v7 crash. The combined form above passes R3 without a gate edit and without moving a bead.
-2. The command-line gate skips this header. A grader has to force the Orca flag. Preserving the gates includes preserving that skip until a later approved change.
+1. The bare `G1 Z` moves fail R3. R7 and R11 pass on the ramp. A plan that only checks R7 and R11 accepts the stationary-nozzle move. The belt-face chord passes R3 without a gate edit and without moving a bead. A zero-delta XY word does not.
+2. The command-line gate skips this header. For native output that skip is a failure, by the fail-closed design above. The production gate is not edited, so Orca's skip behavior is unchanged.
 3. R8 warns on a correct 0.46 mm belt step. Record the warning. Do not edit `Z_STEP_EXPECTED`.
 4. The ramp's gyroid switch is the envelope crossing 3.02 mm. The width cap does not force it. "Not a universal 3 mm cutoff" remains right for an insole whose thickness varies across the foot. It is wrong if it is read as "this coupon does not switch near 3 mm."
 5. Insole peak flow is 29.641 mm³/s, now measured. The ramp peak is 27.462. The 35 mm³/s figure is a ceiling the ramp never reaches.
 6. The experimental insole's first layer fails R7 by 0.002 mm. Raising `FIRST_LAYER_Y_MAX` would be a gate change and is not authorized. A native insole that draws Y > 2 on layer 1 fails the frozen rule.
 7. Config blocks, the `;Dimension … 0.400` field, and the 28m 29s footer are not the profile.
 
-## Acceptance criteria for Phase 1
+## Motion equivalence of the two repository copies
 
-A later grader should run these without this script. Where the coupon and a gate disagree, the gate wins. Do not edit a gate to make a file pass.
+Public ramp SHA-256 `3425054763c89875b60770da70ac0e2c704153c1aa58c7520adf7e8aee562afa`. Extracted V3 SHA-256 `7e2c14fab60ffc1e4c8213fa89a2fee3f204ea7ba14da446c7137cf452b4bbf9`. After comments are stripped, both files have 17,605 commands and those commands are identical, first mismatch none. The full text differs by one config-block note, where a personal name is replaced by the word Vertex. The pre-redaction hash `5ded7340…` is provenance in `REFERENCES.md`. Those bytes are not in the repository, so this phase did not recompute that hash and does not claim byte identity with it. The OrthoCAD sample STL is a different mesh and is not a stand-in for either file.
 
-Motion reference: either extracted V3, SHA-256 `7e2c14fa…bbf9`, or the public ramp, SHA-256 `34250547…2afa`. Refuse to grade if the chosen file's hash does not match. Their executable commands are the same 17,605 lines.
+## Milestones
 
-Synthetic solid, object millimetres, then one application of `X = x + 140`, `Y = √2 · z`, `Z = y + z`. `x` from −18 to 18. `y` from 0 to 95. For `0 ≤ y ≤ 85`, `0 ≤ z ≤ 1.5 + 0.1·y`. For `85 < y ≤ 95`, `0 ≤ z ≤ 95 − y`. Belt centerline pinned at Y = 0.090.
+Phase 0 is this report: the mathematics, the belt-advance strategy, and the checks below. It is done when those exist. It does not prove a physical bond. Orca stays the production engine until Phase 6.
 
-| Check | Pass | How |
+| Phase | What it is | What "done" means here |
 |---|---|---|
-| Layer planes | `Z_i = round(i · √2 · 0.46, 3)`, error 0 at 3 decimals. Last Z 94.979 if the solid ends at `y + z = 95` | Modal Z or `;Z:` |
-| Exterior | Outer face span 36.00 ± 0.02 mm, center 140.00 ± 0.02. Face = centerline ± `w/2` | Outer-wall moves |
-| Belt centerline | Y = 0.090 ± 0.001 on the outer belt edge | Horizontal outer moves at the layer's minimum Y |
-| Rebuilt section | Width, top Y, and side X within 0.02 mm of the `n` / `w` rule in the geometry section. The file itself is within 0.0011 mm | Same rule, independent implementation |
-| Transition | Two 1.00 ± 0.02 mm walls and gyroid begin when envelope thickness crosses 3.02 ± 0.05 mm | Face span / √2 |
-| Seam | Every outer loop starts and ends within 0.02 mm of (140, 0.090). No outer start lies within 0.05 mm of that layer's top edge | First and last outer extrusion |
-| Top and outer travel | No travel properly intersects an outer-wall extrusion. Parameters in `(1e-4, 1−1e-4)`. Endpoint contact at the seam is not an intersection | Segment test. The ramp has 0 |
-| Inner travel | No travel properly intersects an inner wall either | The ramp has 238, all on the belt-side inner edge. The candidate must have 0. Do not copy the 238 |
-| Overlap | `(w_a + w_b) / 2 − distance = 0.230 ± 0.02` mm on stacked beads, all four sides | Machine X,Y |
-| Extrusion | For `w ≥ 0.46`, relative error of `E` against `L · A / filament_area` under `1e-4`. `A = 0.46·(w−0.46) + π·0.46²/4`. Filament area `π·(1.75/2)²` | Direct. Ramp max is 8.1×10⁻⁶ |
-| Narrow beads | A move with `w < 0.46` is reported and is not given a pass from the formula above. The ramp has 0 | Width tag |
-| Flow | `Q = (E/L) · filament_area · (F/60) ≤ 27.50` mm³/s on this ramp, and `≤ 35` in any case | Per extruding move. Ramp peak 27.462 |
-| Speeds | Belt outer 20, other outer and inner 35, gyroid and gap 60, XY travel 200, belt feed 10. Toe and the short splice may be 10 | F/60. V2's 18 mm/s walls fail this |
-| `efix` | Pure X and pure Y of equal width have equal E within 0.1% | The ramp matches. `efix` would cut the Y rate by about `1/√2` |
-| R3 | Zero Z-only `G0`/`G1` during model motion | `GcodeValidator` with the slicer flag forced to `orcaslicer`, then `check_no_z_only`. The command-line skip is not the result |
-| R7, R11, R1, R2, R4, R9 | Pass | Same forced run. R7 limits are Y in `[0, 2.0]`. R11 limit is `Y ≥ -0.05` |
-| R8 | Warning expected, not a failure | Step about 0.651 versus 0.283 |
-| R5, R6 | Not failures. R5 warns rather than fails. R6 never fails | Same forced run |
-| Deposited path if a reference diff is used | XY extrusion segments within 0.02 mm of the reference, E within 0.001 mm or 0.01%, whichever is larger | The coordinated copy of V3 has deviation 0 and is not itself the required output format |
-| Determinism | Two cold runs of the same solid are byte-identical | Diff |
-| Time | Report the integral of distance over F. Do not fail a candidate for disagreeing with the 28m 29s footer | V3 coast 15.09 min. V2 coast 28.39 min |
+| 0 | Validated math and checks | This document. No slicer, no gate edit, no print |
+| 1 | Standalone native slicer | STL in, G-code out, deterministic, opt-in. Orca remains the default |
+| 2 | Approved ramp | Reproduce the ramp and print it. Bonding, surface, and seam are judged on that print |
+| 3 | Anatomical insole | Slice and print one complete insole. A ramp pass does not count |
+| 4 | Hardness | All five levels, 14, 20, 26, 32, 38. Medium 26 first |
+| 5 | Integration | Native beside Orca inside VertexSlice. Orca still the default |
+| 6 | Qualification | Only then may Orca be replaced for ApexCore |
 
-The insole G-code is not a pass target. A later insole test, when authorized, uses `ApexCore_Single_Insole.stl` (SHA-256 `8eabb8d5…`) and the frozen gates. Exterior error is measured from the outer bead face to that mesh under the belt map, with width centered at X = 140. Matching the experimental G-code's narrow beads, its 1,652 outer crossings, or its R7 failure is a failure of the candidate.
+Phases 1 through 6 are the plan. This branch does not implement them.
 
-Negative controls. Each must fail the named check. Do not loosen the check.
+## Acceptance checks
 
-1. One inserted `G1 Z… F600` between two layers. Forced R3 fails.
-2. A travel from (140, 0.090) to the midpoint of the top outer edge. The outer-travel test fails.
-3. The solid mirrored in `x` with no mirror step in the emitter. The longer side stays on the modeled side.
-4. A move tagged `w = 0.30`. It is not scored with the `w ≥ 0.46` formula.
-5. The belt map applied twice. Belt-edge Y leaves `0.090 ± 0.02`.
-6. `efix` applied to an already correct file. Pure Y `E/L` falls by about `1/√2` relative to pure X.
-7. V2's feed words on the V3 path. The 18 mm/s walls fail the speed check. Geometry would still match, which is why the speed check has to be separate.
-8. A bead of width 1.40 mm at 60 mm/s. `Q` is about 34 mm³/s. The ramp ceiling of 27.50 fails it. A bead of width 2.0 mm at 60 mm/s exceeds 35.
-9. A file whose header does not say OrcaSlicer. The command-line gate skips it. The forced rules still run. A skip must not be reported as a pass.
-10. The experimental insole's first layer, Y max 2.002. Forced R7 fails. Raising the 2.0 mm constant is not an allowed fix.
-11. A 5 mm hole through a thick block. No extrusion centerline enters the hole.
+A later grader runs these without this script. Where the coupon and a gate disagree, the gate wins. Do not edit a gate to make a file pass. Area is `A = h(w − h) + π h²/4` with `h = 0.46`. Filament area is `π (1.75/2)² = 2.40528` mm². `Q = A · speed`, speed in mm/s, Q in mm³/s.
 
-Gyroid checks wait on an equation. Until then, grade only that sparse infill exists above the 3.02 mm envelope, stays inside the inner wall, and does not cross the outer wall. Do not grade it as the original gyroid. The ramp's section fill fraction runs from about 0.07 to 0.38. The comment's 26% is a nominal bulk figure, not a per-layer target.
+Worked flows at 60 mm/s:
 
-## Remaining blockers
+| Width | A, mm² | Q, mm³/s | Against 27.50 | Against 35 |
+|---|---:|---:|---|---|
+| 1.000 | 0.41459 | 24.875 | under | under |
+| 1.09372, the ramp peak | 0.45770 | 27.462 | under | under |
+| 1.200 | 0.50659 | 30.395 | over | under |
+| 1.3668 | 0.58332 | 34.999 | over | under |
+| 1.400 | 0.59859 | 35.915 | over | over |
+| 2.000 | 0.87459 | 52.475 | over | over |
 
-1. The gyroid equation. Two surfaces and a range of periods do not fit. The generator is not in the repository history (`git log -S CUSTOM_GYROID` and `PHYSICAL_RAMP_STATION` hit only the handoff and the public ramp).
-2. What to extrude when `w < 0.46`. The insole emits those beads and they do not follow the wide formula. Copying them is not authorized.
-3. R7 on a real toe. This mesh's first layer reaches Y = 2.002 and fails the frozen rule by 0.002 mm. The rule stands. Phase 1 has to report that if it slices this STL, not edit the gate.
-4. `PRINT_START` is undefined in the files. The deployed image was not pulled.
+### Ramp reproduction (Phase 2)
 
-The coordinated advance is not a blocker. A form exists that passes the forced rules on the ramp, leaves every extruded segment where it is, and keeps the seam on the belt center. Phase 1 is not authorized by that finding.
+Motion reference: extracted V3 `7e2c14fa…bbf9` or the public ramp `34250547…2afa`. Refuse to grade if the hash does not match. Their commands are the same 17,605 lines.
+
+Synthetic solid, object millimetres, then one application of `X = x + 140`, `Y = √2 · z`, `Z = y + z`. `x` from −18 to 18. `y` from 0 to 95. For `0 ≤ y ≤ 85`, `0 ≤ z ≤ 1.5 + 0.1·y`. For `85 < y ≤ 95`, `0 ≤ z ≤ 95 − y`. Belt centerline pinned at Y = 0.090. Width is 36 mm. Slope length is 85 mm.
+
+| Check | Threshold | Method | Reference | Negative control |
+|---|---|---|---|---|
+| Layer height | `Z_i = round(i · √2 · 0.46, 3)`, error 0 at 3 decimals. Last Z 94.979 | Modal Z | The 146 planes | A 0.20 mm vertical step, which is the R8 constant, fails this and only warns under R8 |
+| Extrusion width | Face span 36.00 ± 0.02 mm. Section within 0.02 mm of the `n` / `w` rule. Transition at thickness 3.02 ± 0.05 mm | Outer faces, centerline ± `w/2` | Rebuilt ramp, miss 0.0011 mm | Map applied twice: belt-edge Y leaves 0.090 ± 0.02 |
+| Volumetric flow | `Q ≤ 27.50` on the ramp and `Q ≤ 35` in any case. Formula above | Per extruding move | Peak 27.462 at w = 1.09372 | w = 1.20 at 60 mm/s is 30.40 and fails 27.50. w = 1.40 at 60 mm/s is 35.92 and fails 35 |
+| Gyroid connectivity | Each chain overlaps the inner wall by 0.230 ± 0.02 mm. Adjacent-layer median overlap ≥ 0.20 mm and positive fraction ≥ 0.90 | Both widths. Chain closest approach, and the next layer, separately | 786 chains at 0.230. Adjacent median 0.690, fraction 0.967 | A chain stopped 1 mm inside the inner centerline has negative overlap. A phase that does not advance drops the adjacent fraction |
+| Surface containment | No travel has an interior swept hit or a proper crossing of an already deposited outer wall on the top or a side. Belt-face contact, Y under 0.25, is the seam and is allowed. A travel that only ends on an edge is not a crossing | Deposition order, nozzle radius 0.5 mm, parameters in `(1e-4, 1−1e-4)` | 531 outer contacts, all on the belt. Top 0, side 0 | Travel from (140, 0.090) to (140, top Y + 2). It crosses the top edge. Ending on the midpoint does not, and must not be used as the control |
+| Interlayer bond | Not proved here. The geometric stand-in is the adjacent-layer overlap row. The print is Phase 2 | Print | The approved coupon | A Phase 0 script that reports "bonded" without a print fails this row |
+| Seam | Every outer loop starts and ends within 0.02 mm of (140, 0.090). No outer start is within 0.05 mm of that layer's top edge | First and last outer extrusion | All 146 loops | A seam on the top edge fails |
+| Wall overlap | `(w_a+w_b)/2 − spacing = 0.230 ± 0.02` on adjacent parallel beads | Machine metric, spacing under 1.2 mm | 614 pairs, 0.2293 to 0.2308 | A pair at 0.10 mm, and a pair at 0.40 mm |
+| Belt advance | Every Z-bearing move has `\|ΔX\|` or `\|ΔY\|` at least the local bead width, Y of that move is 0.090 ± 0.02, and the extrusion that follows still starts at (140, 0.090). Deposited-path deviation 0 | Forced R3, plus the delta test | Chord copy: min \|ΔX\| 0.780, deviation 0 | A `G1 Z` fails R3. A `G1 X140 Y0.090 Z…` with zero delta passes the parser and fails the delta test |
+| Speeds | Belt outer 20, other walls 35, gyroid and gap 60, travel 200, belt feed 10. Toe and splice may be 10 | F/60 | The commanded table | V2's 18 mm/s walls |
+| `efix` | Pure X and pure Y of equal width agree in E/L within 0.1% | Direct | The ramp | `efix` on a correct file cuts pure-Y E/L by about `1/√2` |
+| Narrow beads | `w < 0.46` is reported and is not passed by the wide formula | Width tag | The ramp has 0 | A move tagged w = 0.30 |
+| Fail closed | Unrecognized slicer or skipped validation is a fail | Forced rules, and the CLI result recorded separately | CLI skip on this header | Reporting `SLICER-SKIP` as a pass |
+| Determinism | Two cold runs are byte-identical | Diff | — | — |
+
+### Full insole (Phase 3)
+
+These are separate. Passing the ramp table does not pass this table.
+
+| Check | Threshold | Method | Reference | Negative control |
+|---|---|---|---|---|
+| Identity | The mesh is `ApexCore_Single_Insole.stl`, SHA-256 `8eabb8d5…` | Hash | The repository STL | The OrthoCAD sample STL, which is a different mesh |
+| Exterior | Outer bead face within 0.30 mm of the mesh on the belt map used in the findings, width centered at X = 140. Report the residual distribution. 0.02 mm is not claimed | Sampled distance, with the half-bead inset | The STL, not the experimental G-code | Matching the experimental G-code's 1,652 outer crossings is a failure |
+| First layer | Forced R7 passes, Y in `[0, 2.0]` | Frozen gate | R7 | The experimental first layer reaches Y = 2.002 and fails. Do not raise the limit |
+| Belt and gantry | Forced R3 and R11 pass. The advance is the belt-face chord where the section still has a belt edge. Where the 45 degree plane has left the belt, do not invent a Y = 0.090 edge | Frozen gate | R3, R11 | The experimental file's 346 bare Z moves |
+| Flow | `Q ≤ 35`. Report anything over 27.50. The ramp's 27.50 ceiling is not the insole ceiling | The formula above | Absolute ceiling 35 | w = 1.40 at 60 mm/s, Q = 35.92 |
+| Narrow beads | `w < 0.46` does not silently use the wide formula | Width tag | The experimental file has 19,351. Copying them is not a pass | Those 19,351 moves |
+| Holes and islands | No extrusion centerline enters a hole. Islands are separate loops | Polygon test | A 5 mm hole | A bead through the hole |
+| Hardness | Phase 4, not this table. Densities 14, 20, 26, 32, 38, medium 26 first | Profile | `apex_insole_densities.py` | Grading all five from a single 26% ramp |
+
+## Open points, not Phase 0 blockers
+
+1. The original gyroid equation was not recovered. The substitute and the overlap checks above are what Phase 1 implements. The generator is not in the repository history.
+2. What to extrude when `w < 0.46`. The insole emits those beads and they do not follow the wide formula. Copying them is not authorized. The ramp does not need an answer.
+3. R7 on this insole mesh. The experimental first layer reaches Y = 2.002. The rule stands. Phase 3 reports that. It does not edit the gate.
+4. `PRINT_START` is a macro call. The deployed image was not pulled.
+
+Phase 0 stops here. The mathematics, the belt-face advance, and the checks are in this file. No slicer was written, no gate was edited, and nothing was printed.
 
 ## Reproduce
 
 ```sh
 python3 experiments/native_slicer_handoff/extract_references.py --output /tmp/vertexslice-native-references
 python3 experiments/native_slicer_handoff/analyze_phase0_bundle.py
+python3 experiments/native_slicer_handoff/analyze_phase0_corrections.py
 python3 validation/belt_gcode_gate.py experiments/native_slicer_handoff/references/approved_ramp_v3.gcode
 ```
 
-The bundle script writes `/tmp/vertexslice-phase0-summary.json` and the rewritten copies under `/tmp/vertexslice-phase0-rewrite/`. It does not modify the references or the gates. The gate command above is the skipping pass. Forced results are in the JSON under `gates`. No server test and no full suite were run. Nothing was printed.
+The corrections script writes `phase0_correction_measurements.json` beside itself, including all 146 belt advances, and writes the chord G-code only under `/tmp`. It does not modify the references or the gates. The gate command above is the skipping pass. Forced results are in the corrections JSON under `chord`. No server test and no full suite were run. Nothing was printed.

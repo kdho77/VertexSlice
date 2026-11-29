@@ -39,14 +39,21 @@ Prefer centered plantar belt-contact seam, no upper surface seam or travel cross
 Only after PM approves Phase 0, implement native engine and run offline fixtures. Introduce server-side opt-in VERTEXSLICE_APEXCORE_ENGINE=orca|native, default orca. Reuse API contracts, authentication, existing job storage/queue and response headers, return (gcode_path, stats). Add engine version/identity, elapsed time, peak RSS and validation reports. Keep existing material chains byte-identical in behavior. Unsupported STL variants or 3MF requests explicitly reject or route by declared supported scope, never by concealed failure. No client changes. Keep existing Docker image during proof; build/test container off production. Do not run Orca corrections on native output.
 
 ## Acceptance and evidence
-Freeze independent checks before implementation: unchanged scale/handedness, safe bounds and first layer, exterior movement tolerance 0.02 mm where applicable, bead envelopes, minimum overlap using frozen existing requirements (do not silently choose a different threshold), no unintended hollow thin regions anywhere, gyroid anchoring, deterministic output, modal extrusion/feed correctness, no prohibited surface travel, safe belt advance, max flow, calculated time/filament, no unapproved seam exceptions. Use negative controls for holes, surface crossings, mirrored geometry, unsafe motion and flow. Legacy byte identity may be inapplicable; report and propose physical equivalence rather than weakening checks. Compare physical print time and material to existing production caps; if infeasible, stop and report, do not repin. R7/R11 must pass. Validate against source STL independently, include numerical uncertainty and sampling limits.
-Test ramp, actual single insole, repo OrthoCAD fixtures, left/right, angle coupons, thin/arch/heel, complex islands, invalid geometry, each density. Run same-input cold/warm whole-pipeline benchmarks with same hardware, reporting p50/p95 and per-stage time, memory and concurrency. No speed improvement assumption; Orca raw slicing already takes seconds.
+The frozen checks, thresholds, methods, references, and negative controls are in `NATIVE_SLICER_REFERENCE_ANALYSIS.md`. Ramp reproduction and full-insole validation are separate tables. A ramp pass does not pass the insole. Overlap uses both bead widths, `(w_a+w_b)/2 − distance`, and the measured wall value is 0.230 mm. Do not replace that with a 0.20 mm centerline test. Flow uses `A = h(w−h)+π h²/4`. A 1.40 mm bead at 60 mm/s and h = 0.46 is about 35.9 mm³/s and is over the 35 mm³/s ceiling.
+
+Where the coupon and a gate disagree, the gate wins. Do not edit a gate to make a file pass. An unrecognized slicer or a skipped validation is a failure for native output. R7/R11 must pass. Validate against the source STL independently. Physical bonding is demonstrated in Phases 2 and 3, not by a Phase 0 script.
 
 ## Phases and deliverables
-0. Read source/artifacts; verify hashes, reconstruct exact observable geometry, derive profile and extrusion, recover original generator if possible. Report NATIVE_SLICER_REFERENCE_ANALYSIS.md, safety blockers, known/inferred/unknown table, quantitative comparisons, required acceptance criteria and recommendation. STOP for PM review.
-1. After approval, implement deterministic standalone engine and independent validation, candidate ramp and insole G-code. No printer action.
-2. Report regression checks, negative controls, geometry/flow/seam/density/time/filament comparisons and failures; request physical test authorization.
-3. Only after successful physical tests and authorization, integrate opt-in engine behind existing API, test both endpoint types and legacy chains. Draft PR only.
-4. Production release requires separate explicit authorization after representative physical validation. Never merge or deploy under this task.
+This milestone plan replaces the earlier four-step list. This branch completes Phase 0 only. Later phases are not authorized by the Phase 0 report.
+
+0. Validated mathematics, the belt-face advance, and independently graded checks. Report `NATIVE_SLICER_REFERENCE_ANALYSIS.md`. Stop. No slicer, no gate edit, no print.
+1. Standalone native slicer: STL in, G-code out, deterministic, opt-in. Orca remains the default.
+2. Reproduce the approved ramp and physically validate it. Bonding, surface, and seam are judged on that print.
+3. Slice and test one complete anatomical insole. Separate checks. A ramp pass does not count.
+4. All five ApexCore hardness levels, 14, 20, 26, 32, 38. Medium 26 first.
+5. Integrate the native engine into VertexSlice beside Orca. Orca remains the default.
+6. Production qualification. Only then may Orca be replaced for ApexCore.
+
+Orca stays operational and unchanged until Phase 6. Never merge or deploy under the Phase 0 task. The original gyroid equation is not a blocker past Phase 0: if it is not recovered, Phase 1 uses the stated substitute and grades manufacturing characteristics.
 
 Required outputs: source, tests, validator, immutable reference manifests, analysis report, benchmark and failure reports, CLI docs, candidate G-code, draft PR. Do not manufacture evidence. If source cannot be recovered or reference cannot be reconstructed to the agreed tolerances, say so and report the smallest unresolved experiment.
