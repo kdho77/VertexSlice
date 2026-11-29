@@ -1,0 +1,16 @@
+{
+  "hashes": {
+    "surface_protection.py": "47c299b29d33971046f1dd6cd8c309d7a55d81ec16edfa1e2c352945ca7c0f01",
+    "prove_surface_protection.py": "0a84be0cb53bd9c7be0f441e227fd91a8dc887f2e22ef9e8e84e4be1a079328d",
+    "controls/N1_concave_crossing.gcode": "5b2803a78fbbfff2b513e377716f74d1b98aadca74b7dac5d214e23e560da3c5",
+    "controls/N2_collinear_wall.gcode": "1833bb2580898fbafbb0b5944799fc438db638f96e99b2e0090dcd43019949eb",
+    "controls/N3_parallel_0_05.gcode": "31a51160080aac70e671593bce168b22b8c41d6fb833a800ea32144ee015705c",
+    "controls/N4_split_crossing.gcode": "e3ac853e2a0ad40065b434bda37635f3e810eb1a50b95ddb524108e5bc550437",
+    "controls/N5_disconnected_gap.gcode": "ba3afa767fd5d63c12b97720d27419a1431d6c5c78a73842ee91758336a22b40",
+    "controls/N6_tangent_contact.gcode": "beb9f8d79d1a0e3a7cdf94bc3b55b2868583c02c1cf9c0853236276616bb9b52",
+    "controls/N7_endpoint_near_crossing.gcode": "2e95b39250a0eaa79c6f649b7fed2cbedec34d2aaaa392c6bd3fb20f951dc21c",
+    "controls/P1_endpoint_access.gcode": "1488f81f438b971d7d8f6e2bdf648e9f7d2b2da415c358e1519341d6d5c316ad",
+    "controls/P2_interior_straight.gcode": "bb06ab73f1ef7dc4a049c7abf2d5a4fc4cfcb9449fc293a1d44dcff2e4b99b57",
+    "controls/P3_around_concavity.gcode": "041dd0e0c60dd59732fdf52282001227d44584d236bd9dee9592375d4a47f910"
+  }
+}
