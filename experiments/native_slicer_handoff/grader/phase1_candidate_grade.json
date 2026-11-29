@@ -1,0 +1,2223 @@
+{
+  "file": "/tmp/phase1-candidate-grade/ramp_candidate.gcode",
+  "sha256": "ded7b7f3ff1fbad04bea0940bec1e283ae339e49ff98313f83c31d6f99a64752",
+  "overall": "FAIL",
+  "authorized_to_print": false,
+  "checks": [
+    {
+      "name": "FILE-HASH",
+      "status": "PASS",
+      "measured": "ded7b7f3ff1fbad04bea0940bec1e283ae339e49ff98313f83c31d6f99a64752",
+      "threshold": "ded7b7f3ff1fbad04bea0940bec1e283ae339e49ff98313f83c31d6f99a64752"
+    },
+    {
+      "name": "SLICER-HEADER",
+      "status": "FAIL",
+      "measured": "detected unknown",
+      "threshold": "header must be a recognized Orca/OrcaBelt file; unknown is a fail"
+    },
+    {
+      "name": "CLI-RULES",
+      "status": "FAIL",
+      "measured": "exit 0; SLICER-SKIP=True; rules_called=False",
+      "threshold": "R rules must have been called; SLICER-SKIP is a fail even when exit code is 0"
+    },
+    {
+      "name": "CLEARANCE-SWEPT",
+      "status": "FAIL",
+      "measured": "center 0.0000\u20130.0000 mm on 0/145 advances; nozzle-disk max 0.5071 mm (145 advances); same-layer interior max 14.3141 mm (5076 travels); belt retrace max 17.5400 mm (1 travels)",
+      "threshold": "center-inside and nozzle-disk path <= 0.050 mm; R3 pass is not a clearance pass"
+    },
+    {
+      "name": "CLEARANCE-DELTA",
+      "status": "FAIL",
+      "measured": "132 Z moves short of the local width; worst shortfall 0.7177 mm",
+      "threshold": "a Z move must change X or Y by the local width, within 0.001 mm"
+    },
+    {
+      "name": "SURFACE-TOP-SIDE",
+      "status": "FAIL",
+      "measured": "top hits 8, side hits 0, belt hits 2472; closest-band would hide 7; draw-order would hide 8",
+      "threshold": "top hits = 0 and side hits = 0, using the intended outline and every intersection"
+    },
+    {
+      "name": "SEAM",
+      "status": "PASS",
+      "measured": "146 outer loops, 0 off the belt seam",
+      "threshold": "seam on the belt face (140, 0.090); not on a distinct top or side"
+    },
+    {
+      "name": "WALL-OVERLAP",
+      "status": "PASS",
+      "measured": "n=614 min 0.22918 max 0.23081 mm",
+      "threshold": "every value within 0.230 \u00b1 0.020 mm"
+    },
+    {
+      "name": "GYROID-ANCHOR",
+      "status": "PASS",
+      "measured": "n=2390 min 0.22900 max 0.23000 mm",
+      "threshold": "every value within 0.230 \u00b1 0.020 mm"
+    },
+    {
+      "name": "GYROID-ADJACENT-MEDIAN",
+      "status": "PASS",
+      "measured": "0.717238 mm",
+      "threshold": ">= 0.650 mm (coupon median 0.690 mm)"
+    },
+    {
+      "name": "GYROID-ADJACENT-FRACTION",
+      "status": "PASS",
+      "measured": "0.993860",
+      "threshold": ">= 0.940 (coupon 0.967)"
+    },
+    {
+      "name": "GYROID-ADJACENT-MINIMUM-REPORTED",
+      "status": "PASS",
+      "measured": "-0.911344 mm (not a floor)",
+      "threshold": "reported only; coupon interior minimum is about -3.77 mm"
+    },
+    {
+      "name": "BEAD-WIDTH",
+      "status": "PASS",
+      "measured": "minimum 0.70000 mm",
+      "threshold": ">= 0.46 mm for the wide formula"
+    },
+    {
+      "name": "LAYER-Z",
+      "status": "PASS",
+      "measured": "146 layers",
+      "threshold": "Z = round(i\u00b7\u221a2\u00b70.46, 3)"
+    },
+    {
+      "name": "FLOW-RAMP",
+      "status": "PASS",
+      "measured": "27.461535 mm3/s at layer 21 Gap infill",
+      "threshold": "<= 27.50 mm3/s"
+    },
+    {
+      "name": "FLOW-ABS",
+      "status": "PASS",
+      "measured": "27.461535 mm3/s at layer 21 Gap infill",
+      "threshold": "<= 35.00 mm3/s"
+    },
+    {
+      "name": "UNSUPPORTED-RUN",
+      "status": "PASS",
+      "measured": "0.0000 mm",
+      "threshold": "<= 0.050 mm (V3 benchmark 0.000 mm)"
+    }
+  ],
+  "header_text": {
+    "experimental_unauthorized": true,
+    "phase1_clearance_fail_comment": true,
+    "says_substitute_gyroid": true,
+    "says_not_a_sideways_chord": true
+  },
+  "cli": {
+    "exit_code": 0,
+    "slicer_skip": true,
+    "check": {
+      "name": "CLI-RULES",
+      "status": "FAIL",
+      "measured": "exit 0; SLICER-SKIP=True; rules_called=False",
+      "threshold": "R rules must have been called; SLICER-SKIP is a fail even when exit code is 0"
+    },
+    "worker_claim_exit_2": false
+  },
+  "forced_gate_rules_are_not_clearance": {
+    "not_clearance": true,
+    "detected_header": "detected unknown",
+    "fail_rules": [],
+    "warn_rules": [
+      "R8-Z-STEP"
+    ],
+    "r3": "no R3 fail",
+    "r7": "no R7 fail",
+    "r11": "no R11 fail",
+    "r8": "WARN"
+  },
+  "x_and_z_on_same_move": 0,
+  "regions": {
+    "matched": true,
+    "n_sparse": 119,
+    "n_solid": 27,
+    "n_unlabeled": 0
+  },
+  "clearance": {
+    "status": "FAIL",
+    "threshold_mm": 0.05,
+    "n_advances": 145,
+    "n_center_fail": 0,
+    "n_nozzle_fail": 145,
+    "n_beaded": 145,
+    "n_beaded_clear": 0,
+    "n_with_x": 0,
+    "beaded_return_nozzle_max_mm": 0.709228260869565,
+    "beaded_return_nozzle_min_mm": 0.401,
+    "beaded_nozzle_max_mm": 0.5071047393831842,
+    "beaded_center_max_mm": 0.0,
+    "n_same_layer_fail": 5076,
+    "n_delta_fail": 132,
+    "n_return_nozzle_fail": 145,
+    "return_nozzle_max_mm": 0.709228260869565,
+    "return_center_max_mm": 0.0,
+    "returns_head": [
+      {
+        "line": 59,
+        "center_mm": 0.0,
+        "nozzle_mm": 0.709228260869565
+      },
+      {
+        "line": 83,
+        "center_mm": 0.0,
+        "nozzle_mm": 0.401
+      },
+      {
+        "line": 106,
+        "center_mm": 0.0,
+        "nozzle_mm": 0.48699999999999993
+      }
+    ],
+    "center_min_mm": 0.0,
+    "center_max_mm": 0.0,
+    "nozzle_max_mm": 0.5071047393831842,
+    "same_layer_max_mm": 14.314125000000029,
+    "same_layer_longest": {
+      "line": 64325,
+      "inside_mm": 14.314125000000029,
+      "layer": 137,
+      "feature_nearby": null
+    },
+    "belt_retrace_n": 1,
+    "belt_retrace_max_mm": 17.539999999999992,
+    "belt_retrace_line": 44,
+    "max_center_mm": 17.539999999999992,
+    "advances_head": [
+      {
+        "line": 58,
+        "center_mm": 0.0,
+        "nozzle_mm": 0.4998701183475797,
+        "return_center_mm": 0.0,
+        "return_nozzle_mm": 0.709228260869565,
+        "dx": 0.0,
+        "dy": 0.9189999999999999,
+        "dz": 0.6499999999999999,
+        "y0": 0.09,
+        "y1": 1.009,
+        "has_x": false,
+        "n_belt_beads": 2
+      },
+      {
+        "line": 82,
+        "center_mm": 0.0,
+        "nozzle_mm": 0.46413374724204354,
+        "return_center_mm": 0.0,
+        "return_nozzle_mm": 0.401,
+        "dx": 0.0,
+        "dy": 0.401,
+        "dz": 0.651,
+        "y0": 0.09,
+        "y1": 0.491,
+        "has_x": false,
+        "n_belt_beads": 4
+      },
+      {
+        "line": 105,
+        "center_mm": 0.0,
+        "nozzle_mm": 0.4604342481080189,
+        "return_center_mm": 0.0,
+        "return_nozzle_mm": 0.48699999999999993,
+        "dx": 0.0,
+        "dy": 0.487,
+        "dz": 0.6499999999999999,
+        "y0": 0.09,
+        "y1": 0.577,
+        "has_x": false,
+        "n_belt_beads": 6
+      }
+    ],
+    "same_layer_head": [
+      {
+        "line": 154,
+        "inside_mm": 0.25,
+        "layer": 6
+      },
+      {
+        "line": 166,
+        "inside_mm": 0.25,
+        "layer": 6
+      },
+      {
+        "line": 191,
+        "inside_mm": 0.2379166666666667,
+        "layer": 7
+      }
+    ],
+    "delta_head": [
+      {
+        "line": 58,
+        "shortfall_mm": 0.0016500000000000403,
+        "dx": 0.0,
+        "dy": 0.9189999999999999,
+        "w": 0.92065
+      },
+      {
+        "line": 82,
+        "shortfall_mm": 0.63395,
+        "dx": 0.0,
+        "dy": 0.401,
+        "w": 1.03495
+      },
+      {
+        "line": 105,
+        "shortfall_mm": 0.71772,
+        "dx": 0.0,
+        "dy": 0.487,
+        "w": 1.20472
+      }
+    ],
+    "r3_not_used": true
+  },
+  "advances": [
+    {
+      "line": 58,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 2,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 82,
+      "dx": 0.0,
+      "dy": 0.401,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 4,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4641,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.401
+    },
+    {
+      "line": 105,
+      "dx": 0.0,
+      "dy": 0.487,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 6,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4604,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.487
+    },
+    {
+      "line": 128,
+      "dx": 0.0,
+      "dy": 0.508,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 8,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4628,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.508
+    },
+    {
+      "line": 151,
+      "dx": 0.0,
+      "dy": 0.528,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 10,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4647,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.528
+    },
+    {
+      "line": 188,
+      "dx": 0.0,
+      "dy": 0.824,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 12,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5071,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7049
+    },
+    {
+      "line": 225,
+      "dx": 0.0,
+      "dy": 0.856,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 14,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4975,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7067
+    },
+    {
+      "line": 262,
+      "dx": 0.0,
+      "dy": 0.887,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 16,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4981,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7076
+    },
+    {
+      "line": 299,
+      "dx": 0.0,
+      "dy": 0.918,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 18,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4993,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7085
+    },
+    {
+      "line": 336,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 20,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 373,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 22,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 410,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 24,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 447,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 26,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 484,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 28,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 521,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 30,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 558,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 32,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 595,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 34,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 632,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 36,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 669,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 38,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 706,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 40,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 743,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 42,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 793,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 44,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 843,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 46,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 893,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 48,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 943,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 50,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 993,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 52,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 1043,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 54,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 1203,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 56,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 1351,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 58,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 1521,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 60,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 1711,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 62,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 1879,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 64,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 2054,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 66,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 2298,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 68,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 2494,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 70,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 2640,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 72,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 2827,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 74,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 3017,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 76,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 3223,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 78,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 3418,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 80,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 3625,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 82,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 3847,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 84,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 4022,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 86,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 4229,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 88,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 4456,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 90,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 4744,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 92,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 4939,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 94,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 5167,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 96,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 5453,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 98,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 5741,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 100,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 6031,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 102,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 6273,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 104,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 6613,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 106,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 6935,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 108,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 7233,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 110,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 7593,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 112,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 7961,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 114,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 8275,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 116,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 8651,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 118,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 9047,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 120,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 9375,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 122,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 9775,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 124,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 10185,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 126,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 10597,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 128,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 10947,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 130,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 11413,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 132,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 11869,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 134,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 12215,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 136,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 12751,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 138,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 13263,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 140,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 13675,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 142,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 14217,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 144,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 14775,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 146,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 15189,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 148,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 15723,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 150,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 16289,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 152,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 16715,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 154,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 17261,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 156,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 17809,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 158,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 18381,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 160,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 18795,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 162,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 19413,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 164,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 20001,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 166,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 20439,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 168,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 21103,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 170,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 21771,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 172,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 22277,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 174,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 22969,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 176,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 23657,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 178,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 24153,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 180,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 24831,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 182,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 25539,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 184,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 26231,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 186,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 26751,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 188,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 27503,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 190,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 28269,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 192,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 28833,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 194,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 29635,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 196,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 30439,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 198,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 30965,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 200,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 31791,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 202,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 32633,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 204,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 33245,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 206,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 34101,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 208,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 34941,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 210,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 35753,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 212,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 36411,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 214,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 37325,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 216,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 38197,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 218,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 38821,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 220,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 39765,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 222,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 40759,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 224,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 41433,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 226,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 42361,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 228,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 43333,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 230,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 43989,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 232,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 44983,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 234,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 45911,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 236,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 46603,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 238,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 47531,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 240,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 48533,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 242,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 49543,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 244,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 50181,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 246,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 51243,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 248,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 52297,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 250,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 53043,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 252,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 54149,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 254,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 55271,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 256,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 56013,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 258,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 57163,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 260,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 58291,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 262,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 59047,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 264,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 60155,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 266,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 61291,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 268,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 62379,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 270,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 63161,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 272,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 64361,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 274,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 65523,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 276,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 66313,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 278,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 67579,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 280,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 68835,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 282,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 69643,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 284,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 70919,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 286,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    },
+    {
+      "line": 72215,
+      "dx": 0.0,
+      "dy": 0.919,
+      "dz": 0.65,
+      "has_x": false,
+      "n_belt_beads": 288,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.4999,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7092
+    },
+    {
+      "line": 73069,
+      "dx": 0.0,
+      "dy": 0.921,
+      "dz": 0.651,
+      "has_x": false,
+      "n_belt_beads": 290,
+      "center_mm": 0.0,
+      "nozzle_mm": 0.5032,
+      "return_center_mm": 0.0,
+      "return_nozzle_mm": 0.7031
+    }
+  ],
+  "surface_bands": {
+    "belt": 2472,
+    "top": 8,
+    "side": 0
+  },
+  "surface_bad_head": [
+    {
+      "layer": 2,
+      "line": 58,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    },
+    {
+      "layer": 2,
+      "line": 59,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "top"
+    },
+    {
+      "layer": 3,
+      "line": 82,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    },
+    {
+      "layer": 3,
+      "line": 83,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    },
+    {
+      "layer": 4,
+      "line": 105,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    },
+    {
+      "layer": 4,
+      "line": 106,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    }
+  ],
+  "wall_overlap": {
+    "n": 614,
+    "min": 0.22918000000000016,
+    "p50": 0.22999999999999998,
+    "max": 0.23081000000000018,
+    "mean": 0.22999977198696944
+  },
+  "anchor": {
+    "n": 2390,
+    "min": 0.22900000000000098,
+    "p50": 0.2300000000000001,
+    "max": 0.23000000000002385,
+    "mean": 0.22999958158995956
+  },
+  "n_chains": 2390,
+  "adjacent_n": 14495,
+  "adjacent_median_mm": 0.7172380710765451,
+  "adjacent_fraction": 0.9938599517074853,
+  "adjacent_min_mm": -0.911343876556101,
+  "flow_peak": {
+    "q": 27.461535082494002,
+    "w": 1.0937,
+    "speed": 60.0,
+    "layer": 21,
+    "feature": "Gap infill"
+  },
+  "efix_median_ratio": {
+    "X": 0.9999998524034032,
+    "Y": 0.9999998206870532,
+    "diag": 1.0000019423148734
+  },
+  "unsupported": {
+    "max_run_mm": 0.0,
+    "min_support_overlap_mm": 0.17279999999999995,
+    "min_support": {
+      "line": 67,
+      "layer": 2,
+      "feature": "Outer wall",
+      "overlap_mm": 0.17279999999999995
+    },
+    "n_extrusions": 30916
+  },
+  "layer_z_n": 146,
+  "speeds": {
+    "outer_wall_mm_s": {
+      "10.0": 2,
+      "20.0": 290,
+      "35.0": 435
+    }
+  },
+  "determinism": "NOT VERIFIED",
+  "insole": "not graded; a ramp is not an insole",
+  "floors": {
+    "contact_max_mm": 0.05,
+    "adjacent_median_min_mm": 0.65,
+    "adjacent_fraction_min": 0.94,
+    "wall_mm": 0.23,
+    "wall_tol_mm": 0.02,
+    "unsupported_max_mm": 0.05,
+    "ramp_flow_max": 27.5,
+    "abs_flow_max": 35.0
+  },
+  "surface_bad": [
+    {
+      "layer": 2,
+      "line": 58,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    },
+    {
+      "layer": 2,
+      "line": 59,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "top"
+    },
+    {
+      "layer": 3,
+      "line": 82,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    },
+    {
+      "layer": 3,
+      "line": 83,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    },
+    {
+      "layer": 4,
+      "line": 105,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    },
+    {
+      "layer": 4,
+      "line": 106,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    },
+    {
+      "layer": 5,
+      "line": 128,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    },
+    {
+      "layer": 5,
+      "line": 129,
+      "hits": [
+        "belt",
+        "top"
+      ],
+      "closest_only": "belt"
+    }
+  ],
+  "surface_closest_would_call_belt": 7,
+  "surface_draw_order_would_clear": 8,
+  "surface_count_note": "Full top-hit list. The stored head of six is only a preview."
+}
