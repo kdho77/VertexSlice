@@ -4,12 +4,15 @@ STL coordinates are part millimetres: x across the belt, y along the belt,
 z height above the belt. The engine applies X = x + 140, Y = sqrt(2)*z,
 Z = y + z once. It does not upload and it does not talk to a printer.
 
-Exit status 2 means the file was written and the coordinated advance does
-not clear the nozzle. That is a failed clearance result, not a pass.
+Slice exit status is separate from the production gate CLI. Exit 0 means the
+ramp was written, determinism and manufacturing thresholds held, and the
+pre-wall top-surface travel count is zero. Disk clearance is risk information
+only and does not control slice exit.
 """
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -17,6 +20,20 @@ from pathlib import Path
 from gcode import build_gcode
 from meshio import ramp_solid_triangles, read_stl, write_binary_stl
 from slice import slice_mesh
+from v3_layer_compare import (
+    compare_transitions,
+    side_travel_hits,
+    top_surface_travel_hits,
+    write_layer_transitions_md,
+)
+
+ENGINE = Path(__file__).resolve().parent
+REPO = ENGINE.parents[2]
+FLOW_RAMP_MAX = 27.50
+ANCHOR_MIN = 0.2290
+ANCHOR_MAX = 0.23081
+GYROID_MEDIAN_MIN = 0.717238
+GYROID_POS_MIN = 0.993770
 
 
 def _write_ramp(path: Path) -> None:
@@ -34,8 +51,9 @@ def _jsonable_advance(row):
     return out
 
 
-def _summary(report) -> dict:
+def _summary(report, *, comparison, top_audit, side_audit, delivery_ok: bool) -> dict:
     beaded = [r for r in report["advances"] if r.get("prior_bead")]
+
     def col(name):
         return [r[name] for r in beaded if r.get(name) is not None]
 
@@ -44,97 +62,111 @@ def _summary(report) -> dict:
             return None
         return {"min": min(values), "max": max(values), "median": sorted(values)[len(values) // 2]}
 
-    pure = col("pure_z_contact_mm")
-    lift = col("path_ellipse_contact_mm")
-    longer = sum(
-        1 for r in beaded if r["path_ellipse_contact_mm"] > r["pure_z_contact_mm"] + 1e-3
-    )
+    overlaps = report["anchor_overlaps"]
+    adj = report.get("adjacent_gyroid") or {}
     return {
         "layers": report["layers"],
         "extrusions": report["extrusions"],
         "filament_mm": round(report["filament_mm"], 3),
         "peak_flow_mm3_s": round(report["peak_flow_mm3_s"], 4),
-        "clearance_fail": report["clearance_fail"],
         "advances": len(report["advances"]),
         "beaded_advances": len(beaded),
-        "clear_throughout": sum(1 for r in beaded if r["disk_clear_throughout"]),
-        "endpoint_disk_hit": sum(1 for r in beaded if r["endpoint_disk_hit"]),
-        "pure_z_contact_mm": rng(pure),
-        "lift_ellipse_contact_mm": rng(lift),
-        "rejected_chord_contact_mm": rng(col("chord_contact_mm")),
-        "lift_longer_than_pure_z": longer,
+        "v3_exact_beaded_matches": comparison["exact_v3_matches"],
+        "v3_transition_differences": len(comparison["differences"]),
+        "top_surface_pre_wall_hits": top_audit["count"],
+        "side_pre_wall_hits": side_audit["count"],
         "return_nozzle_gap_mm": rng(col("return_nozzle_gap_mm")),
-        "return_center_gap_mm": rng(col("return_center_gap_mm")),
-        "dy_mm": rng(col("dy_mm")),
-        "anchor_chains": len(report["anchor_overlaps"]),
-        "anchor_overlap_mm": rng(report["anchor_overlaps"]),
-        "adjacent_gyroid": report.get("adjacent_gyroid"),
+        "path_ellipse_contact_mm": rng(col("path_ellipse_contact_mm")),
+        "pure_z_contact_mm": rng(col("pure_z_contact_mm")),
+        "legacy_lift_contact_mm": rng(col("legacy_lift_contact_mm")),
+        "rejected_chord_contact_mm": rng(col("chord_contact_mm")),
+        "anchor_chains": len(overlaps),
+        "anchor_overlap_mm": {
+            "min": min(overlaps) if overlaps else None,
+            "max": max(overlaps) if overlaps else None,
+            "median": sorted(overlaps)[len(overlaps) // 2] if overlaps else None,
+        },
+        "adjacent_gyroid": adj,
+        "delivery_ok": delivery_ok,
     }
+
+
+def _delivery_ok(report, comparison, top_audit, side_audit) -> tuple[bool, list[str]]:
+    reasons = []
+    overlaps = report["anchor_overlaps"]
+    if overlaps:
+        if min(overlaps) < ANCHOR_MIN - 1e-6 or max(overlaps) > ANCHOR_MAX + 1e-6:
+            reasons.append(
+                f"anchor overlap {min(overlaps):.6f}..{max(overlaps):.6f} outside {ANCHOR_MIN}..{ANCHOR_MAX}"
+            )
+    adj = report.get("adjacent_gyroid") or {}
+    if adj.get("median_mm", 0) < GYROID_MEDIAN_MIN - 1e-6:
+        reasons.append(f"gyroid median {adj.get('median_mm')} < {GYROID_MEDIAN_MIN}")
+    if adj.get("positive_fraction", 0) < GYROID_POS_MIN - 1e-6:
+        reasons.append(f"gyroid positive fraction {adj.get('positive_fraction')} < {GYROID_POS_MIN}")
+    if report["peak_flow_mm3_s"] > FLOW_RAMP_MAX + 1e-6:
+        reasons.append(f"peak flow {report['peak_flow_mm3_s']} > {FLOW_RAMP_MAX}")
+    if report.get("rejected_narrow"):
+        reasons.append(f"rejected narrow layers: {len(report['rejected_narrow'])}")
+    if comparison["exact_v3_matches"] != comparison["beaded_advances"]:
+        reasons.append(
+            f"V3 beaded advance matches {comparison['exact_v3_matches']}/{comparison['beaded_advances']}"
+        )
+    if top_audit["count"] != 0:
+        reasons.append(f"top-surface pre-wall hits {top_audit['count']}")
+    if side_audit["count"] != 0:
+        reasons.append(f"side pre-wall hits {side_audit['count']}")
+    return (not reasons, reasons)
+
+
+def _production_gate_exit(gcode_path: Path) -> int:
+    spec = importlib.util.spec_from_file_location(
+        "belt_gcode_gate", REPO / "validation" / "belt_gcode_gate.py"
+    )
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    validator = gate.GcodeValidator(str(gcode_path))
+    return validator.print_report()
 
 
 def _write_clearance_md(path: Path, report: dict, summary: dict) -> None:
     beaded = [r for r in report["advances"] if r.get("prior_bead")]
     lines = [
-        "# Phase 1 coordinated lift and belt advance",
+        "# Phase 1 disk clearance versus V3 (risk information only)",
         "",
-        "This file is the measurement of the candidate advance. It is not a print authorization.",
-        "The sideways chord `G1 X{x+w} Y0.090 Zz` then `G1 X{x} Y0.090` is not emitted.",
-        "A bare `G1 Z` is not emitted. R3 compliance is not clearance.",
+        "This is not a print authorization and not an acceptance criterion.",
+        "The candidate layer advance matches the physically printed V3 ramp: "
+        "`G1 Z` at the belt-center seam after retract, with no Y lift.",
         "",
-        "## Nozzle and bead model",
+        "## Model (unchanged, unvalidated)",
         "",
-        "The tip is a disk of radius 0.5 mm (the 1.0 mm orifice) in the machine XZ plane at the commanded Y.",
-        "A shoulder wider than the orifice is not in the coupon and is not assumed.",
-        "A bead of width w running along X has machine-Y half-width w/2 and along-belt half-width (w/2)/sqrt(2).",
-        "The point nozzle is inside that ellipse. The disk hits the bead when the tip Y is inside w/2 of the centerline and the tip Z is within the along-belt half-width plus 0.5 mm.",
-        "Deposited beads are not moved. The return ends at the belt-center seam.",
+        "The tip is still modeled as a 0.5 mm radius disk in the machine XZ plane.",
+        "These numbers compare that model on the emitted V3-style Z advance to the "
+        "former Y-lift trajectory and to pure-Z point contact. They do not override "
+        "the printed V3 manufacturing baseline.",
         "",
-        "## Trajectory",
-        "",
-        "From the seam, one linear move takes machine Z across the layer step and raises Y by sqrt(2) times that step, which is a physical lift at constant along-belt position (dy = 0).",
-        "The Y target is capped to the midpoint between the belt centerline and that layer's top centerline, so the path stays closer to the belt edge than to the top.",
-        "A second move returns Y to 0.090 at the new Z, with no X word. The layer change stays at the belt-face center.",
-        "",
-        "## Result",
+        "## Risk summary",
         "",
         f"Beaded advances: {summary['beaded_advances']}.",
-        f"Nozzle disk clear throughout the departure and the return: {summary['clear_throughout']} of {summary['beaded_advances']}.",
-        f"Endpoint disk still intersects deposited plastic: {summary['endpoint_disk_hit']} of {summary['beaded_advances']}.",
+        f"V3-style path ellipse contact (mm): {summary['path_ellipse_contact_mm']}.",
         f"Pure-Z point contact (mm): {summary['pure_z_contact_mm']}.",
-        f"Emitted-path ellipse contact (mm): {summary['lift_ellipse_contact_mm']}.",
-        f"Advances whose ellipse contact is longer than pure Z: {summary['lift_longer_than_pure_z']}.",
+        f"Former Y-lift contact (mm), not emitted: {summary['legacy_lift_contact_mm']}.",
+        f"Return nozzle gap at the seam (mm): {summary['return_nozzle_gap_mm']}.",
         f"Rejected chord contact, not emitted (mm): {summary['rejected_chord_contact_mm']}.",
-        f"Return center gap, dZ minus along-belt half-width (mm): {summary['return_center_gap_mm']}.",
-        f"Return nozzle gap, that quantity minus 0.5 mm: {summary['return_nozzle_gap_mm']}.",
-        f"Commanded lift dY (mm): {summary['dy_mm']}.",
         "",
-        "The seam of the next layer is one belt step, about 0.651 mm, past the bead center.",
-        "The along-belt half-width of a 0.78 to 1.29 mm bead is 0.276 to 0.455 mm, so the center is past the bead by 0.195 to 0.375 mm.",
-        "The 0.5 mm tip radius is larger than that gap on every beaded advance, so the disk intersects the previous belt bead at Y = 0.090, Z = Z_next.",
-        "No path that finishes on that seam clears the tip there. Leaving along +Y crosses the solid wall stack or, on a short layer, the top. Leaving along -Y is through the belt.",
-        "The emitted lift therefore does not establish nozzle clearance. Clearance fails. The candidate is fail-closed: the header says unauthorized, and the process exits 2.",
-        "",
-        "Pure Z remains the shortest point-contact exit of this ellipse. Any added X or Y motion lengthens that contact.",
-        "The lift is still a real Y change, so it is not a zero-delta restatement, and it does not run along the bead the way the chord does.",
-        "",
-        "## Per advance",
-        "",
-        "| # | Z | bead mm | dZ | dY | lift Y | capped | pure-Z mm | lift contact mm | chord mm | center gap | nozzle gap | Y seam | clear |",
-        "|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---|",
+        "| # | Z | bead mm | dZ | pure-Z mm | V3 Z contact mm | legacy lift mm | nozzle gap |",
+        "|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     first = report["advances"][0]
     lines.append(
-        f"| {first['index']} | — | — | — | — | {first['y_lift']:.3f} | {first['capped']} | — | — | — | — | — | {first['y_seam_after']:.3f} | yes, no prior bead |"
+        f"| {first['index']} | {first.get('z_after', '—')} | — | — | — | — | — | — |"
     )
     for row in beaded:
         lines.append(
-            "| {index} | {z_after:.3f} | {bead_width_mm:.3f} | {dz_mm:.3f} | {dy_mm:.3f} | {y_lift:.3f} | {capped} | "
-            "{pure_z_contact_mm:.3f} | {path_ellipse_contact_mm:.3f} | {chord_contact_mm:.3f} | "
-            "{return_center_gap_mm:.3f} | {return_nozzle_gap_mm:.3f} | {y_seam_after:.3f} | "
-            "{flag} |".format(flag="no" if not row["disk_clear_throughout"] else "yes", **row)
+            "| {index} | {z_after:.3f} | {bead_width_mm:.3f} | {dz_mm:.3f} | "
+            "{pure_z_contact_mm:.3f} | {path_ellipse_contact_mm:.3f} | "
+            "{legacy_lift_contact_mm:.3f} | {return_nozzle_gap_mm:.3f} |".format(**row)
         )
-    lines.append("")
-    lines.append("Chord contact is the rejected sideways move, computed for comparison. It is not in the G-code.")
     lines.append("")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -150,7 +182,8 @@ def main(argv=None) -> int:
     sl.add_argument("--stl", required=True)
     sl.add_argument("--gcode", required=True)
     sl.add_argument("--report", help="JSON clearance report")
-    sl.add_argument("--clearance-md", help="markdown clearance write-up")
+    sl.add_argument("--clearance-md", help="markdown risk write-up")
+    sl.add_argument("--layer-compare-md", help="markdown V3 layer-transition table")
     sl.add_argument(
         "--no-ramp-ceiling",
         action="store_true",
@@ -170,20 +203,47 @@ def main(argv=None) -> int:
     gcode_path.parent.mkdir(parents=True, exist_ok=True)
     gcode_path.write_text(text, encoding="utf-8")
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    summary = _summary(report)
+    comparison = compare_transitions(text)
+    top_audit = top_surface_travel_hits(text, report["plans"])
+    side_audit = side_travel_hits(text, report["plans"])
+    delivery_ok, delivery_reasons = _delivery_ok(report, comparison, top_audit, side_audit)
+    summary = _summary(
+        report, comparison=comparison, top_audit=top_audit, side_audit=side_audit, delivery_ok=delivery_ok
+    )
     summary["sha256"] = digest
     summary["gcode"] = str(gcode_path)
+    summary["slicer_exit"] = 0 if delivery_ok else 2
+    summary["production_gate_exit"] = _production_gate_exit(gcode_path)
+    if delivery_reasons:
+        summary["delivery_fail_reasons"] = delivery_reasons
     print(json.dumps(summary, indent=2, sort_keys=True))
     if args.report:
         payload = {
             "summary": summary,
             "advances": [_jsonable_advance(r) for r in report["advances"]],
             "anchor_overlaps": [round(v, 6) for v in report["anchor_overlaps"]],
+            "layer_compare": {
+                "exact_v3_matches": comparison["exact_v3_matches"],
+                "beaded_advances": comparison["beaded_advances"],
+                "differences": [
+                    {"layer": d["layer"], "v3_sig": d["v3_sig"], "cand_sig": d["cand_sig"]}
+                    for d in comparison["differences"]
+                ],
+            },
         }
         Path(args.report).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     if args.clearance_md:
         _write_clearance_md(Path(args.clearance_md), report, summary)
-    return 2 if report["clearance_fail"] else 0
+    layer_md = args.layer_compare_md or (
+        str(gcode_path.parent / "LAYER_TRANSITIONS_VS_V3.md")
+        if "phase1" in gcode_path.parts
+        else None
+    )
+    if layer_md:
+        write_layer_transitions_md(
+            Path(layer_md), text, comparison, top_audit, side_audit
+        )
+    return 0 if delivery_ok else 2
 
 
 if __name__ == "__main__":

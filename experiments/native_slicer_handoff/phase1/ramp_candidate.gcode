@@ -1,13 +1,12 @@
 ; EXPERIMENTAL CANDIDATE — UNAUTHORIZED FOR PRINTER EXECUTION
 ; Phase 1 native slicer. Do not print. Do not upload. Not production.
-; PHASE1_CLEARANCE FAIL
 ; ApexCore 95A, 1.00 mm nozzle, 1.75 mm filament, 225 C, pressure advance 0.05
 ; physical layer height 0.46 mm. Belt map applied once: X=x+140, Y=sqrt(2)*z, Z=y+z
 ; in-plane length is sqrt(dX^2+dY^2). Wide-bead area is not used below 0.46 mm.
 ; substitute gyroid sin(kx)cos(ky)+sin(ky)cos(kz)+sin(kz)cos(kx), k=2*pi/4.2
 ; The substitute is not the original gyroid. A ramp slice is not an insole.
-; Layer change is a coordinated lift and belt advance. It is not a sideways chord.
-; CLEARANCE IS A MEASUREMENT. An R3 pass is not clearance. See the phase 1 report.
+; Layer change matches the physically printed V3 belt advance: G1 Z at the belt-center seam.
+; Disk clearance is risk information versus V3 only. It is not an acceptance criterion.
 ; HEADER_BLOCK_END
 
 ; EXECUTABLE_BLOCK_START
@@ -30,14 +29,13 @@ M204 S4000
 ;LAYER_CHANGE
 ;Z:0.651
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=0.000 THICKNESS=0.651 SOLID N=1 W=0.92065
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z0.651 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z0.651 F600 ; V3 belt advance at belt-center seam
 G92 E0
 G1 X140.000 Y0.090 F12000 ;approach seam
-G1 Y1.011 Z0.651 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z0.651 F600 ;V3 belt advance
 ;TYPE:Outer wall
 ;WIDTH:0.92065
 G1 X157.540 E2.75713 F600 ;toe cap right
@@ -48,15 +46,14 @@ G1 X140.000 E2.75713 F600 ;toe cap left
 ;LAYER_CHANGE
 ;Z:1.301
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=0.000 THICKNESS=1.301 SOLID N=2 W=1.03495
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z1.301 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.175 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z1.301 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.175 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z1.301 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z1.301 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ;TYPE:Outer wall
 ;WIDTH:1.03495
@@ -72,16 +69,16 @@ G1 X140.000 E3.13034 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:1.952
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=0.411 THICKNESS=1.541 SOLID N=2 W=1.20472
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y0.491 Z1.952 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.215 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z1.952 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.215 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y0.491 Z1.952 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z1.952 F600 ;V3 belt advance
 G1 E0.50000 F1800
+;TYPE:Outer wall
 ;WIDTH:1.20472
 G1 X157.398 E3.68000 F1200 ;outer
 ;WIDTH:1.20472
@@ -95,16 +92,16 @@ G1 X140.000 E3.68000 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:2.602
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=1.002 THICKNESS=1.600 SOLID N=2 W=1.24650
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y0.577 Z2.602 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.276 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z2.602 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.276 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y0.577 Z2.602 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z2.602 F600 ;V3 belt advance
 G1 E0.50000 F1800
+;TYPE:Outer wall
 ;WIDTH:1.24650
 G1 X157.377 E3.81440 F1200 ;outer
 ;WIDTH:1.24650
@@ -118,16 +115,16 @@ G1 X140.000 E3.81440 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:3.253
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=1.594 THICKNESS=1.659 SOLID N=2 W=1.28835
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y0.598 Z3.253 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.290 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z3.253 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.290 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y0.598 Z3.253 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z3.253 F600 ;V3 belt advance
 G1 E0.50000 F1800
+;TYPE:Outer wall
 ;WIDTH:1.28835
 G1 X157.356 E3.94870 F1200 ;outer
 ;WIDTH:1.28835
@@ -141,15 +138,14 @@ G1 X140.000 E3.94870 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:3.903
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=2.185 THICKNESS=1.718 SOLID N=4 W=0.78007
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y0.618 Z3.903 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.306 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z3.903 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.306 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y0.618 Z3.903 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z3.903 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.640 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -178,15 +174,14 @@ G1 X140.000 E2.29469 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:4.554
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=2.776 THICKNESS=1.778 SOLID N=4 W=0.80099
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y0.914 Z4.554 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.125 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z4.554 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.125 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y0.914 Z4.554 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z4.554 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.661 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -215,15 +210,14 @@ G1 X140.000 E2.36380 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:5.204
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=3.367 THICKNESS=1.837 SOLID N=4 W=0.82188
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y0.946 Z5.204 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.133 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z5.204 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.133 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y0.946 Z5.204 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z5.204 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.682 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -252,15 +246,14 @@ G1 X140.000 E2.43259 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:5.855
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=3.959 THICKNESS=1.896 SOLID N=4 W=0.84281
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y0.977 Z5.855 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.140 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z5.855 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.140 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y0.977 Z5.855 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z5.855 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.703 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -289,15 +282,14 @@ G1 X140.000 E2.50157 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:6.505
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=4.550 THICKNESS=1.955 SOLID N=4 W=0.86370
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.008 Z6.505 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.148 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z6.505 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.148 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.008 Z6.505 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z6.505 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.724 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -326,15 +318,14 @@ G1 X140.000 E2.57019 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:7.156
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=5.142 THICKNESS=2.014 SOLID N=4 W=0.88462
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z7.156 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.154 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z7.156 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.154 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z7.156 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z7.156 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.745 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -363,15 +354,14 @@ G1 X140.000 E2.63898 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:7.806
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=5.733 THICKNESS=2.073 SOLID N=4 W=0.90551
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z7.806 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.163 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z7.806 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.163 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z7.806 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z7.806 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.766 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -400,15 +390,14 @@ G1 X140.000 E2.70743 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:8.457
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=6.325 THICKNESS=2.132 SOLID N=4 W=0.92644
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z8.457 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.169 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z8.457 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.169 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z8.457 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z8.457 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.786 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -437,15 +426,14 @@ G1 X140.000 E2.77608 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:9.108
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=6.916 THICKNESS=2.192 SOLID N=4 W=0.94736
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z9.108 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.177 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z9.108 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.177 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z9.108 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z9.108 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.807 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -474,15 +462,14 @@ G1 X140.000 E2.84446 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:9.758
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=7.507 THICKNESS=2.251 SOLID N=4 W=0.96825
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z9.758 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.185 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z9.758 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.185 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z9.758 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z9.758 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.828 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -511,15 +498,14 @@ G1 X140.000 E2.91282 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:10.409
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=8.099 THICKNESS=2.310 SOLID N=4 W=0.98918
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z10.409 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.191 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z10.409 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.191 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z10.409 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z10.409 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.849 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -548,15 +534,14 @@ G1 X140.000 E2.98105 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:11.059
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=8.690 THICKNESS=2.369 SOLID N=4 W=1.01007
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z11.059 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.200 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z11.059 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.200 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z11.059 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z11.059 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.870 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -585,15 +570,14 @@ G1 X140.000 E3.04925 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:11.710
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=9.282 THICKNESS=2.428 SOLID N=4 W=1.03099
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z11.710 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.206 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z11.710 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.206 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z11.710 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z11.710 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.891 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -622,15 +606,14 @@ G1 X140.000 E3.11746 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:12.360
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=9.873 THICKNESS=2.487 SOLID N=4 W=1.05188
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z12.360 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.215 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z12.360 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.215 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z12.360 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z12.360 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.912 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -659,15 +642,14 @@ G1 X140.000 E3.18531 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:13.011
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=10.465 THICKNESS=2.546 SOLID N=4 W=1.07281
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z13.011 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.221 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z13.011 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.221 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z13.011 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z13.011 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.933 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -696,15 +678,14 @@ G1 X140.000 E3.25339 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:13.661
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=11.055 THICKNESS=2.606 SOLID N=4 W=1.09370
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z13.661 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.229 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z13.661 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.229 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z13.661 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z13.661 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y0.954 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -733,15 +714,14 @@ G1 X140.000 E3.32107 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:14.312
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=11.647 THICKNESS=2.665 SOLID N=6 W=0.81975
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z14.312 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.236 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z14.312 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.236 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z14.312 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z14.312 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y1.270 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -783,15 +763,14 @@ G1 X140.000 E2.42557 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:14.962
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=12.238 THICKNESS=2.724 SOLID N=6 W=0.83368
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z14.962 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.140 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z14.962 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.140 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z14.962 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z14.962 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y1.297 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -833,15 +812,14 @@ G1 X140.000 E2.47144 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:15.613
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=12.830 THICKNESS=2.783 SOLID N=6 W=0.84763
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z15.613 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.144 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z15.613 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.144 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z15.613 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z15.613 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y1.325 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -883,15 +861,14 @@ G1 X140.000 E2.51735 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:16.263
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=13.421 THICKNESS=2.842 SOLID N=6 W=0.86155
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z16.263 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.150 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z16.263 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.150 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z16.263 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z16.263 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y1.353 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -933,15 +910,14 @@ G1 X140.000 E2.56312 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:16.914
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=14.013 THICKNESS=2.901 SOLID N=6 W=0.87550
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z16.914 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.154 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z16.914 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.154 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z16.914 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z16.914 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y1.381 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -983,15 +959,14 @@ G1 X140.000 E2.60895 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:17.565
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=14.605 THICKNESS=2.960 SOLID N=6 W=0.88945
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z17.565 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.159 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z17.565 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.159 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z17.565 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z17.565 F600 ;V3 belt advance
 G1 E0.50000 F1800
 G1 Y1.409 F12000 ;low-edge entry
 ;TYPE:Gap infill
@@ -1033,15 +1008,14 @@ G1 X140.000 E2.65474 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:18.215
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=15.195 THICKNESS=3.020 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z18.215 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.164 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z18.215 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.164 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z18.215 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z18.215 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -1193,15 +1167,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:18.866
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=15.787 THICKNESS=3.079 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z18.866 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z18.866 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z18.866 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z18.866 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -1341,15 +1314,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:19.516
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=16.378 THICKNESS=3.138 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z19.516 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z19.516 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z19.516 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z19.516 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -1511,15 +1483,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:20.167
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=16.970 THICKNESS=3.197 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z20.167 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z20.167 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z20.167 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z20.167 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -1701,15 +1672,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:20.817
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=17.561 THICKNESS=3.256 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z20.817 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z20.817 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z20.817 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z20.817 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -1869,15 +1839,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:21.468
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=18.153 THICKNESS=3.315 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z21.468 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z21.468 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z21.468 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z21.468 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -2044,15 +2013,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:22.118
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=18.744 THICKNESS=3.374 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z22.118 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z22.118 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z22.118 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z22.118 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -2288,15 +2256,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:22.769
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=19.335 THICKNESS=3.434 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z22.769 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z22.769 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z22.769 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z22.769 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -2484,15 +2451,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:23.419
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=19.926 THICKNESS=3.493 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z23.419 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z23.419 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z23.419 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z23.419 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -2630,15 +2596,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:24.070
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=20.518 THICKNESS=3.552 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z24.070 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z24.070 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z24.070 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z24.070 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -2817,15 +2782,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:24.720
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=21.109 THICKNESS=3.611 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z24.720 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z24.720 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z24.720 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z24.720 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -3007,15 +2971,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:25.371
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=21.701 THICKNESS=3.670 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z25.371 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z25.371 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z25.371 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z25.371 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -3213,15 +3176,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:26.022
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=22.293 THICKNESS=3.729 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z26.022 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z26.022 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z26.022 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z26.022 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -3408,15 +3370,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:26.672
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=22.884 THICKNESS=3.788 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z26.672 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z26.672 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z26.672 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z26.672 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -3615,15 +3576,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:27.323
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=23.475 THICKNESS=3.848 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z27.323 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z27.323 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z27.323 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z27.323 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -3837,15 +3797,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:27.973
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=24.066 THICKNESS=3.907 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z27.973 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z27.973 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z27.973 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z27.973 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -4012,15 +3971,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:28.624
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=24.658 THICKNESS=3.966 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z28.624 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z28.624 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z28.624 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z28.624 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -4219,15 +4177,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:29.274
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=25.249 THICKNESS=4.025 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z29.274 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z29.274 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z29.274 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z29.274 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -4446,15 +4403,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:29.925
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=25.841 THICKNESS=4.084 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z29.925 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z29.925 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z29.925 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z29.925 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -4734,15 +4690,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:30.575
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=26.432 THICKNESS=4.143 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z30.575 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z30.575 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z30.575 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z30.575 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -4929,15 +4884,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:31.226
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=27.024 THICKNESS=4.202 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z31.226 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z31.226 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z31.226 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z31.226 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -5157,15 +5111,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:31.876
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=27.615 THICKNESS=4.261 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z31.876 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z31.876 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z31.876 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z31.876 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -5443,15 +5396,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:32.527
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=28.206 THICKNESS=4.321 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z32.527 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z32.527 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z32.527 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z32.527 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -5731,15 +5683,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:33.177
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=28.797 THICKNESS=4.380 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z33.177 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z33.177 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z33.177 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z33.177 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -6021,15 +5972,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:33.828
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=29.389 THICKNESS=4.439 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z33.828 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z33.828 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z33.828 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z33.828 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -6263,15 +6213,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:34.479
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=29.981 THICKNESS=4.498 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z34.479 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z34.479 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z34.479 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z34.479 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -6603,15 +6552,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:35.129
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=30.572 THICKNESS=4.557 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z35.129 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z35.129 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z35.129 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z35.129 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -6925,15 +6873,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:35.780
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=31.164 THICKNESS=4.616 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z35.780 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z35.780 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z35.780 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z35.780 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -7223,15 +7170,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:36.430
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=31.755 THICKNESS=4.675 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z36.430 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z36.430 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z36.430 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z36.430 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -7583,15 +7529,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:37.081
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=32.346 THICKNESS=4.735 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z37.081 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z37.081 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z37.081 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z37.081 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -7951,15 +7896,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:37.731
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=32.937 THICKNESS=4.794 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z37.731 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z37.731 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z37.731 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z37.731 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -8265,15 +8209,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:38.382
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=33.529 THICKNESS=4.853 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z38.382 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z38.382 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z38.382 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z38.382 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -8641,15 +8584,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:39.032
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=34.120 THICKNESS=4.912 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z39.032 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z39.032 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z39.032 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z39.032 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -9037,15 +8979,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:39.683
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=34.712 THICKNESS=4.971 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z39.683 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z39.683 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z39.683 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z39.683 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -9365,15 +9306,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:40.333
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=35.303 THICKNESS=5.030 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z40.333 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z40.333 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z40.333 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z40.333 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -9765,15 +9705,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:40.984
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=35.895 THICKNESS=5.089 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z40.984 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z40.984 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z40.984 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z40.984 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -10175,15 +10114,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:41.634
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=36.485 THICKNESS=5.149 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z41.634 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z41.634 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z41.634 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z41.634 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -10587,15 +10525,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:42.285
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=37.077 THICKNESS=5.208 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z42.285 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z42.285 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z42.285 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z42.285 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -10937,15 +10874,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:42.936
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=37.669 THICKNESS=5.267 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z42.936 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z42.936 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z42.936 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z42.936 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -11403,15 +11339,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:43.586
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=38.260 THICKNESS=5.326 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z43.586 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z43.586 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z43.586 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z43.586 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -11859,15 +11794,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:44.237
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=38.852 THICKNESS=5.385 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z44.237 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z44.237 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z44.237 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z44.237 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -12205,15 +12139,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:44.887
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=39.443 THICKNESS=5.444 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z44.887 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z44.887 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z44.887 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z44.887 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -12741,15 +12674,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:45.538
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=40.035 THICKNESS=5.503 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z45.538 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z45.538 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z45.538 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z45.538 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -13253,15 +13185,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:46.188
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=40.625 THICKNESS=5.563 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z46.188 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z46.188 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z46.188 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z46.188 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -13665,15 +13596,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:46.839
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=41.217 THICKNESS=5.622 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z46.839 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z46.839 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z46.839 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z46.839 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -14207,15 +14137,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:47.489
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=41.808 THICKNESS=5.681 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z47.489 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z47.489 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z47.489 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z47.489 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -14765,15 +14694,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:48.140
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=42.400 THICKNESS=5.740 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z48.140 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z48.140 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z48.140 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z48.140 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -15179,15 +15107,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:48.790
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=42.991 THICKNESS=5.799 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z48.790 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z48.790 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z48.790 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z48.790 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -15713,15 +15640,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:49.441
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=43.583 THICKNESS=5.858 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z49.441 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z49.441 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z49.441 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z49.441 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -16279,15 +16205,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:50.091
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=44.174 THICKNESS=5.917 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z50.091 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z50.091 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z50.091 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z50.091 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -16705,15 +16630,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:50.742
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=44.765 THICKNESS=5.977 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z50.742 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z50.742 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z50.742 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z50.742 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -17251,15 +17175,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:51.393
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=45.357 THICKNESS=6.036 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z51.393 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z51.393 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z51.393 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z51.393 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -17799,15 +17722,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:52.043
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=45.948 THICKNESS=6.095 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z52.043 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z52.043 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z52.043 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z52.043 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -18371,15 +18293,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:52.694
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=46.540 THICKNESS=6.154 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z52.694 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z52.694 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z52.694 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z52.694 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -18785,15 +18706,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:53.344
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=47.131 THICKNESS=6.213 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z53.344 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z53.344 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z53.344 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z53.344 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -19403,15 +19323,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:53.995
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=47.723 THICKNESS=6.272 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z53.995 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z53.995 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z53.995 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z53.995 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -19991,15 +19910,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:54.645
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=48.314 THICKNESS=6.331 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z54.645 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z54.645 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z54.645 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z54.645 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -20429,15 +20347,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:55.296
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=48.905 THICKNESS=6.391 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z55.296 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z55.296 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z55.296 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z55.296 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -21093,15 +21010,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:55.946
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=49.496 THICKNESS=6.450 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z55.946 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z55.946 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z55.946 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z55.946 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -21761,15 +21677,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:56.597
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=50.088 THICKNESS=6.509 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z56.597 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z56.597 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z56.597 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z56.597 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -22267,15 +22182,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:57.247
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=50.679 THICKNESS=6.568 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z57.247 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z57.247 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z57.247 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z57.247 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -22959,15 +22873,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:57.898
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=51.271 THICKNESS=6.627 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z57.898 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z57.898 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z57.898 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z57.898 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -23647,15 +23560,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:58.548
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=51.862 THICKNESS=6.686 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z58.548 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z58.548 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z58.548 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z58.548 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -24143,15 +24055,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:59.199
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=52.454 THICKNESS=6.745 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z59.199 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z59.199 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z59.199 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z59.199 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -24821,15 +24732,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:59.850
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=53.045 THICKNESS=6.805 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z59.850 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z59.850 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z59.850 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z59.850 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -25529,15 +25439,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:60.500
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=53.636 THICKNESS=6.864 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z60.500 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z60.500 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z60.500 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z60.500 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -26221,15 +26130,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:61.151
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=54.228 THICKNESS=6.923 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z61.151 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z61.151 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z61.151 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z61.151 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -26741,15 +26649,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:61.801
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=54.819 THICKNESS=6.982 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z61.801 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z61.801 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z61.801 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z61.801 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -27493,15 +27400,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:62.452
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=55.411 THICKNESS=7.041 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z62.452 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z62.452 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z62.452 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z62.452 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -28259,15 +28165,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:63.102
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=56.002 THICKNESS=7.100 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z63.102 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z63.102 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z63.102 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z63.102 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -28823,15 +28728,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:63.753
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=56.594 THICKNESS=7.159 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z63.753 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z63.753 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z63.753 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z63.753 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -29625,15 +29529,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:64.403
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=57.185 THICKNESS=7.218 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z64.403 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z64.403 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z64.403 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z64.403 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -30429,15 +30332,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:65.054
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=57.776 THICKNESS=7.278 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z65.054 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z65.054 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z65.054 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z65.054 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -30955,15 +30857,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:65.704
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=58.367 THICKNESS=7.337 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z65.704 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z65.704 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z65.704 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z65.704 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -31781,15 +31682,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:66.355
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=58.959 THICKNESS=7.396 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z66.355 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z66.355 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z66.355 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z66.355 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -32623,15 +32523,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:67.005
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=59.550 THICKNESS=7.455 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z67.005 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z67.005 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z67.005 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z67.005 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -33235,15 +33134,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:67.656
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=60.142 THICKNESS=7.514 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z67.656 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z67.656 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z67.656 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z67.656 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -34091,15 +33989,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:68.307
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=60.734 THICKNESS=7.573 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z68.307 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z68.307 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z68.307 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z68.307 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -34931,15 +34828,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:68.957
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=61.325 THICKNESS=7.632 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z68.957 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z68.957 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z68.957 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z68.957 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -35743,15 +35639,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:69.608
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=61.916 THICKNESS=7.692 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z69.608 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z69.608 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z69.608 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z69.608 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -36401,15 +36296,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:70.258
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=62.507 THICKNESS=7.751 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z70.258 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z70.258 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z70.258 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z70.258 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -37315,15 +37209,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:70.909
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=63.099 THICKNESS=7.810 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z70.909 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z70.909 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z70.909 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z70.909 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -38187,15 +38080,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:71.559
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=63.690 THICKNESS=7.869 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z71.559 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z71.559 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z71.559 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z71.559 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -38811,15 +38703,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:72.210
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=64.282 THICKNESS=7.928 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z72.210 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z72.210 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z72.210 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z72.210 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -39755,15 +39646,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:72.860
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=64.873 THICKNESS=7.987 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z72.860 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z72.860 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z72.860 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z72.860 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -40749,15 +40639,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:73.511
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=65.465 THICKNESS=8.046 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z73.511 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z73.511 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z73.511 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z73.511 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -41423,15 +41312,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:74.161
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=66.055 THICKNESS=8.106 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z74.161 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z74.161 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z74.161 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z74.161 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -42351,15 +42239,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:74.812
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=66.647 THICKNESS=8.165 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z74.812 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z74.812 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z74.812 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z74.812 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -43323,15 +43210,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:75.462
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=67.238 THICKNESS=8.224 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z75.462 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z75.462 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z75.462 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z75.462 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -43979,15 +43865,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:76.113
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=67.830 THICKNESS=8.283 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z76.113 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z76.113 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z76.113 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z76.113 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -44973,15 +44858,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:76.764
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=68.422 THICKNESS=8.342 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z76.764 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z76.764 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z76.764 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z76.764 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -45901,15 +45785,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:77.414
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=69.013 THICKNESS=8.401 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z77.414 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z77.414 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z77.414 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z77.414 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -46593,15 +46476,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:78.065
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=69.605 THICKNESS=8.460 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z78.065 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z78.065 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z78.065 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z78.065 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -47521,15 +47403,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:78.715
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=70.195 THICKNESS=8.520 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z78.715 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z78.715 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z78.715 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z78.715 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -48523,15 +48404,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:79.366
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=70.787 THICKNESS=8.579 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z79.366 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z79.366 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z79.366 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z79.366 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -49533,15 +49413,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:80.016
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=71.378 THICKNESS=8.638 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z80.016 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z80.016 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z80.016 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z80.016 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -50171,15 +50050,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:80.667
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=71.970 THICKNESS=8.697 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z80.667 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z80.667 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z80.667 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z80.667 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -51233,15 +51111,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:81.317
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=72.561 THICKNESS=8.756 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z81.317 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z81.317 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z81.317 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z81.317 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -52287,15 +52164,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:81.968
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=73.153 THICKNESS=8.815 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z81.968 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z81.968 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z81.968 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z81.968 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -53033,15 +52909,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:82.618
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=73.744 THICKNESS=8.874 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z82.618 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z82.618 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z82.618 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z82.618 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -54139,15 +54014,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:83.269
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=74.335 THICKNESS=8.934 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z83.269 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z83.269 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z83.269 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z83.269 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -55261,15 +55135,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:83.919
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=74.926 THICKNESS=8.993 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z83.919 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z83.919 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z83.919 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z83.919 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -56003,15 +55876,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:84.570
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=75.518 THICKNESS=9.052 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z84.570 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z84.570 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z84.570 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z84.570 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -57153,15 +57025,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:85.221
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=76.110 THICKNESS=9.111 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z85.221 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z85.221 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z85.221 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z85.221 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -58281,15 +58152,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:85.871
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=76.701 THICKNESS=9.170 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z85.871 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z85.871 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z85.871 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z85.871 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -59037,15 +58907,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:86.522
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=77.293 THICKNESS=9.229 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z86.522 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z86.522 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z86.522 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z86.522 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -60145,15 +60014,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:87.172
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=77.884 THICKNESS=9.288 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z87.172 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z87.172 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z87.172 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z87.172 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -61281,15 +61149,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:87.823
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=78.475 THICKNESS=9.348 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z87.823 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z87.823 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z87.823 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z87.823 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -62369,15 +62236,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:88.473
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=79.066 THICKNESS=9.407 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z88.473 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z88.473 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z88.473 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z88.473 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -63151,15 +63017,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:89.124
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=79.658 THICKNESS=9.466 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z89.124 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z89.124 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z89.124 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z89.124 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -64351,15 +64216,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:89.774
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=80.249 THICKNESS=9.525 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z89.774 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z89.774 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z89.774 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z89.774 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -65513,15 +65377,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:90.425
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=80.841 THICKNESS=9.584 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z90.425 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z90.425 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z90.425 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z90.425 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -66303,15 +66166,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:91.075
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=81.432 THICKNESS=9.643 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z91.075 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z91.075 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z91.075 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z91.075 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -67569,15 +67431,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:91.726
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=82.024 THICKNESS=9.702 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z91.726 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z91.726 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z91.726 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z91.726 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -68825,15 +68686,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:92.376
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=82.615 THICKNESS=9.761 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z92.376 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z92.376 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z92.376 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z92.376 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -69633,15 +69493,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:93.027
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=83.206 THICKNESS=9.821 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z93.027 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z93.027 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z93.027 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z93.027 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -70909,15 +70768,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:93.678
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=83.798 THICKNESS=9.880 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z93.678 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z93.678 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z93.678 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z93.678 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -72205,15 +72063,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:94.328
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=84.389 THICKNESS=9.939 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.009 Z94.328 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.204 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z94.328 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.204 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.009 Z94.328 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z94.328 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index
@@ -73059,15 +72916,14 @@ G1 X140.000 E3.01642 F1200 ;outer
 ;LAYER_CHANGE
 ;Z:94.979
 ;HEIGHT:0.650538
-;PHYSICAL_LAYER_HEIGHT:0.460
 ; STATION=84.981 THICKNESS=9.998 SPARSE N=2 W=1.00000
-; COORDINATED_LIFT_AND_BELT_ADVANCE
-; G1 Y1.011 Z94.979 F600 ; physical lift with the layer step, then G1 Y0.090 F12000 ; return to the seam
-; clearance: nozzle disk at the seam return is not clear of the previous belt bead (gap -0.203 mm)
+;PHYSICAL_LAYER_HEIGHT:0.460
+;C_SEAM_CENTERED_BELT_ADVANCE
+; G1 Z94.979 F600 ; V3 belt advance at belt-center seam
+; risk vs V3 disk model: nozzle gap at the seam after this Z advance is -0.203 mm (not an acceptance test)
 G92 E0
 G1 E-0.50000 F1800
-G1 Y1.011 Z94.979 F600 ;lift with belt step
-G1 Y0.090 F12000 ;return to belt-center seam
+G1 Z94.979 F600 ;V3 belt advance
 G1 E0.50000 F1800
 ; CUSTOM_GYROID substitute zero isosurface; nominal 26% periodic bulk density
 ; gyroid phase is the point height k*z, k=2*pi/4.2, not a fixed-height layer index

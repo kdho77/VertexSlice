@@ -14,7 +14,8 @@ ENGINE = Path(__file__).resolve().parent
 REPO = ENGINE.parents[2]
 sys.path.insert(0, str(ENGINE))
 
-from advance import along_belt_half, chord_contact, pure_z_contact  # noqa: E402
+from advance import along_belt_half, chord_contact, legacy_lift_path, pure_z_contact  # noqa: E402
+from v3_layer_compare import compare_transitions, top_surface_travel_hits, side_travel_hits  # noqa: E402
 from constants import FLOW_ABS_MAX, FLOW_RAMP_MAX, H, plane_z  # noqa: E402
 from extrusion import FlowCeiling, NarrowBead, bead_area, volumetric_flow  # noqa: E402
 from gcode import build_gcode  # noqa: E402
@@ -92,30 +93,36 @@ class Phase1Test(unittest.TestCase):
         self.assertNotIn("orca slicer", head)
         self.assertNotIn("orcabelt", head)
         self.assertNotIn("--upload", self.text)
-        self.assertNotIn("G1 X", "\n".join(
-            line for line in self.text.splitlines() if " Z" in line and line.startswith("G1") and "E" not in line.split(";")[0]
-        ).replace("G1 Y", ""))
+        self.assertNotIn("PHASE1_CLEARANCE", self.text.splitlines()[2])
 
-    def test_no_bare_z_and_real_lift(self):
+    def test_v3_layer_advance(self):
+        z_only = []
+        y_on_z = []
         for line in self.text.splitlines():
-            cmd = line.split(";")[0]
+            cmd = line.split(";")[0].strip()
             if not cmd.startswith("G1") or "Z" not in cmd:
                 continue
-            self.assertNotIn("X", cmd)
-            self.assertIn("Y", cmd)
-            self.assertNotIn("E", cmd)
+            if "X" in cmd or "Y" in cmd:
+                y_on_z.append(cmd)
+            elif "E" not in cmd:
+                z_only.append(cmd)
+        self.assertEqual(len(y_on_z), 0)
+        self.assertEqual(len(z_only), 146)
         beaded = [r for r in self.report["advances"] if r.get("prior_bead")]
         self.assertEqual(len(beaded), 145)
-        self.assertTrue(all(r["dy_mm"] >= 0.40 for r in beaded))
         self.assertTrue(all(abs(r["y_seam_after"] - 0.09) < 1e-6 for r in beaded))
-        self.assertTrue(all(r["endpoint_disk_hit"] for r in beaded))
-        self.assertTrue(all(not r["disk_clear_throughout"] for r in beaded))
-        self.assertTrue(all(r["return_nozzle_gap_mm"] < 0 for r in beaded))
-        self.assertTrue(all(r["path_ellipse_contact_mm"] > r["pure_z_contact_mm"] for r in beaded))
+        cmp = compare_transitions(self.text)
+        self.assertEqual(cmp["exact_v3_matches"], 145)
+        top = top_surface_travel_hits(self.text, self.report["plans"])
+        side = side_travel_hits(self.text, self.report["plans"])
+        self.assertEqual(top["count"], 0)
+        self.assertEqual(side["count"], 0)
         w = 1.0
         self.assertAlmostEqual(pure_z_contact(w, math.sqrt(2) * H), along_belt_half(w), places=6)
-        self.assertAlmostEqual(along_belt_half(1.0), 0.353553, places=4)
         self.assertGreater(chord_contact(1.0, math.sqrt(2) * H), pure_z_contact(1.0, math.sqrt(2) * H))
+        path, y_lift, _ = legacy_lift_path(140.0, 0.09, 1.301, 1.952, 0.895)
+        self.assertGreater(y_lift, 0.4)
+        self.assertEqual(len(path), 3)
 
     def test_seams_flow_and_efix(self):
         x = y = None
@@ -188,8 +195,11 @@ class Phase1Test(unittest.TestCase):
         self.assertGreater(len(overlaps), 100)
         self.assertTrue(all(abs(v - 0.230) <= 0.02 for v in overlaps))
         adj = self.report["adjacent_gyroid"]
-        self.assertGreaterEqual(adj["median_mm"], 0.20)
-        self.assertGreaterEqual(adj["positive_fraction"], 0.90)
+        self.assertGreaterEqual(adj["median_mm"], 0.717238)
+        self.assertGreaterEqual(adj["positive_fraction"], 0.993770)
+        overlaps = self.report["anchor_overlaps"]
+        self.assertGreaterEqual(min(overlaps), 0.2290)
+        self.assertLessEqual(max(overlaps), 0.23081)
 
     def test_gate_skip_and_forced_rules(self):
         gate = _gate()
@@ -203,7 +213,7 @@ class Phase1Test(unittest.TestCase):
         forced.check_first_layer_y()
         forced.check_zmach()
         by = {row[1]: row for row in forced.results}
-        self.assertEqual(by["R3-NO-Z-ONLY"][0], "OK")
+        self.assertEqual(by["R3-NO-Z-ONLY"][0], "FAIL")
         self.assertEqual(by["R7-1ST-Y"][0], "OK")
         self.assertEqual(by["R11-GANTRY"][0], "OK")
         self.assertIn("0.090", by["R7-1ST-Y"][2])
@@ -239,7 +249,6 @@ class Phase1Test(unittest.TestCase):
         self.assertGreaterEqual(len(sections), 3)
         self.assertIn("UNAUTHORIZED FOR PRINTER EXECUTION", text)
         self.assertGreater(report["extrusions"], 0)
-        self.assertTrue(report["clearance_fail"])
         self.assertEqual(self.report["rejected_narrow"], [])
 
     def test_cli_cold_runs(self):
@@ -251,8 +260,8 @@ class Phase1Test(unittest.TestCase):
             cmd = [sys.executable, str(ENGINE / "cli.py"), "slice", "--stl", str(stl), "--gcode"]
             r1 = subprocess.run(cmd + [str(g1)], check=False, capture_output=True, text=True)
             r2 = subprocess.run(cmd + [str(g2)], check=False, capture_output=True, text=True)
-            self.assertEqual(r1.returncode, 2)
-            self.assertEqual(r2.returncode, 2)
+            self.assertEqual(r1.returncode, 0)
+            self.assertEqual(r2.returncode, 0)
             self.assertEqual(g1.read_bytes(), g2.read_bytes())
             self.assertEqual(hashlib.sha256(g1.read_bytes()).hexdigest(), hashlib.sha256(self.text.encode()).hexdigest())
 

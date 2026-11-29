@@ -1,21 +1,11 @@
-"""Coordinated lift-and-belt-advance, and the clearance measurement.
+"""V3 layer advance emission and optional clearance risk measurement.
 
-The sideways chord (G1 X+w while Z changes, then return along X) is not
-implemented. A pure G1 Z is not emitted either.
+The approved printed V3 ramp advances the belt with bare `G1 Z` at the
+belt-center seam (X seam, Y = 0.090). There is no Y lift and no sideways
+chord. The candidate emits the same sequence.
 
-Trajectory, for a nozzle already at the belt-face seam (X seam, Y = 0.090):
-
-  1. G1 Y{y_lift} Z{z_next} F600
-     Machine Z takes the whole layer step. The accompanying Y change is the
-     physical lift that keeps along-belt position fixed when it is not capped:
-     dY = sqrt(2) * dZ, so dy = dZ - dY/sqrt(2) = 0 and dz = dZ.
-  2. G1 Y0.090 F12000
-     Return to the seam at the new machine Z. That descent is also the
-     along-belt advance, because y = Z - Y/sqrt(2).
-
-The lift is capped so the path stays closer to the belt-edge centerline than
-to that layer's top centerline. The cap is what keeps the layer change off
-the top. It is not an extra X move.
+The lift trajectory is retained only in this module as a comparison helper
+for the unvalidated disk model. It is not written to G-code.
 
 Nozzle model, stated because the coupon does not record a shoulder diameter:
 the tip is a disk of radius 0.5 mm in the machine XZ plane at the commanded
@@ -168,8 +158,22 @@ def measure_path(path, bead_y, bead_z, bead_w, extra_beads=()):
     }
 
 
-def advance_path(seam_x, seam_y, z0, z1, top_y):
-    """Polyline of the emitted advance, including the start point. No X motion."""
+def advance_path(seam_x, seam_y, z0, z1, top_y=None):
+    """Polyline of the emitted V3 advance: constant XY, Z only."""
+    z1 = q3(z1)
+    path = [
+        (seam_x, seam_y, q3(z0)),
+        (seam_x, seam_y, z1),
+    ]
+    return path, seam_y, False
+
+
+def describe(z1: float) -> str:
+    return f"G1 Z{z1:.3f} F{int(round(SPEED_ADVANCE * 60))} ; V3 belt advance at belt-center seam"
+
+
+def legacy_lift_path(seam_x, seam_y, z0, z1, top_y):
+    """Former Y-lift path, kept for risk comparison only."""
     y_lift, capped = lift_y(seam_y, z0, z1, top_y)
     z1 = q3(z1)
     path = [
@@ -178,11 +182,3 @@ def advance_path(seam_x, seam_y, z0, z1, top_y):
         (seam_x, seam_y, z1),
     ]
     return path, y_lift, capped
-
-
-def describe(y_lift, z1, seam_y) -> str:
-    return (
-        f"G1 Y{y_lift:.3f} Z{z1:.3f} F{int(round(SPEED_ADVANCE * 60))} ; "
-        f"physical lift with the layer step, then "
-        f"G1 Y{seam_y:.3f} F{int(round(SPEED_TRAVEL * 60))} ; return to the seam"
-    )

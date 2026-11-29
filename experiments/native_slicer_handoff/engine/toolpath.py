@@ -59,6 +59,9 @@ class LayerPlan:
     inner_rect: tuple | None = None
     gyroid_width: float | None = None
     horizontal_beads: list = field(default_factory=list)
+    outer_xmin: float | None = None
+    outer_xmax: float | None = None
+    outer_top_y: float | None = None
 
 
 def _width_for(n: int, span: float) -> float:
@@ -186,6 +189,7 @@ def plan_rectangle(section, *, ramp_flow: bool) -> LayerPlan:
         _travel(moves, x_left, seam_y, "belt-only return")
         _extrude(moves, seam_x, seam_y, width, SPEED_TOE, "toe", "toe cap left")
         top_y = None
+        ox_min, ox_max, otop = x_left, x_right, None
         horizontal.append((seam_y, width))
     elif kind == "solid":
         ys = [q3(y0 + i * spacing) for i in range(n)]
@@ -212,6 +216,7 @@ def plan_rectangle(section, *, ramp_flow: bool) -> LayerPlan:
             moves, x_left, x_right, ys[0], ys[-1], seam_x, width, SPEED_WALL, "outer", belt=True
         )
         top_y = None if n == 1 else ys[-1]
+        ox_min, ox_max, otop = x_left, x_right, top_y
         horizontal.append((ys[0], width))
         if n > 1:
             horizontal.append((ys[-1], width))
@@ -240,6 +245,7 @@ def plan_rectangle(section, *, ramp_flow: bool) -> LayerPlan:
             moves, x_left, x_right, y_bottom, y_top, seam_x, width, SPEED_WALL, "outer", belt=True
         )
         top_y = y_top
+        ox_min, ox_max, otop = x_left, x_right, y_top
         horizontal.append((y_bottom, width))
         horizontal.append((y_top, width))
         horizontal.append((inner[1], width))
@@ -262,6 +268,9 @@ def plan_rectangle(section, *, ramp_flow: bool) -> LayerPlan:
         inner_rect=inner_rect,
         gyroid_width=None if gyroid_w is None else q5(gyroid_w),
         horizontal_beads=horizontal,
+        outer_xmin=ox_min,
+        outer_xmax=ox_max,
+        outer_top_y=otop,
     )
 
 

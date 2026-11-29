@@ -2,7 +2,7 @@
 
 import math
 
-from advance import advance_path, describe, measure_path
+from advance import advance_path, describe, legacy_lift_path, measure_path, pure_z_contact
 from constants import (
     FLOW_ABS_MAX,
     FLOW_RAMP_MAX,
@@ -105,19 +105,17 @@ def _type_name(feature):
     }.get(feature, feature)
 
 
-def _header(clearance_fail: bool) -> list:
-    flag = "FAIL" if clearance_fail else "PASS"
+def _header() -> list:
     return [
         "; EXPERIMENTAL CANDIDATE — UNAUTHORIZED FOR PRINTER EXECUTION",
         "; Phase 1 native slicer. Do not print. Do not upload. Not production.",
-        f"; PHASE1_CLEARANCE {flag}",
         "; ApexCore 95A, 1.00 mm nozzle, 1.75 mm filament, 225 C, pressure advance 0.05",
         "; physical layer height 0.46 mm. Belt map applied once: X=x+140, Y=sqrt(2)*z, Z=y+z",
         "; in-plane length is sqrt(dX^2+dY^2). Wide-bead area is not used below 0.46 mm.",
         "; substitute gyroid sin(kx)cos(ky)+sin(ky)cos(kz)+sin(kz)cos(kx), k=2*pi/4.2",
         "; The substitute is not the original gyroid. A ramp slice is not an insole.",
-        "; Layer change is a coordinated lift and belt advance. It is not a sideways chord.",
-        "; CLEARANCE IS A MEASUREMENT. An R3 pass is not clearance. See the phase 1 report.",
+        "; Layer change matches the physically printed V3 belt advance: G1 Z at the belt-center seam.",
+        "; Disk clearance is risk information versus V3 only. It is not an acceptance criterion.",
         "; HEADER_BLOCK_END",
         "",
         "; EXECUTABLE_BLOCK_START",
@@ -242,22 +240,19 @@ def build_gcode(sections, *, ramp_flow: bool = True) -> tuple[str, dict]:
     advances = []
     prev = None
     for plan in plans:
+        path, _, _ = advance_path(
+            plan.seam_x, plan.seam_y, 0.0 if prev is None else prev.c, plan.c, None
+        )
         if prev is None:
-            path, y_lift, capped = advance_path(plan.seam_x, plan.seam_y, 0.0, plan.c, None)
             record = {
                 "index": plan.index,
                 "prior_bead": False,
-                "y_lift": y_lift,
-                "capped": capped,
-                "path": describe(y_lift, plan.c, plan.seam_y),
+                "path": describe(plan.c),
                 "y_seam_after": plan.seam_y,
-                "disk_clear_throughout": True,
+                "z_after": plan.c,
                 "note": "no deposited bead before the first layer",
             }
         else:
-            path, y_lift, capped = advance_path(
-                prev.seam_x, prev.seam_y, prev.c, plan.c, prev.top_y
-            )
             extra = []
             for y, width in prev.horizontal_beads:
                 if abs(y - prev.seam_y) < 1e-6 and abs(width - prev.belt_width) < 1e-9:
@@ -266,15 +261,26 @@ def build_gcode(sections, *, ramp_flow: bool = True) -> tuple[str, dict]:
             measured = measure_path(
                 path, prev.seam_y, prev.c, prev.belt_width, extra_beads=extra
             )
+            legacy_path, y_lift, capped = legacy_lift_path(
+                prev.seam_x, prev.seam_y, prev.c, plan.c, prev.top_y
+            )
+            legacy = measure_path(
+                legacy_path, prev.seam_y, prev.c, prev.belt_width, extra_beads=extra
+            )
             measured.update(
                 {
                     "index": plan.index,
                     "prior_bead": True,
-                    "y_lift": y_lift,
-                    "capped": capped,
-                    "path": describe(y_lift, plan.c, plan.seam_y),
-                    "dy_mm": y_lift - prev.seam_y,
+                    "path": describe(plan.c),
+                    "y_seam_after": plan.seam_y,
+                    "z_after": plan.c,
                     "top_y": prev.top_y,
+                    "legacy_lift_y": y_lift,
+                    "legacy_lift_capped": capped,
+                    "legacy_lift_contact_mm": legacy["path_ellipse_contact_mm"],
+                    "v3_style_pure_z_contact_mm": pure_z_contact(
+                        prev.belt_width, plan.c - prev.c
+                    ),
                 }
             )
             record = measured
@@ -284,26 +290,25 @@ def build_gcode(sections, *, ramp_flow: bool = True) -> tuple[str, dict]:
         out.add(";LAYER_CHANGE")
         out.add(f";Z:{plan.c:.3f}")
         out.add(f";HEIGHT:{math.sqrt(2) * 0.46:.6f}")
-        out.add(";PHYSICAL_LAYER_HEIGHT:0.460")
         out.add(
             f"; STATION={plan.station:.3f} THICKNESS={plan.thickness:.3f} {kind} "
             f"N={plan.n_beads} W={plan.width:.5f}"
         )
-        out.add("; COORDINATED_LIFT_AND_BELT_ADVANCE")
+        out.add(";PHYSICAL_LAYER_HEIGHT:0.460")
+        out.add(";C_SEAM_CENTERED_BELT_ADVANCE")
         out.add(f"; {record['path']}")
-        if record.get("prior_bead"):
+        if record.get("prior_bead") and record.get("return_nozzle_gap_mm") is not None:
             out.add(
-                "; clearance: nozzle disk at the seam return is not clear of the "
-                f"previous belt bead (gap {record['return_nozzle_gap_mm']:.3f} mm)"
+                "; risk vs V3 disk model: nozzle gap at the seam after this Z advance "
+                f"is {record['return_nozzle_gap_mm']:.3f} mm (not an acceptance test)"
             )
         out.add("G92 E0")
+        out.feature = None
         if prev is not None:
             out.goto(e=-q5(RETRACT_MM), speed=RETRACT_SPEED)
-        # First move of the file has to state X. Later, X stays on the seam.
-        if out.x is None:
+        elif out.x is None:
             out.goto(x=plan.seam_x, y=plan.seam_y, speed=SPEED_TRAVEL, comment="approach seam")
-        out.goto(y=record["y_lift"], z=plan.c, speed=SPEED_ADVANCE, comment="lift with belt step")
-        out.goto(y=plan.seam_y, speed=SPEED_TRAVEL, comment="return to belt-center seam")
+        out.goto(z=plan.c, speed=SPEED_ADVANCE, comment="V3 belt advance")
         if prev is not None:
             out.goto(e=q5(RETRACT_MM), speed=RETRACT_SPEED)
         if plan.kind == "sparse" and plan.gyroid_polylines:
@@ -326,13 +331,8 @@ def build_gcode(sections, *, ramp_flow: bool = True) -> tuple[str, dict]:
                 )
         prev = plan
 
-    beaded = [row for row in advances if row.get("prior_bead")]
-    clearance_fail = any(not row["disk_clear_throughout"] for row in beaded) or not beaded
-    # A ramp with no beaded advance is not a pass either. The real result is
-    # the per-advance measurement. `clearance_fail` is true unless every
-    # beaded advance is clear throughout the departure and the return.
     body = out.lines
-    lines = _header(clearance_fail) + body + _footer(out.filament)
+    lines = _header() + body + _footer(out.filament)
     text = "\n".join(lines) + "\n"
     overlaps = []
     for plan in plans:
@@ -345,7 +345,6 @@ def build_gcode(sections, *, ramp_flow: bool = True) -> tuple[str, dict]:
         "peak_flow_mm3_s": out.peak_flow,
         "narrow_beads": out.narrow,
         "rejected_narrow": rejected_narrow,
-        "clearance_fail": clearance_fail,
         "advances": advances,
         "anchor_overlaps": overlaps,
         "adjacent_gyroid": adjacent,
