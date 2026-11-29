@@ -1,0 +1,535 @@
+{
+  "gate_sha256": "a7e0a5e9c3763b14ec26ff5da4289f313dd7654f8f835763586f44379e1bc995",
+  "gate_bytes_check": "PASS",
+  "git_diff_forbidden": "",
+  "nominal_w1": {
+    "w_mm": 1.0,
+    "dz_mm": 0.6505382386916237,
+    "pure_z_contact_mm": 0.35355339059327373,
+    "chord_contact_mm": 0.6483584040002931,
+    "note": "Published comparison at w=1.00. The chord is longer. It is not a passing advance."
+  },
+  "chord_rewrite_not_committed": "/tmp/vertexslice-phase1-grader-chord.gcode",
+  "rejections": [
+    {
+      "file": "validation/belt_gcode_gate.py on references/approved_ramp_v3.gcode",
+      "check": "CLI-RULES",
+      "status": "FAIL",
+      "measured": "exit 0; SLICER-SKIP=True; rules_called=False",
+      "threshold": "R rules must have been called; SLICER-SKIP is a fail even when exit code is 0",
+      "naive_exit_0_would_pass": true,
+      "output_has_slicer_skip": true
+    },
+    {
+      "file": "negative_controls/skipped_reported_pass.txt",
+      "check": "CLI-RULES",
+      "status": "FAIL",
+      "measured": "exit 0; SLICER-SKIP=True; rules_called=False",
+      "threshold": "R rules must have been called; SLICER-SKIP is a fail even when exit code is 0"
+    },
+    {
+      "file": "negative_controls/rules_never_called.txt",
+      "check": "CLI-RULES",
+      "status": "FAIL",
+      "measured": "exit 0; SLICER-SKIP=False; rules_called=False",
+      "threshold": "R rules must have been called; SLICER-SKIP is a fail even when exit code is 0"
+    },
+    {
+      "name": "FILE-MISSING",
+      "status": "FAIL",
+      "measured": "/tmp/no-such-phase1-grader-file.gcode",
+      "threshold": "file must exist",
+      "file": "missing path"
+    },
+    {
+      "name": "EXCEPTION",
+      "status": "FAIL",
+      "measured": "RuntimeError: forced grader exception",
+      "threshold": "exceptions are failures",
+      "file": "exception inside grade_ramp_path"
+    },
+    {
+      "file": "chord_belt_face.gcode",
+      "check": "CLEARANCE-SWEPT",
+      "status": "FAIL",
+      "measured": "center 0.6487\u20130.6487 mm on 1/1 advances; nozzle-disk max 1.1927 mm (1 advances); same-layer interior max 0.0000 mm (0 travels); belt retrace max 0.0000 mm (0 travels)",
+      "threshold": "center-inside and nozzle-disk path <= 0.050 mm; R3 pass is not a clearance pass",
+      "r3_fail_rules": [],
+      "r3_warn_rules": [
+        "R8-Z-STEP"
+      ],
+      "header": "PASS",
+      "center_mm": [
+        0.6487356843628078,
+        0.6487356843628078
+      ],
+      "nozzle_max_mm": 1.1926860441876563,
+      "return_center_max_mm": 0.0,
+      "return_nozzle_max_mm": 1.0,
+      "delta": {
+        "name": "CLEARANCE-DELTA",
+        "status": "PASS",
+        "measured": "1 Z moves reach the local width",
+        "threshold": "a Z move must change X or Y by the local width, within 0.001 mm"
+      }
+    },
+    {
+      "file": "zero_delta.gcode",
+      "check": "CLEARANCE-SWEPT",
+      "status": "FAIL",
+      "measured": "center 0.3536\u20130.3536 mm on 1/1 advances; nozzle-disk max 0.6500 mm (1 advances); same-layer interior max 0.0000 mm (0 travels); belt retrace max 0.0000 mm (0 travels)",
+      "threshold": "center-inside and nozzle-disk path <= 0.050 mm; R3 pass is not a clearance pass",
+      "r3_fail_rules": [],
+      "r3_warn_rules": [
+        "R8-Z-STEP"
+      ],
+      "header": "PASS",
+      "center_mm": [
+        0.3535533905932738,
+        0.3535533905932738
+      ],
+      "nozzle_max_mm": 0.6499999999999999,
+      "return_center_max_mm": 0.0,
+      "return_nozzle_max_mm": 0.0,
+      "delta": {
+        "name": "CLEARANCE-DELTA",
+        "status": "FAIL",
+        "measured": "1 Z moves short of the local width; worst shortfall 1.0000 mm",
+        "threshold": "a Z move must change X or Y by the local width, within 0.001 mm"
+      }
+    },
+    {
+      "file": "bare_z.gcode",
+      "check": "CLEARANCE-SWEPT",
+      "status": "FAIL",
+      "measured": "center 0.3536\u20130.3536 mm on 1/1 advances; nozzle-disk max 0.6500 mm (1 advances); same-layer interior max 0.0000 mm (0 travels); belt retrace max 0.0000 mm (0 travels)",
+      "threshold": "center-inside and nozzle-disk path <= 0.050 mm; R3 pass is not a clearance pass",
+      "r3_fail_rules": [
+        "R3-NO-Z-ONLY"
+      ],
+      "r3_warn_rules": [
+        "R8-Z-STEP"
+      ],
+      "header": "PASS",
+      "center_mm": [
+        0.3535533905932738,
+        0.3535533905932738
+      ],
+      "nozzle_max_mm": 0.6499999999999999,
+      "return_center_max_mm": 0.0,
+      "return_nozzle_max_mm": 0.0,
+      "delta": {
+        "name": "CLEARANCE-DELTA",
+        "status": "FAIL",
+        "measured": "1 Z moves short of the local width; worst shortfall 1.0000 mm",
+        "threshold": "a Z move must change X or Y by the local width, within 0.001 mm"
+      }
+    },
+    {
+      "file": "/tmp rewrite of approved_ramp_v3.gcode (not committed)",
+      "check": "CLEARANCE-SWEPT",
+      "status": "FAIL",
+      "measured": "center 0.4304\u20131.0110 mm on 145/145 advances; return nozzle max 1.2880 mm",
+      "threshold": "center-inside path <= 0.050 mm",
+      "center_min_mm": 0.43041731280126355,
+      "center_max_mm": 1.0109999525516378,
+      "n_center_fail": 145,
+      "n_advances": 145,
+      "n_delta_fail": 0,
+      "return_nozzle_max_mm": 1.288000000000011,
+      "return_center_max_mm": 0.0
+    },
+    {
+      "file": "negative_controls/travel_before_top.gcode",
+      "check": "SURFACE-TOP-SIDE",
+      "status": "FAIL",
+      "measured": "top hits 2, side hits 1, belt hits 2; closest-band would hide 1; draw-order would hide 2",
+      "threshold": "top hits = 0 and side hits = 0, using the intended outline and every intersection",
+      "bands": {
+        "belt": 2,
+        "top": 2,
+        "side": 1
+      },
+      "closest_band_would_call_belt": [
+        9
+      ],
+      "deposition_order_would_clear": [
+        9,
+        10
+      ],
+      "bad_head": [
+        {
+          "layer": 1,
+          "line": 9,
+          "hits": [
+            "belt",
+            "top"
+          ],
+          "closest_only": "belt"
+        },
+        {
+          "layer": 1,
+          "line": 10,
+          "hits": [
+            "belt",
+            "side",
+            "top"
+          ],
+          "closest_only": "side"
+        }
+      ]
+    },
+    {
+      "file": "negative_controls/travel_belt_through_top.gcode",
+      "check": "SURFACE-TOP-SIDE",
+      "status": "FAIL",
+      "measured": "top hits 1, side hits 0, belt hits 2; closest-band would hide 1; draw-order would hide 0",
+      "threshold": "top hits = 0 and side hits = 0, using the intended outline and every intersection",
+      "bands": {
+        "belt": 2,
+        "top": 1,
+        "side": 0
+      },
+      "closest_band_would_call_belt": [
+        15
+      ],
+      "deposition_order_would_clear": [],
+      "bad_head": [
+        {
+          "layer": 1,
+          "line": 15,
+          "hits": [
+            "belt",
+            "top"
+          ],
+          "closest_only": "belt"
+        }
+      ]
+    },
+    {
+      "file": "negative_controls/seam_on_top.gcode",
+      "check": "SEAM",
+      "status": "FAIL",
+      "measured": "1 outer loops, 1 off the belt seam",
+      "threshold": "seam on the belt face (140, 0.090); not on a distinct top or side"
+    },
+    {
+      "file": "negative_controls/overlap_0_10.gcode",
+      "check": "WALL-OVERLAP",
+      "status": "FAIL",
+      "measured": "n=1 min 0.10000 max 0.10000 mm",
+      "threshold": "every value within 0.230 \u00b1 0.020 mm"
+    },
+    {
+      "file": "negative_controls/overlap_0_40.gcode",
+      "check": "WALL-OVERLAP",
+      "status": "FAIL",
+      "measured": "n=1 min 0.40000 max 0.40000 mm",
+      "threshold": "every value within 0.230 \u00b1 0.020 mm"
+    },
+    {
+      "file": "negative_controls/flow_w140.gcode",
+      "check": "FLOW-ABS",
+      "status": "FAIL",
+      "measured": "35.915415 mm3/s at w=1.40 at 60 mm/s",
+      "threshold": "<= 35.00 mm3/s"
+    },
+    {
+      "file": "negative_controls/flow_w140.gcode",
+      "check": "FLOW-RAMP",
+      "status": "FAIL",
+      "measured": "35.915415 mm3/s at w=1.40 at 60 mm/s",
+      "threshold": "<= 27.50 mm3/s"
+    },
+    {
+      "file": "negative_controls/width_0_30.gcode",
+      "check": "BEAD-WIDTH",
+      "status": "FAIL",
+      "measured": "minimum 0.30000 mm",
+      "threshold": ">= 0.46 mm for the wide formula"
+    },
+    {
+      "file": "negative_controls/anchor_gap.gcode",
+      "check": "GYROID-ANCHOR",
+      "status": "FAIL",
+      "measured": "n=1 min 0.00000 max 0.00000 mm",
+      "threshold": "every value within 0.230 \u00b1 0.020 mm"
+    },
+    {
+      "file": "negative_controls/unsupported_bridge.gcode",
+      "check": "UNSUPPORTED-RUN",
+      "status": "FAIL",
+      "measured": "10.0000 mm",
+      "threshold": "<= 0.050 mm (V3 benchmark 0.000 mm)"
+    },
+    {
+      "file": "negative_controls/weak_gyroid.json",
+      "check": "GYROID-ADJACENT-MEDIAN",
+      "status": "FAIL",
+      "measured": "0.210000 mm",
+      "threshold": ">= 0.650 mm (coupon median 0.690 mm)"
+    },
+    {
+      "file": "negative_controls/weak_gyroid.json",
+      "check": "GYROID-ADJACENT-FRACTION",
+      "status": "FAIL",
+      "measured": "0.900000",
+      "threshold": ">= 0.940 (coupon 0.967)"
+    }
+  ],
+  "numeric_rejections": [
+    {
+      "name": "FLOW-RAMP",
+      "status": "FAIL",
+      "measured": "30.395415 mm3/s at w=1.20 at 60 mm/s",
+      "threshold": "<= 27.50 mm3/s"
+    },
+    {
+      "name": "LAYER-Z",
+      "status": "FAIL",
+      "measured": "layer 1 Z=0.200 mm (1 bad)",
+      "threshold": "Z = round(i\u00b7\u221a2\u00b70.46, 3); expected 0.651"
+    },
+    {
+      "name": "BELT-Y",
+      "status": "FAIL",
+      "measured": "0.12700 mm",
+      "threshold": "0.090 \u00b1 0.020 mm"
+    },
+    {
+      "name": "WALL-SPEED",
+      "status": "FAIL",
+      "measured": "18.000 mm/s",
+      "threshold": "20 or 35 mm/s"
+    },
+    {
+      "name": "EFIX-RATIO",
+      "status": "FAIL",
+      "measured": "0.707107",
+      "threshold": "1 \u00b1 0.001 (0.1%)"
+    },
+    {
+      "name": "GYROID-ADJACENT-FRACTION",
+      "status": "FAIL",
+      "measured": "0.500000",
+      "threshold": ">= 0.940 (coupon 0.967)"
+    },
+    {
+      "name": "BOND-CLAIM",
+      "status": "FAIL",
+      "measured": "claimed a physical bond without a print",
+      "threshold": "envelope overlap is not a physical bond"
+    }
+  ],
+  "v3": {
+    "checks": [
+      {
+        "name": "WALL-OVERLAP",
+        "status": "PASS",
+        "measured": "n=614 min 0.22925 max 0.23080 mm",
+        "threshold": "every value within 0.230 \u00b1 0.020 mm"
+      },
+      {
+        "name": "GYROID-ANCHOR",
+        "status": "PASS",
+        "measured": "n=786 min 0.22973 max 0.23053 mm",
+        "threshold": "every value within 0.230 \u00b1 0.020 mm"
+      },
+      {
+        "name": "GYROID-ADJACENT-MEDIAN",
+        "status": "PASS",
+        "measured": "0.689635 mm",
+        "threshold": ">= 0.650 mm (coupon median 0.690 mm)"
+      },
+      {
+        "name": "GYROID-ADJACENT-FRACTION",
+        "status": "PASS",
+        "measured": "0.967410",
+        "threshold": ">= 0.940 (coupon 0.967)"
+      },
+      {
+        "name": "GYROID-ADJACENT-MINIMUM-REPORTED",
+        "status": "PASS",
+        "measured": "-3.767630 mm (not a floor)",
+        "threshold": "reported only; coupon interior minimum is about -3.77 mm"
+      },
+      {
+        "name": "SURFACE-TOP-SIDE",
+        "status": "PASS",
+        "measured": "top hits 0, side hits 0, belt hits 1592; closest-band would hide 0; draw-order would hide 0",
+        "threshold": "top hits = 0 and side hits = 0, using the intended outline and every intersection"
+      },
+      {
+        "name": "SEAM",
+        "status": "PASS",
+        "measured": "146 outer loops, 0 off the belt seam",
+        "threshold": "seam on the belt face (140, 0.090); not on a distinct top or side"
+      },
+      {
+        "name": "FLOW-RAMP",
+        "status": "PASS",
+        "measured": "27.462087 mm3/s at layer 21 Gap infill",
+        "threshold": "<= 27.50 mm3/s"
+      },
+      {
+        "name": "FLOW-ABS",
+        "status": "PASS",
+        "measured": "27.462087 mm3/s at layer 21 Gap infill",
+        "threshold": "<= 35.00 mm3/s"
+      },
+      {
+        "name": "UNSUPPORTED-RUN",
+        "status": "PASS",
+        "measured": "0.0000 mm",
+        "threshold": "<= 0.050 mm (V3 benchmark 0.000 mm)"
+      },
+      {
+        "name": "BEAD-WIDTH",
+        "status": "PASS",
+        "measured": "minimum 0.69996 mm",
+        "threshold": ">= 0.46 mm for the wide formula"
+      },
+      {
+        "name": "SLICER-HEADER",
+        "status": "FAIL",
+        "measured": "detected unknown",
+        "threshold": "header must be a recognized Orca/OrcaBelt file; unknown is a fail"
+      },
+      {
+        "name": "CLEARANCE-SWEPT",
+        "status": "FAIL",
+        "measured": "center 0.2758\u20130.4555 mm on 145/145 advances; nozzle-disk max 0.6510 mm (145 advances); same-layer interior max 11.8925 mm (1197 travels); belt retrace max 17.5400 mm (1 travels)",
+        "threshold": "center-inside and nozzle-disk path <= 0.050 mm; R3 pass is not a clearance pass"
+      },
+      {
+        "name": "CLEARANCE-DELTA",
+        "status": "FAIL",
+        "measured": "145 Z moves short of the local width; worst shortfall 1.2047 mm",
+        "threshold": "a Z move must change X or Y by the local width, within 0.001 mm"
+      }
+    ],
+    "clearance": {
+      "status": "FAIL",
+      "n_advances": 145,
+      "n_center_fail": 145,
+      "n_nozzle_fail": 145,
+      "n_same_layer_fail": 1197,
+      "n_delta_fail": 145,
+      "center_min_mm": 0.2757963934000949,
+      "center_max_mm": 0.45549343970303235,
+      "nozzle_max_mm": 0.6510000000000105,
+      "same_layer_max_mm": 11.892481011163701,
+      "same_layer_longest": {
+        "line": 12207,
+        "inside_mm": 11.892481011163701,
+        "layer": 91,
+        "feature_nearby": null
+      },
+      "belt_retrace_n": 1,
+      "belt_retrace_max_mm": 17.539999999999992,
+      "belt_retrace_line": 47,
+      "n_return_nozzle_fail": 0,
+      "return_nozzle_max_mm": 0.0,
+      "return_center_max_mm": 0.0
+    },
+    "same_layer_head": [
+      {
+        "line": 187,
+        "inside_mm": 0.2379166666666667,
+        "layer": 7
+      },
+      {
+        "line": 198,
+        "inside_mm": 0.28550000000000003,
+        "layer": 7
+      },
+      {
+        "line": 222,
+        "inside_mm": 0.2466666666666667,
+        "layer": 8
+      }
+    ],
+    "surface_bands": {
+      "belt": 1592,
+      "top": 0,
+      "side": 0
+    },
+    "unsupported": {
+      "max_run_mm": 0.0,
+      "min_support_overlap_mm": 0.1725,
+      "min_support": {
+        "line": 67,
+        "layer": 2,
+        "feature": "Outer wall",
+        "overlap_mm": 0.1725
+      },
+      "n_extrusions": 15645
+    },
+    "adjacent_spread": {
+      "even": {
+        "n": 6996,
+        "median": 0.6896354782166619,
+        "fraction": 0.967409948542024,
+        "min": -3.7676295997067655
+      },
+      "odd": {
+        "n": 6949,
+        "median": 0.6893040374645372,
+        "fraction": 0.9681968628579651,
+        "min": -4.864537827988674
+      },
+      "median_delta_mm": 0.00033144075212476753,
+      "fraction_delta": 0.000786914315941134
+    },
+    "efix_median_ratio": {
+      "X": 1.0000006361206264,
+      "Y": 0.9999999236808026,
+      "diag": 1.0000000522710573
+    },
+    "flow_peak": {
+      "q": 27.462087082494005,
+      "w": 1.09372,
+      "speed": 60.0,
+      "layer": 21,
+      "feature": "Gap infill"
+    },
+    "wall_overlap": {
+      "n": 614,
+      "min": 0.22925000000000006,
+      "p50": 0.22999999999999998,
+      "max": 0.23080000000000012,
+      "mean": 0.23000130293159488
+    },
+    "anchor": {
+      "n": 786,
+      "min": 0.2297300000000001,
+      "p50": 0.2300000000000182,
+      "max": 0.23053499999999982,
+      "mean": 0.23001033078880673
+    },
+    "n_chains": 786,
+    "r3_fail_rules_when_forced": [
+      "R3-NO-Z-ONLY"
+    ]
+  },
+  "insole_without_inputs": [
+    {
+      "name": "INSOLE-INPUTS",
+      "status": "FAIL",
+      "measured": "gcode or stl missing",
+      "threshold": "both inputs required; a ramp pass does not pass an insole"
+    }
+  ],
+  "tolerances": {
+    "adjacent_median_min_mm": 0.65,
+    "adjacent_fraction_min": 0.94,
+    "wall_overlap_mm": 0.23,
+    "wall_overlap_tol_mm": 0.02,
+    "anchor_mm": 0.23,
+    "anchor_tol_mm": 0.02,
+    "contact_max_mm": 0.05,
+    "unsupported_max_mm": 0.05,
+    "ramp_flow_max": 27.5,
+    "abs_flow_max": 35.0
+  }
+}
