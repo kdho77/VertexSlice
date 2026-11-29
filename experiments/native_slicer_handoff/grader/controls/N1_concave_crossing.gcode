@@ -1,0 +1,8 @@
+;CONTROL N1_concave_crossing
+;PLANE belt-k
+;LEVEL 144.98811590
+;WALL_SPACING_MM 0.99
+; MUST FAIL. Both ends inside, chord leaves the slice.
+M83
+G1 X35.27414 Y4.33368 F12000
+G1 X26.49622 Y2.94513 F12000

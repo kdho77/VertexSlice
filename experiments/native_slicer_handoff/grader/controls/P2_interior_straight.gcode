@@ -1,0 +1,8 @@
+;CONTROL P2_interior_straight
+;PLANE belt-k
+;LEVEL 144.98811590
+;WALL_SPACING_MM 0.99
+; MUST PASS. Straight travel inside the 1.5-spacing region.
+M83
+G1 X-20.10843 Y1.83221 F12000
+G1 X-16.12597 Y1.83221 F12000

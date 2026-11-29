@@ -1,0 +1,8 @@
+;CONTROL N2_collinear_wall
+;PLANE belt-k
+;LEVEL 144.98811590
+;WALL_SPACING_MM 0.99
+; MUST FAIL. Travel on an outer-wall edge.
+M83
+G1 X-7.06930 Y6.64477 F12000
+G1 X-8.70065 Y6.79192 F12000
