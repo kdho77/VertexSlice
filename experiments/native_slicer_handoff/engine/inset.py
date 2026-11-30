@@ -35,7 +35,7 @@ class InsetRouter:
             gates = [nearest_points(Point(p), core)[1] for p in (start, end)]
             coords = [g.coords[0] for g in gates]
             if any(
-                p != seam and dist(p, q) > ACCESS_CAP_MM
+                p != seam and dist(p, q) > ACCESS_CAP_MM + 0.001
                 for p, q in zip((start, end), coords)
             ):
                 continue
@@ -56,8 +56,10 @@ class InsetRouter:
                     arc.reverse()
                 trunk = [a, *arc, b]
             trunk = [(round(x, 3), round(y, 3)) for x, y in trunk]
+            # G-code is emitted at 0.001 mm. A gate that was inside the cap
+            # can round to a hair over it; that is still the same entry.
             if any(
-                p != seam and dist(p, q) > ACCESS_CAP_MM
+                p != seam and dist(p, q) > ACCESS_CAP_MM + 0.001
                 for p, q in ((start, trunk[0]), (end, trunk[-1]))
             ):
                 continue

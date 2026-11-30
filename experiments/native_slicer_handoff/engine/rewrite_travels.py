@@ -8,12 +8,10 @@ No travel retract and no Z hop is inserted.
 from __future__ import annotations
 
 import re
-from math import dist
 
 import numpy as np
 
-from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import nearest_points
+from shapely.geometry import Polygon
 
 from inset import InsetRouter
 from interior_route import machine_from_plane, slice_belt_loops
@@ -77,10 +75,6 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
     between = False
     travels = []
     seams = {}
-    extrusions = {}
-    last_motion = None
-    relative_e = False
-    absolute_xy = True
     for lineno, raw in enumerate(lines, 1):
         if raw.startswith(";LAYER_CHANGE"):
             layer_index += 1
@@ -95,10 +89,6 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
                 pass
             continue
         cmd = raw.split(";", 1)[0].strip()
-        if cmd in ("M82", "M83"):
-            relative_e = cmd == "M83"
-        if cmd in ("G90", "G91"):
-            absolute_xy = cmd == "G90"
         if not cmd.startswith("G0") and not cmd.startswith("G1"):
             continue
         axes = _axes(cmd)
@@ -158,20 +148,6 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
             seams[layer_index] = (x, y)
         if seam:
             seams[layer_index] = (nx, ny)
-        if kind == "extrude" and x is not None:
-            extrusions[lineno] = (
-                (x, y),
-                (nx, ny),
-                e,
-                feature,
-                relative_e and absolute_xy,
-            )
-            if travels and last_motion == travels[-1]["line"]:
-                travels[-1]["next_extrusion"] = lineno
-        if travels and lineno == travels[-1]["line"]:
-            travels[-1]["prev_extrusion"] = last_motion
-        if has_xy or has_z:
-            last_motion = lineno
         x, y, z = nx, ny, nz
 
     def _gap_is_comments(a_line: int, b_line: int) -> bool:
@@ -212,7 +188,6 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
     unresolved = []
     routed = 0
     kept_straight = 0
-    repairs = {}
     for chain in chains:
         z_key = round(chain[0]["z"], 3)
         if z_key not in regions:
@@ -228,40 +203,6 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
         region = regions[z_key]
         start = (chain[0]["x0"], chain[0]["y0"])
         end = (chain[-1]["x1"], chain[-1]["y1"])
-        original_end = end
-        ends = [start, end]
-        for side, (rec, adjacent, vertex) in enumerate(
-            ((chain[0], "prev_extrusion", 1), (chain[-1], "next_extrusion", 0))
-        ):
-            point = Point(ends[side])
-            if region.polygon.covers(point):
-                continue
-            line = rec.get(adjacent)
-            if line not in extrusions:
-                continue
-            a, b, e, feature, relative = extrusions[line]
-            if feature != "Gap infill" or not relative:
-                continue
-            target = region.polygon.buffer(-0.251)
-            if target.is_empty:
-                continue
-            if all(not region.polygon.covers(Point(v)) for v in (a, b)):
-                # Translate an isolated bead as a unit. Both outside endpoints
-                # can project to the same corner and collapse the extrusion.
-                middle = LineString([a, b]).centroid
-                safe = region.polygon.buffer(-(0.251 + dist(a, b) / 2))
-                if safe.is_empty:
-                    continue
-                q = nearest_points(middle, safe)[1]
-                ends[side] = (
-                    round(point.x + q.x - middle.x, 3),
-                    round(point.y + q.y - middle.y, 3),
-                )
-            else:
-                q = nearest_points(point, target)[1]
-                ends[side] = (round(q.x, 3), round(q.y, 3))
-            repairs.setdefault(line, [a, b])[vertex] = ends[side]
-        start, end = ends
         path = region.route(start, end, seam=seams.get(chain[0]["layer"]))
         if not path or len(path) < 2:
             unresolved.append(
@@ -278,7 +219,7 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
                 }
             )
             continue
-        if len(chain) == 1 and len(path) == 2 and end == original_end:
+        if len(chain) == 1 and len(path) == 2:
             kept_straight += 1
             continue
         machine = path[1:]
@@ -288,27 +229,7 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
             replace[rec["line"]] = []
         routed += 1
 
-    repaired_lines = []
-    for line, (a, b) in repairs.items():
-        old_a, old_b, e, _, _ = extrusions[line]
-        if dist(a, b) < 0.001 or dist(old_a, old_b) < 0.001:
-            raise ValueError(
-                f"endpoint repair collapsed extrusion at source line {line}"
-            )
-        axes = _axes(lines[line - 1].split(";", 1)[0])
-        if not {"X", "Y", "E"} <= axes.keys():
-            raise ValueError(
-                f"endpoint repair requires explicit XY and E at source line {line}"
-            )
-        new_e = e * dist(a, b) / dist(old_a, old_b)
-        words = {"X": f"X{b[0]:.3f}", "Y": f"Y{b[1]:.3f}", "E": f"E{new_e:.5f}"}
-        cmd, sep, comment = lines[line - 1].partition(";")
-        replace[line] = [
-            _AXIS.sub(lambda m: words.get(m[1], m[0]), cmd) + sep + comment
-        ]
-        repaired_lines.append({"line": line, "before": [old_a, old_b], "after": [a, b]})
     report = {
-        "repaired_gap_extrusions": repaired_lines,
         "wall_width_mm": width,
         "offset_mm": 1.5 * width,
         "chains": len(chains),
