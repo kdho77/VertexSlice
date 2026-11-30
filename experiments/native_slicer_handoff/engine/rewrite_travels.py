@@ -20,7 +20,7 @@ _AXIS = re.compile(r"([XYZEF])(-?(?:\d+\.?\d*|\.\d+))")
 _WIDTH = re.compile(r";WIDTH:(-?\d+\.?\d*)")
 HEADER = (
     "; EXPERIMENTAL interior-travel correction. Not approved for production or print.",
-    "; Not a print authorization. Non-extruding travels use the STL section inset by 1.5 outer-wall widths.",
+    "; Not a print authorization. Non-extruding travels stay inside the STL section, through its local center.",
 )
 
 
@@ -216,6 +216,7 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
                     "x1": chain[-1]["x1"],
                     "y1": chain[-1]["y1"],
                     "moves": len(chain),
+                    "why": region.last_fail or "no_route",
                 }
             )
             continue
@@ -231,7 +232,7 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
 
     report = {
         "wall_width_mm": width,
-        "offset_mm": 1.5 * width,
+        "routing": "adaptive_clearance",
         "chains": len(chains),
         "routed": routed,
         "kept_straight": kept_straight,
