@@ -1,27 +1,39 @@
 """Replace non-extruding XY travels using the STL inset router.
 
-Extrusion, temperatures, speeds, layer height, the belt-advance retract,
-bare Z, unretract, and the underside seam move are copied unchanged.
+Two authorized gap beads are the only extrusion edits. Every other
+extrusion, temperature, speed, layer height, belt-advance retract,
+bare Z, unretract, and underside seam move is copied unchanged.
 No travel retract and no Z hop is inserted.
 """
 
 from __future__ import annotations
 
 import re
+from math import hypot
 
 import numpy as np
 
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Point, Polygon
 
 from inset import InsetRouter
 from interior_route import machine_from_plane, slice_belt_loops
 
 _AXIS = re.compile(r"([XYZEF])(-?(?:\d+\.?\d*|\.\d+))")
 _WIDTH = re.compile(r";WIDTH:(-?\d+\.?\d*)")
-HEADER = (
-    "; EXPERIMENTAL interior-travel correction. Not approved for production or print.",
-    "; Not a print authorization. Non-extruding travels stay inside the STL section, through its local center.",
-)
+
+
+def _header(beads) -> tuple:
+    names = []
+    for bead in beads:
+        names.append(
+            f"line {bead['line']} ({bead['actual_start'][0]:.3f},{bead['actual_start'][1]:.3f})"
+            f"-({bead['actual_end'][0]:.3f},{bead['actual_end'][1]:.3f})"
+        )
+    return (
+        "; EXPERIMENTAL interior-travel correction. Not approved for production or print.",
+        "; Not a print authorization.",
+        "; Authorized gap-bead corrections only: " + "; ".join(names) + ".",
+    )
 
 
 def _axes(cmd: str) -> dict:
@@ -59,6 +71,147 @@ class UnreachableTravels(ValueError):
         )
 
 
+def _section_polygon(triangles, plane_min, plane_max, xmz_max, z):
+    level = xmz_max - 0.55 - (z - 0.651)
+    active = triangles[(plane_min <= level) & (plane_max >= level)]
+    loops = slice_belt_loops(active, z, xmz_max)
+    if len(loops) != 1:
+        raise ValueError(f"Z={z}: expected one closed insole section, found {len(loops)}")
+    return Polygon([machine_from_plane(*p) for p in loops[0]])
+
+
+def _inward_grid(origin, proposed, limit=0.05):
+    """0.001 mm points on the inward ray, nearest first.
+
+    The 0.0001 mm probe only chooses which rounded point to test.
+    Acceptance is polygon.covers with no added buffer.
+    """
+    dx, dy = proposed[0] - origin[0], proposed[1] - origin[1]
+    norm = hypot(dx, dy)
+    if norm < 1e-12:
+        raise ValueError("authorized endpoint did not move inward")
+    ux, uy = dx / norm, dy / norm
+    found = {}
+    steps = int(round(limit / 0.0001))
+    for i in range(steps + 1):
+        extra = i * 0.0001
+        point = (round(proposed[0] + ux * extra, 3), round(proposed[1] + uy * extra, 3))
+        found.setdefault(point, extra)
+    return [(extra, point) for point, extra in found.items()]
+
+
+def _seat_end(polygon, origin, proposed, other):
+    """Smallest extra inward step whose rounded point keeps the whole bead covered."""
+    for extra, point in _inward_grid(origin, proposed):
+        if polygon.covers(Point(point)) and polygon.covers(LineString([other, point])):
+            return extra, point
+    raise ValueError(f"bead end {proposed} cannot be seated inside the section")
+
+
+def _seat_pair(polygon, start_origin, start_proposed, end_origin, end_proposed):
+    starts = _inward_grid(start_origin, start_proposed)
+    ends = _inward_grid(end_origin, end_proposed)
+    best = None
+    for extra_s, start in starts:
+        if not polygon.covers(Point(start)):
+            continue
+        for extra_e, end in ends:
+            if not polygon.covers(Point(end)):
+                continue
+            if not polygon.covers(LineString([start, end])):
+                continue
+            key = (extra_s + extra_e, max(extra_s, extra_e), extra_s, extra_e, start, end)
+            if best is None or key < best:
+                best = key
+    if best is None:
+        raise ValueError("gap bead cannot be seated inside the section")
+    return best[2], best[4], best[3], best[5]
+
+
+def _scaled_e(original: str, old_length: float, new_length: float) -> str:
+    decimals = len(original.split(".")[1]) if "." in original else 0
+    return f"{float(original) * new_length / old_length:.{decimals}f}"
+
+
+def _apply_authorized_beads(lines, triangles, plane_min, plane_max, xmz_max):
+    """Move only the two authorized gap beads. Returns the record of each."""
+    layer = _section_polygon(triangles, plane_min, plane_max, xmz_max, 0.651)
+    top = _section_polygon(triangles, plane_min, plane_max, xmz_max, 225.737)
+    extra_s, start, extra_e, end = _seat_pair(
+        layer,
+        (124.726, 1.615),
+        (124.994, 1.943),
+        (125.046, 1.580),
+        (125.175, 1.859),
+    )
+    fixed = (144.142, 18.168)
+    extra_c, end_c = _seat_end(top, (144.462, 18.224), (144.456, 18.243), fixed)
+    jobs = (
+        {
+            "line": 46,
+            "travel_line": 43,
+            "original_line": "G1 X125.046 Y1.580 E0.01322 F600",
+            "travel_original": "G1 X124.726 Y1.615 F12000",
+            "origin_start": (124.726, 1.615),
+            "origin_end": (125.046, 1.580),
+            "proposed_start": (124.994, 1.943),
+            "proposed_end": (125.175, 1.859),
+            "actual_start": start,
+            "actual_end": end,
+            "extra_start_mm": extra_s,
+            "extra_end_mm": extra_e,
+            "original_e": "0.01322",
+            "feed": 600,
+        },
+        {
+            "line": 520277,
+            "travel_line": None,
+            "original_line": "G1 X144.462 Y18.224 E0.01778 F3600",
+            "travel_original": None,
+            "origin_start": fixed,
+            "origin_end": (144.462, 18.224),
+            "proposed_start": fixed,
+            "proposed_end": (144.456, 18.243),
+            "actual_start": fixed,
+            "actual_end": end_c,
+            "extra_start_mm": 0.0,
+            "extra_end_mm": extra_c,
+            "original_e": "0.01778",
+            "feed": 3600,
+        },
+    )
+    seated = []
+    for job in jobs:
+        lineno = job["line"]
+        if lines[lineno - 1] != job["original_line"]:
+            raise ValueError(f"printed line {lineno} is not the authorized gap bead")
+        old_length = hypot(
+            job["origin_end"][0] - job["origin_start"][0],
+            job["origin_end"][1] - job["origin_start"][1],
+        )
+        new_length = hypot(
+            job["actual_end"][0] - job["actual_start"][0],
+            job["actual_end"][1] - job["actual_start"][1],
+        )
+        e_text = _scaled_e(job["original_e"], old_length, new_length)
+        lines[lineno - 1] = (
+            f"G1 X{job['actual_end'][0]:.3f} Y{job['actual_end'][1]:.3f} "
+            f"E{e_text} F{job['feed']}"
+        )
+        if job["travel_line"] is not None:
+            travel_at = job["travel_line"]
+            if lines[travel_at - 1] != job["travel_original"]:
+                raise ValueError(f"printed line {travel_at} is not the travel into the gap bead")
+            lines[travel_at - 1] = (
+                f"G1 X{job['actual_start'][0]:.3f} Y{job['actual_start'][1]:.3f} F12000"
+            )
+        job["original_length_mm"] = old_length
+        job["new_length_mm"] = new_length
+        job["new_e"] = e_text
+        seated.append(job)
+    return seated
+
+
 def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
     """Return corrected G-code, unresolved travels, and a small count report."""
     if width is None:
@@ -67,6 +220,7 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
     plane_min, plane_max = levels.min(axis=1), levels.max(axis=1)
     xmz_max = float(plane_max.max())
     lines = text.splitlines()
+    beads = _apply_authorized_beads(lines, triangles, plane_min, plane_max, xmz_max)
     x = y = z = None
     feed_modal = 12000.0
     layer_z = None
@@ -238,6 +392,23 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
         "kept_straight": kept_straight,
         "unresolved": unresolved,
         "layers": len(regions),
+        "beads": [
+            {
+                "line": bead["line"],
+                "proposed_start": bead["proposed_start"],
+                "proposed_end": bead["proposed_end"],
+                "actual_start": bead["actual_start"],
+                "actual_end": bead["actual_end"],
+                "extra_start_mm": bead["extra_start_mm"],
+                "extra_end_mm": bead["extra_end_mm"],
+                "original_length_mm": bead["original_length_mm"],
+                "new_length_mm": bead["new_length_mm"],
+                "original_e": bead["original_e"],
+                "new_e": bead["new_e"],
+                "feed": bead["feed"],
+            }
+            for bead in beads
+        ],
     }
     if unresolved:
         raise UnreachableTravels(report)
@@ -246,7 +417,7 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
     inserted = False
     for lineno, raw in enumerate(lines, 1):
         if not inserted:
-            out.extend(HEADER)
+            out.extend(_header(beads))
             inserted = True
         if lineno in replace:
             out.extend(replace[lineno])
