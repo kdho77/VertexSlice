@@ -16,7 +16,7 @@ from metrics import (
     same_layer_interior_contact,
     sparse_chain_count,
 )
-from avoid_walls import path_crossing_count, route_avoiding_walls, wall_hits
+from interior_route import make_region
 from travel_route import crosses_top_or_side, interior_contact_length, order_chains
 
 
@@ -48,17 +48,20 @@ class TravelRouterTest(unittest.TestCase):
         self.assertGreater(interior_contact_length(10.0, 2.0, 10.0, 4.0, beads), 0.05)
         self.assertEqual(interior_contact_length(0.0, 6.0, 4.0, 6.0, beads), 0.0)
 
-    def test_side_crossing_walks_the_wall(self):
-        from avoid_walls import path_crossing_count
-
-        chains = [[(5.0, 2.0), (8.0, 2.0)]]
-        outer = [(0.0, 0.09), (10.0, 0.09), (10.0, 4.0), (0.0, 4.0)]
-        planned = order_chains(chains, 16.0, 0.09, 0.7, 0.0, 10.0, 4.0)
-        path = planned[0][0]
+    def test_concave_crossing_uses_the_inset_not_the_outer_wall(self):
+        # Notch opens upward. Both ends are inside. The chord crosses the notch.
+        notch = [(0, 0), (10, 0), (10, 6), (6, 6), (6, 2), (4, 2), (4, 6), (0, 6)]
+        region = make_region([notch], wall_width=0.4)
+        path = region.route((1, 4), (9, 4))
+        self.assertIsNotNone(path)
         self.assertGreater(len(path), 2)
-        self.assertEqual(path[0], (16.0, 0.09))
-        self.assertEqual(path[-1], (8.0, 2.0))
-        self.assertEqual(path_crossing_count(path, [outer]), 0)
+        self.assertEqual(path[0], (1, 4))
+        self.assertEqual(path[-1], (9, 4))
+        self.assertFalse(region.straight_inside((1, 4), (9, 4)))
+        for a, b in zip(path, path[1:]):
+            self.assertGreater(region.signed(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)), 0.0)
+            # The outer top and the notch mouth are not a travel corridor.
+            self.assertLess(max(a[1], b[1]), 5.2)
 
 
 class DensityAndPrecisionTest(unittest.TestCase):
@@ -81,16 +84,49 @@ class DensityAndPrecisionTest(unittest.TestCase):
         self.assertAlmostEqual(account["travel_mm"], 5.0, places=6)
         self.assertGreater(account["move_time_s"], 0.0)
 
-    def test_chord_inside_the_outline_still_fails_if_it_cuts_a_wall(self):
-        # A notch. Both ends are inside the outline. The straight chord cuts the notch.
+    def test_chord_across_a_notch_is_not_kept(self):
         ring = [(0, 0), (10, 0), (10, 4), (6, 4), (6, 1), (4, 1), (4, 4), (0, 4)]
+        region = make_region([ring], wall_width=0.2)
         start, end = (1, 2), (9, 2)
-        self.assertGreater(len(wall_hits(start, end, [ring])), 0)
-        path = route_avoiding_walls(start, end, [ring])
-        self.assertEqual(path_crossing_count(path, [ring]), 0)
+        self.assertFalse(region.straight_inside(start, end))
+        path = region.route(start, end)
+        self.assertIsNotNone(path)
         self.assertEqual(path[0], start)
         self.assertEqual(path[-1], end)
         self.assertGreater(len(path), 2)
+        # The whole replacement stays off the notch mouth and the outer wall.
+        for point in path[1:-1]:
+            self.assertGreater(region.signed(point), region.required)
+
+    def test_parallel_wall_hug_is_not_emitted(self):
+        square = [(0, 0), (10, 0), (10, 10), (0, 10)]
+        region = make_region([square], wall_width=0.4)
+        path = region.route((1, 0.05), (9, 0.05))
+        self.assertIsNotNone(path)
+        horizontal = [a for a, b in zip(path, path[1:]) if abs(a[1] - b[1]) < 1e-6]
+        self.assertTrue(horizontal)
+        for point in horizontal:
+            self.assertGreater(point[1], 0.4)
+
+    def test_gap_between_regions_has_no_route(self):
+        islands = [[(0, 0), (2, 0), (2, 2), (0, 2)], [(5, 0), (7, 0), (7, 2), (5, 2)]]
+        region = make_region(islands, wall_width=0.2)
+        self.assertIsNone(region.route((1, 1), (6, 1)))
+
+    def test_one_end_in_the_band_still_reaches_the_inset(self):
+        square = [(0, 0), (20, 0), (20, 10), (0, 10)]
+        region = make_region([square], wall_width=0.4)
+        path = region.route((5, 5), (10, 0.2))
+        self.assertIsNotNone(path)
+        self.assertGreater(len(path), 2)
+        self.assertGreater(region.signed(path[1]), region.required)
+        self.assertEqual(path[-1], (10, 0.2))
+
+    def test_straight_inside_the_inset_is_kept(self):
+        square = [(0, 0), (20, 0), (20, 10), (0, 10)]
+        region = make_region([square], wall_width=0.4)
+        path = region.route((4, 4), (12, 6))
+        self.assertEqual(path, [(4, 4), (12, 6)])
 
     def test_exact_lock_is_not_the_rounded_cutoff(self):
         root = Path(__file__).resolve().parent

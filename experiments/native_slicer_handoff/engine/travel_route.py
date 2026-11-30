@@ -92,37 +92,34 @@ def _rect_ring(xmin, ymin, xmax, ymax):
     return [(xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)]
 
 
-def _wall_rings(seam_y, xmin, xmax, ymax, inner):
-    rings = []
-    if None not in (xmin, xmax, ymax):
-        rings.append(_rect_ring(xmin, seam_y, xmax, ymax))
-    if inner is not None:
-        ix0, iy0, ix1, iy1 = inner
-        rings.append(_rect_ring(ix0, iy0, ix1, iy1))
-    return rings
+def _contained_connector(start, end, outline, wall_width):
+    """Straight inside the STL inset, otherwise the shorter path on that inset.
 
+    Returns None when the section has no compliant route. The caller does not
+    substitute a walk along the outer perimeter.
+    """
+    from interior_route import route_interior
 
-def _contained_connector(start, end, rings):
-    """Avoid crossing walls. A clear chord stays straight. A crossing chord walks the wall."""
-    from avoid_walls import route_avoiding_walls
-
-    if not rings:
+    if not outline or wall_width is None or wall_width <= 0:
         return [start, end] if start != end else [start]
-    return route_avoiding_walls(start, end, rings)
+    return route_interior(start, end, [outline], wall_width)
 
 
-def order_chains(chains, seam_x, seam_y, width, xmin, xmax, ymax, inner=None):
-    """Deterministic chain order. Connectors use Avoid crossing walls.
+def order_chains(chains, seam_x, seam_y, width, xmin, xmax, ymax, inner=None, outline=None, wall_width=None):
+    """Deterministic chain order. Connectors use the STL inset router.
 
     Returns a list of (connector, chain). `connector` is the polyline from the
     previous nozzle position to the chain start, including both ends. A chain
     may be reversed. That does not change the deposited segments.
 
-    The rectangle top-or-side test is not the travel rule. Every connector is
-    the straight chord only when that entire chord misses the outer and inner
-    walls. Otherwise it is the shorter inward boundary walk, with no detour cap.
+    `outline` is the layer's STL cross-section in the same plane as the
+    chains. When it is omitted, the outer rectangle is that section. The
+    inset is 1.5 wall widths. A connector that cannot stay inside it is left
+    as the straight segment and is not walked along the perimeter.
     """
-    rings = _wall_rings(seam_y, xmin, xmax, ymax, inner)
+    if outline is None and None not in (xmin, xmax, ymax):
+        outline = _rect_ring(xmin, seam_y, xmax, ymax)
+    spacing = width if wall_width is None else wall_width
     remaining = [(i, list(chain)) for i, chain in enumerate(chains)]
     cursor = (seam_x, seam_y)
     beads = []
@@ -183,12 +180,17 @@ def order_chains(chains, seam_x, seam_y, width, xmin, xmax, ymax, inner=None):
         # Chain choice can use a short list. The emitted connector cannot.
         # A direct hop that misses the open top can still cut the inner wall.
         start = seq[0]
-        path = _contained_connector(cursor, start, rings)
+        path = _contained_connector(cursor, start, outline, spacing)
+        if not path:
+            path = [cursor, start] if cursor != start else [cursor]
         remaining.pop(pos)
         planned.append((path, seq))
         _deposit(seq, width, beads)
         cursor = seq[-1]
-    planned.append((_contained_connector(cursor, (seam_x, seam_y), rings), None))
+    back = _contained_connector(cursor, (seam_x, seam_y), outline, spacing)
+    if not back:
+        back = [cursor, (seam_x, seam_y)] if cursor != (seam_x, seam_y) else [cursor]
+    planned.append((back, None))
     return planned
 
 
