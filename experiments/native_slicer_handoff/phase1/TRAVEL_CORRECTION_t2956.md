@@ -1,0 +1,1149 @@
+# Interior travel correction t2956
+
+Experimental. Not approved for production or print. Not a print authorization.
+
+## Output
+
+not written
+
+`phase1/ApexCore_Single_Insole_InteriorTravel_t2956.gcode` was not written. 1106 of 4854 travel chains have no route that stays inside the STL inset except for a localized entry and exit. `rewrite_text` raises `UnreachableTravels` before it emits any G-code, so the original crossing moves are not copied into a shipped file.
+
+## Extrusion versus 59885df7
+
+The printed file has 216307 `G1` lines with positive `E` and an X or Y word. Those lines are not rewritten.
+
+Method: `rewrite_travels.rewrite_text` puts a replacement only on a non-extruding travel chain that `InsetRouter.route` accepts. An extrusion line is copied unchanged. The endpoint translation added in 66294215, which moved gap-infill beads including printed lines 46 and 520277, is removed. Because unresolved chains remain, the function returns no G-code at all.
+
+Temperatures, speeds, layer height, gyroid, wall overlap, and the locked belt advance (`G1 E-0.5 F1800`, bare `G1 Z F600`, `G1 E0.50 F1800`, underside seam at Y 0.090) are the printed lines. The rewriter inserts no travel retract and no Z hop. Travel feed on a replacement would stay the chain's existing `F` (12000 on these travels).
+
+## Chains
+
+- 4854 travel chains
+- 2344 have an interior route and would be replaced
+- 1404 are already inside the inset and would be kept
+- 1106 are unresolved, so nothing is written
+
+Wall width 0.99 mm. Inset 1.485 mm, or the thinner-section floor when the whole layer is narrower. A non-seam entry or exit may be at most 2.0 mm, plus 0.001 mm for G-code rounding. The underside seam point may use the longer inward entry from 66294215.
+
+## Why these 1106 stay unresolved
+
+- 948 — an endpoint is inside the STL, and the straight inward move does not reach one shared offset polygon within 2.0 mm. The local section is thinner than the 1.485 mm inset, so a longer connector would travel through that thin section.
+- 155 — each end can reach an offset island within 2.0 mm, but not the same island. The gap is outside the permitted region.
+- 3 — an endpoint is outside the STL section. Moving it would change the extrusion.
+
+`line` is the line in the printed file `59885df7`.
+
+## Grader
+
+Not run. There is no output file. A grader figure from this run would not be an independent grade and would not be print authorization.
+
+## Rule compliance
+
+Did not change the outer surface, seams, layer-change placement, or surface quality. Did not change any extrusion versus 59885df7. Did not add travel retracts. Kept the locked belt seam. Did not travel across or along the finished top or side. Did not use the perimeter as a corridor. Did not leave original crossing moves in a shipped file. Did not revert 66294215. Did not edit the gate, the grader, Orca, the server, or PR #60. Did not print or deploy.
+
+- layer 1 Z 0.651 line 43 (130.601, 0.094) -> (124.726, 1.615) outside_stl
+- layer 1 Z 0.651 line 47 (125.046, 1.580) -> (127.693, 1.408) outside_stl
+- layer 97 Z 63.102 line 18101 (139.324, 0.090) -> (115.649, 1.355) entry_over_2mm
+- layer 97 Z 63.102 line 18345 (154.369, 1.357) -> (139.324, 0.860) entry_over_2mm
+- layer 97 Z 63.102 line 18495 (139.324, 0.860) -> (139.324, 0.090) entry_over_2mm
+- layer 98 Z 63.753 line 18710 (139.379, 0.090) -> (114.466, 1.357) entry_over_2mm
+- layer 98 Z 63.753 line 18964 (154.786, 1.357) -> (139.379, 0.860) entry_over_2mm
+- layer 99 Z 64.403 line 19305 (139.426, 0.090) -> (112.862, 1.357) entry_over_2mm
+- layer 99 Z 64.403 line 19347 (119.262, 1.486) -> (149.982, 1.488) entry_over_2mm
+- layer 99 Z 64.403 line 19381 (155.102, 1.361) -> (125.861, 1.490) entry_over_2mm
+- layer 99 Z 64.403 line 19421 (137.934, 1.490) -> (143.460, 1.490) entry_over_2mm
+- layer 99 Z 64.403 line 19427 (143.327, 1.772) -> (146.560, 1.635) entry_over_2mm
+- layer 99 Z 64.403 line 19431 (146.733, 1.490) -> (139.426, 0.860) entry_over_2mm
+- layer 100 Z 65.054 line 19806 (139.475, 0.090) -> (110.622, 1.355) entry_over_2mm
+- layer 100 Z 65.054 line 19856 (118.302, 1.359) -> (150.942, 1.484) entry_over_2mm
+- layer 100 Z 65.054 line 19886 (155.422, 1.365) -> (125.397, 1.490) entry_over_2mm
+- layer 100 Z 65.054 line 19938 (142.728, 1.852) -> (146.924, 1.667) entry_over_2mm
+- layer 100 Z 65.054 line 19942 (147.078, 1.490) -> (139.475, 0.860) entry_over_2mm
+- layer 101 Z 65.704 line 20287 (139.526, 0.090) -> (108.066, 1.355) entry_over_2mm
+- layer 101 Z 65.704 line 20345 (117.026, 1.488) -> (151.906, 1.482) entry_over_2mm
+- layer 101 Z 65.704 line 20373 (156.066, 1.363) -> (120.911, 1.697) entry_over_2mm
+- layer 101 Z 65.704 line 20379 (121.049, 1.490) -> (125.034, 1.490) entry_over_2mm
+- layer 101 Z 65.704 line 20433 (142.210, 1.934) -> (147.308, 1.703) entry_over_2mm
+- layer 101 Z 65.704 line 20439 (147.449, 1.490) -> (139.526, 0.860) entry_over_2mm
+- layer 102 Z 66.355 line 20764 (139.575, 0.090) -> (105.838, 1.362) entry_over_2mm
+- layer 102 Z 66.355 line 20826 (115.438, 1.484) -> (152.558, 1.485) entry_over_2mm
+- layer 102 Z 66.355 line 20854 (156.718, 1.359) -> (121.401, 1.791) entry_over_2mm
+- layer 102 Z 66.355 line 20920 (141.576, 2.023) -> (147.839, 1.729) entry_over_2mm
+- layer 102 Z 66.355 line 20924 (147.935, 1.490) -> (139.575, 0.860) entry_over_2mm
+- layer 103 Z 67.005 line 21263 (139.617, 0.090) -> (105.854, 1.404) entry_over_2mm
+- layer 103 Z 67.005 line 21315 (113.854, 1.485) -> (153.214, 1.485) entry_over_2mm
+- layer 103 Z 67.005 line 21341 (157.054, 1.362) -> (124.199, 1.490) entry_over_2mm
+- layer 103 Z 67.005 line 21403 (139.971, 1.490) -> (150.601, 1.490) entry_over_2mm
+- layer 103 Z 67.005 line 21411 (150.145, 1.657) -> (148.994, 1.718) entry_over_2mm
+- layer 103 Z 67.005 line 21417 (148.773, 1.490) -> (139.617, 0.860) entry_over_2mm
+- layer 104 Z 67.656 line 21734 (139.664, 0.090) -> (105.867, 1.458) entry_over_2mm
+- layer 104 Z 67.656 line 21774 (111.947, 1.488) -> (153.867, 1.483) entry_over_2mm
+- layer 104 Z 67.656 line 21798 (157.387, 1.363) -> (139.664, 0.860) entry_over_2mm
+- layer 105 Z 68.307 line 22137 (139.709, 0.090) -> (105.880, 1.524) entry_over_2mm
+- layer 105 Z 68.307 line 22159 (109.080, 1.489) -> (154.520, 1.479) entry_over_2mm
+- layer 105 Z 68.307 line 22181 (157.720, 1.362) -> (139.709, 0.860) entry_over_2mm
+- layer 106 Z 68.957 line 22526 (139.752, 0.090) -> (105.903, 1.586) entry_over_2mm
+- layer 106 Z 68.957 line 22534 (106.863, 1.355) -> (154.863, 1.485) entry_over_2mm
+- layer 106 Z 68.957 line 22556 (158.063, 1.361) -> (139.752, 0.860) entry_over_2mm
+- layer 107 Z 69.608 line 22929 (139.784, 0.090) -> (155.532, 1.479) entry_over_2mm
+- layer 107 Z 69.608 line 22949 (158.412, 1.363) -> (108.335, 1.490) entry_over_2mm
+- layer 107 Z 69.608 line 22955 (108.035, 1.490) -> (117.158, 1.490) entry_over_2mm
+- layer 107 Z 69.608 line 22983 (143.229, 1.490) -> (152.392, 1.490) entry_over_2mm
+- layer 107 Z 69.608 line 22989 (152.028, 1.490) -> (139.784, 0.860) entry_over_2mm
+- layer 108 Z 70.258 line 23310 (139.825, 0.090) -> (156.212, 1.477) entry_over_2mm
+- layer 108 Z 70.258 line 23328 (158.772, 1.365) -> (107.339, 1.647) entry_over_2mm
+- layer 108 Z 70.258 line 23332 (107.088, 1.490) -> (109.770, 1.490) entry_over_2mm
+- layer 108 Z 70.258 line 23336 (109.814, 1.733) -> (116.677, 1.962) entry_over_2mm
+- layer 109 Z 70.909 line 23787 (139.879, 0.090) -> (156.591, 1.487) entry_over_2mm
+- layer 109 Z 70.909 line 23805 (159.151, 1.365) -> (106.932, 1.699) entry_over_2mm
+- layer 109 Z 70.909 line 23811 (106.715, 1.490) -> (110.361, 1.490) entry_over_2mm
+- layer 109 Z 70.909 line 23819 (110.580, 1.833) -> (116.090, 2.020) entry_over_2mm
+- layer 109 Z 70.909 line 23959 (150.714, 1.490) -> (154.361, 1.490) entry_over_2mm
+- layer 109 Z 70.909 line 23963 (154.462, 1.668) -> (139.879, 0.860) entry_over_2mm
+- layer 110 Z 71.559 line 24268 (139.930, 0.090) -> (157.308, 1.474) entry_over_2mm
+- layer 110 Z 71.559 line 24284 (159.548, 1.364) -> (110.768, 1.490) entry_over_2mm
+- layer 110 Z 71.559 line 24436 (150.368, 1.490) -> (154.768, 1.490) entry_over_2mm
+- layer 110 Z 71.559 line 24442 (154.913, 1.677) -> (139.930, 0.860) entry_over_2mm
+- layer 111 Z 72.210 line 24769 (139.981, 0.090) -> (157.679, 1.476) entry_over_2mm
+- layer 111 Z 72.210 line 24785 (159.919, 1.364) -> (111.114, 1.490) entry_over_2mm
+- layer 111 Z 72.210 line 24959 (149.961, 1.490) -> (155.113, 1.490) entry_over_2mm
+- layer 111 Z 72.210 line 24965 (155.326, 1.693) -> (139.981, 0.860) entry_over_2mm
+- layer 112 Z 72.860 line 25274 (140.040, 0.090) -> (158.011, 1.480) entry_over_2mm
+- layer 112 Z 72.860 line 25290 (160.251, 1.365) -> (111.487, 1.490) entry_over_2mm
+- layer 112 Z 72.860 line 25484 (149.371, 1.490) -> (155.489, 1.490) entry_over_2mm
+- layer 112 Z 72.860 line 25490 (155.820, 1.693) -> (140.040, 0.860) entry_over_2mm
+- layer 113 Z 73.511 line 25831 (140.080, 0.090) -> (158.334, 1.485) entry_over_2mm
+- layer 113 Z 73.511 line 25847 (160.574, 1.364) -> (112.437, 1.490) entry_over_2mm
+- layer 113 Z 73.511 line 25881 (147.948, 1.490) -> (156.437, 1.490) entry_over_2mm
+- layer 113 Z 73.511 line 25887 (156.728, 1.490) -> (133.234, 3.110) entry_over_2mm
+- layer 114 Z 74.161 line 26246 (106.809, 1.373) -> (158.969, 1.473) entry_over_2mm
+- layer 114 Z 74.161 line 26260 (160.889, 1.364) -> (140.110, 0.860) entry_over_2mm
+- layer 115 Z 74.812 line 26611 (106.821, 1.451) -> (159.301, 1.474) entry_over_2mm
+- layer 115 Z 74.812 line 26625 (161.221, 1.364) -> (140.135, 0.860) entry_over_2mm
+- layer 116 Z 75.462 line 26964 (106.847, 1.559) -> (159.647, 1.480) entry_over_2mm
+- layer 116 Z 75.462 line 26978 (161.567, 1.368) -> (125.799, 3.165) entry_over_2mm
+- layer 117 Z 76.113 line 27381 (106.881, 1.667) -> (160.001, 1.481) entry_over_2mm
+- layer 117 Z 76.113 line 27395 (161.921, 1.367) -> (109.173, 1.490) entry_over_2mm
+- layer 118 Z 76.764 line 28054 (107.249, 1.413) -> (160.369, 1.481) entry_over_2mm
+- layer 118 Z 76.764 line 28068 (162.289, 1.365) -> (108.337, 1.490) entry_over_2mm
+- layer 119 Z 77.414 line 28747 (107.288, 1.525) -> (160.728, 1.482) entry_over_2mm
+- layer 119 Z 77.414 line 28761 (162.648, 1.362) -> (107.849, 1.490) entry_over_2mm
+- layer 120 Z 78.065 line 29416 (107.651, 1.367) -> (161.091, 1.477) entry_over_2mm
+- layer 120 Z 78.065 line 29430 (163.011, 1.359) -> (110.864, 2.984) entry_over_2mm
+- layer 121 Z 78.715 line 30161 (107.697, 1.473) -> (161.457, 1.475) entry_over_2mm
+- layer 121 Z 78.715 line 30175 (163.377, 1.356) -> (111.038, 3.120) entry_over_2mm
+- layer 122 Z 79.366 line 30926 (108.072, 1.363) -> (161.832, 1.474) entry_over_2mm
+- layer 122 Z 79.366 line 30940 (163.752, 1.355) -> (115.485, 1.490) entry_over_2mm
+- layer 123 Z 80.016 line 31733 (108.125, 1.456) -> (162.205, 1.473) entry_over_2mm
+- layer 123 Z 80.016 line 31747 (164.125, 1.356) -> (110.992, 3.391) entry_over_2mm
+- layer 124 Z 80.667 line 32372 (108.498, 1.389) -> (162.578, 1.472) entry_over_2mm
+- layer 124 Z 80.667 line 32386 (164.498, 1.357) -> (110.506, 3.525) entry_over_2mm
+- layer 125 Z 81.317 line 32995 (108.558, 1.477) -> (162.958, 1.469) entry_over_2mm
+- layer 125 Z 81.317 line 33009 (164.878, 1.358) -> (109.701, 3.648) entry_over_2mm
+- layer 126 Z 81.968 line 33650 (108.937, 1.423) -> (163.017, 1.487) entry_over_2mm
+- layer 126 Z 81.968 line 33666 (165.257, 1.358) -> (108.984, 3.772) entry_over_2mm
+- layer 127 Z 82.618 line 34371 (109.003, 1.514) -> (163.403, 1.485) entry_over_2mm
+- layer 127 Z 82.618 line 34387 (165.643, 1.361) -> (108.504, 3.895) entry_over_2mm
+- layer 128 Z 83.269 line 35312 (109.379, 1.477) -> (163.779, 1.483) entry_over_2mm
+- layer 128 Z 83.269 line 35328 (166.019, 1.364) -> (110.298, 1.490) entry_over_2mm
+- layer 129 Z 83.919 line 36237 (109.446, 1.577) -> (164.166, 1.482) entry_over_2mm
+- layer 129 Z 83.919 line 36253 (166.406, 1.369) -> (110.720, 1.490) entry_over_2mm
+- layer 130 Z 84.570 line 37130 (109.825, 1.553) -> (164.545, 1.483) entry_over_2mm
+- layer 130 Z 84.570 line 37148 (167.105, 1.364) -> (172.865, 1.360) entry_over_2mm
+- layer 130 Z 84.570 line 37152 (173.185, 1.376) -> (111.069, 1.490) entry_over_2mm
+- layer 131 Z 85.221 line 38037 (110.209, 1.543) -> (164.929, 1.485) entry_over_2mm
+- layer 131 Z 85.221 line 38059 (168.129, 1.357) -> (171.969, 1.355) entry_over_2mm
+- layer 131 Z 85.221 line 38069 (173.249, 1.422) -> (111.432, 1.490) entry_over_2mm
+- layer 132 Z 85.871 line 39050 (110.598, 1.537) -> (165.318, 1.358) entry_over_2mm
+- layer 132 Z 85.871 line 39102 (173.318, 1.517) -> (112.098, 1.490) entry_over_2mm
+- layer 133 Z 86.522 line 40019 (110.662, 1.668) -> (166.022, 1.480) entry_over_2mm
+- layer 133 Z 86.522 line 40067 (173.382, 1.661) -> (151.746, 3.542) entry_over_2mm
+- layer 134 Z 87.172 line 40930 (111.373, 1.568) -> (166.413, 1.356) entry_over_2mm
+- layer 134 Z 87.172 line 40974 (173.133, 1.560) -> (152.179, 3.556) entry_over_2mm
+- layer 135 Z 87.823 line 41845 (111.762, 1.588) -> (167.442, 1.482) entry_over_2mm
+- layer 135 Z 87.823 line 41883 (173.202, 1.715) -> (152.833, 3.528) entry_over_2mm
+- layer 136 Z 88.473 line 42818 (112.153, 1.627) -> (168.793, 1.488) entry_over_2mm
+- layer 136 Z 88.473 line 42848 (173.273, 1.877) -> (118.145, 1.490) entry_over_2mm
+- layer 137 Z 89.124 line 43945 (112.866, 1.554) -> (173.026, 1.638) entry_over_2mm
+- layer 137 Z 89.124 line 43949 (173.346, 2.043) -> (111.601, 6.065) entry_over_2mm
+- layer 137 Z 89.124 line 44479 (164.238, 1.490) -> (172.617, 1.792) entry_over_2mm
+- layer 137 Z 89.124 line 44487 (172.849, 1.629) -> (140.686, 0.860) entry_over_2mm
+- layer 138 Z 89.774 line 45088 (113.258, 1.599) -> (172.778, 1.416) different_island
+- layer 138 Z 89.774 line 45092 (173.098, 1.952) -> (111.427, 6.313) different_island
+- layer 139 Z 90.425 line 46209 (113.981, 1.536) -> (172.861, 1.653) different_island
+- layer 139 Z 90.425 line 46213 (173.181, 2.143) -> (111.221, 6.561) different_island
+- layer 139 Z 90.425 line 46735 (164.945, 1.490) -> (169.124, 1.490) entry_over_2mm
+- layer 139 Z 90.425 line 46739 (168.967, 1.675) -> (140.717, 0.860) entry_over_2mm
+- layer 140 Z 91.075 line 47314 (114.389, 1.588) -> (172.629, 1.468) different_island
+- layer 140 Z 91.075 line 47320 (173.269, 2.346) -> (110.980, 6.810) different_island
+- layer 140 Z 91.075 line 47874 (165.391, 1.490) -> (168.780, 1.490) entry_over_2mm
+- layer 140 Z 91.075 line 47880 (168.485, 1.742) -> (140.730, 0.860) entry_over_2mm
+- layer 141 Z 91.726 line 48511 (115.106, 1.522) -> (172.706, 1.703) different_island
+- layer 141 Z 91.726 line 48515 (173.026, 2.260) -> (110.662, 7.071) different_island
+- layer 141 Z 91.726 line 49175 (166.090, 1.490) -> (168.359, 1.490) entry_over_2mm
+- layer 141 Z 91.726 line 49185 (167.698, 1.805) -> (108.437, 6.443) entry_over_2mm
+- layer 142 Z 92.376 line 49774 (115.835, 1.447) -> (172.475, 1.540) different_island
+- layer 142 Z 92.376 line 49780 (173.115, 2.476) -> (112.949, 3.139) different_island
+- layer 153 Z 99.532 line 64921 (140.801, 0.860) -> (140.801, 0.090) entry_over_2mm
+- layer 154 Z 100.183 line 66295 (140.800, 0.860) -> (140.800, 0.090) entry_over_2mm
+- layer 165 Z 107.339 line 83040 (140.746, 0.090) -> (108.788, 16.693) entry_over_2mm
+- layer 165 Z 107.339 line 83044 (109.108, 16.691) -> (111.264, 15.325) entry_over_2mm
+- layer 166 Z 107.989 line 85145 (140.737, 0.090) -> (108.875, 17.123) entry_over_2mm
+- layer 166 Z 107.989 line 85149 (109.195, 16.935) -> (111.394, 15.678) entry_over_2mm
+- layer 167 Z 108.640 line 87041 (140.729, 0.090) -> (108.957, 17.556) entry_over_2mm
+- layer 167 Z 108.640 line 87045 (109.277, 17.356) -> (111.519, 16.020) entry_over_2mm
+- layer 168 Z 109.290 line 88998 (140.720, 0.090) -> (109.029, 17.980) entry_over_2mm
+- layer 168 Z 109.290 line 89002 (109.349, 17.775) -> (111.614, 16.359) entry_over_2mm
+- layer 169 Z 109.941 line 91021 (140.710, 0.090) -> (109.099, 18.408) entry_over_2mm
+- layer 169 Z 109.941 line 91025 (109.419, 18.194) -> (111.654, 16.755) entry_over_2mm
+- layer 170 Z 110.592 line 93140 (140.700, 0.090) -> (109.170, 18.837) entry_over_2mm
+- layer 170 Z 110.592 line 93146 (109.810, 18.656) -> (172.445, 7.842) entry_over_2mm chain of 82 moves through line 93227
+- layer 170 Z 110.592 line 93231 (172.765, 8.169) -> (111.692, 17.140) entry_over_2mm chain of 93 moves through line 93323
+- layer 171 Z 111.242 line 95422 (140.689, 0.090) -> (109.254, 19.253) entry_over_2mm
+- layer 171 Z 111.242 line 95426 (109.574, 19.029) -> (172.366, 8.021) entry_over_2mm chain of 102 moves through line 95527
+- layer 171 Z 111.242 line 95531 (172.686, 8.352) -> (111.723, 17.513) entry_over_2mm chain of 100 moves through line 95630
+- layer 172 Z 111.893 line 97529 (140.678, 0.090) -> (109.362, 19.648) entry_over_2mm
+- layer 172 Z 111.893 line 97533 (109.682, 19.419) -> (172.293, 8.191) entry_over_2mm chain of 112 moves through line 97644
+- layer 172 Z 111.893 line 97648 (172.613, 8.536) -> (111.728, 17.901) entry_over_2mm chain of 99 moves through line 97746
+- layer 173 Z 112.543 line 99772 (140.667, 0.090) -> (109.481, 20.028) entry_over_2mm
+- layer 173 Z 112.543 line 99776 (109.801, 19.790) -> (172.213, 8.361) entry_over_2mm chain of 98 moves through line 99873
+- layer 173 Z 112.543 line 99877 (172.533, 8.707) -> (111.723, 18.295) entry_over_2mm chain of 130 moves through line 100006
+- layer 174 Z 113.194 line 102073 (140.656, 0.090) -> (109.583, 20.417) entry_over_2mm
+- layer 174 Z 113.194 line 102077 (109.903, 20.262) -> (172.127, 8.522) entry_over_2mm chain of 88 moves through line 102164
+- layer 174 Z 113.194 line 102168 (172.447, 8.876) -> (111.724, 18.639) entry_over_2mm chain of 140 moves through line 102307
+- layer 175 Z 113.844 line 104546 (140.645, 0.090) -> (109.651, 20.831) entry_over_2mm
+- layer 175 Z 113.844 line 104634 (172.363, 9.042) -> (111.714, 18.814) entry_over_2mm chain of 133 moves through line 104766
+- layer 176 Z 114.495 line 107229 (140.633, 0.090) -> (109.706, 21.243) entry_over_2mm
+- layer 176 Z 114.495 line 107321 (172.283, 9.216) -> (111.663, 19.213) entry_over_2mm chain of 145 moves through line 107465
+- layer 177 Z 115.145 line 109862 (140.622, 0.090) -> (109.748, 21.655) entry_over_2mm
+- layer 177 Z 115.145 line 109959 (172.196, 9.375) -> (111.620, 20.151) entry_over_2mm chain of 106 moves through line 110064
+- layer 178 Z 115.796 line 112517 (172.115, 9.546) -> (111.263, 20.711) entry_over_2mm chain of 144 moves through line 112660
+- layer 179 Z 116.446 line 115206 (172.037, 9.718) -> (111.218, 21.126) entry_over_2mm chain of 140 moves through line 115345
+- layer 180 Z 117.097 line 118026 (171.941, 9.852) -> (111.146, 21.581) entry_over_2mm chain of 142 moves through line 118167
+- layer 181 Z 117.747 line 120604 (140.574, 0.090) -> (171.547, 9.668) entry_over_2mm chain of 58 moves through line 120661
+- layer 181 Z 117.747 line 120665 (171.867, 10.031) -> (111.086, 22.013) entry_over_2mm chain of 148 moves through line 120812
+- layer 182 Z 118.398 line 123228 (171.780, 10.179) -> (111.025, 22.454) entry_over_2mm chain of 142 moves through line 123369
+- layer 183 Z 119.048 line 125716 (140.549, 0.090) -> (171.378, 10.000) entry_over_2mm chain of 55 moves through line 125770
+- layer 183 Z 119.048 line 125774 (171.698, 10.337) -> (110.967, 22.957) entry_over_2mm chain of 143 moves through line 125916
+- layer 184 Z 119.699 line 128296 (140.536, 0.090) -> (171.302, 10.172) entry_over_2mm chain of 55 moves through line 128350
+- layer 184 Z 119.699 line 128354 (171.622, 10.505) -> (110.944, 23.387) entry_over_2mm chain of 138 moves through line 128491
+- layer 185 Z 120.350 line 130991 (109.927, 25.245) -> (171.212, 10.327) entry_over_2mm chain of 95 moves through line 131085
+- layer 185 Z 120.350 line 131089 (171.532, 10.647) -> (110.917, 23.836) entry_over_2mm chain of 145 moves through line 131233
+- layer 186 Z 121.000 line 133767 (109.923, 25.690) -> (171.130, 10.476) entry_over_2mm chain of 99 moves through line 133865
+- layer 186 Z 121.000 line 133869 (171.450, 10.800) -> (110.898, 24.320) entry_over_2mm chain of 151 moves through line 134019
+- layer 187 Z 121.651 line 136577 (140.498, 0.090) -> (109.599, 26.294) entry_over_2mm
+- layer 187 Z 121.651 line 136581 (109.919, 26.140) -> (171.056, 10.635) entry_over_2mm chain of 87 moves through line 136667
+- layer 187 Z 121.651 line 136671 (171.376, 10.963) -> (111.264, 24.304) entry_over_2mm chain of 139 moves through line 136809
+- layer 188 Z 122.301 line 139357 (140.484, 0.090) -> (109.611, 26.747) entry_over_2mm
+- layer 188 Z 122.301 line 139361 (109.931, 26.583) -> (170.981, 10.791) entry_over_2mm chain of 85 moves through line 139445
+- layer 188 Z 122.301 line 139449 (171.301, 11.124) -> (111.331, 24.714) entry_over_2mm chain of 131 moves through line 139579
+- layer 189 Z 122.952 line 142074 (140.470, 0.090) -> (109.641, 27.152) entry_over_2mm
+- layer 189 Z 122.952 line 142078 (109.961, 27.005) -> (170.906, 10.953) entry_over_2mm chain of 96 moves through line 142173
+- layer 189 Z 122.952 line 142177 (171.226, 11.284) -> (111.400, 25.124) entry_over_2mm chain of 147 moves through line 142323
+- layer 190 Z 123.602 line 145058 (140.457, 0.090) -> (109.663, 27.583) entry_over_2mm
+- layer 190 Z 123.602 line 145062 (109.983, 27.409) -> (170.822, 11.122) entry_over_2mm chain of 92 moves through line 145153
+- layer 190 Z 123.602 line 145157 (171.142, 11.428) -> (111.488, 25.510) entry_over_2mm chain of 140 moves through line 145296
+- layer 191 Z 124.253 line 147760 (140.445, 0.090) -> (109.681, 28.069) entry_over_2mm
+- layer 191 Z 124.253 line 147764 (110.001, 27.809) -> (170.753, 11.284) entry_over_2mm chain of 88 moves through line 147851
+- layer 191 Z 124.253 line 147855 (171.073, 11.595) -> (111.588, 25.886) entry_over_2mm chain of 130 moves through line 147984
+- layer 192 Z 124.903 line 150404 (140.435, 0.090) -> (109.732, 28.494) entry_over_2mm
+- layer 192 Z 124.903 line 150408 (110.052, 28.210) -> (170.682, 11.438) entry_over_2mm chain of 87 moves through line 150494
+- layer 192 Z 124.903 line 150498 (171.002, 11.747) -> (111.685, 26.263) entry_over_2mm chain of 129 moves through line 150626
+- layer 193 Z 125.554 line 153005 (140.425, 0.090) -> (109.786, 28.916) entry_over_2mm
+- layer 193 Z 125.554 line 153009 (110.106, 28.603) -> (170.608, 11.587) entry_over_2mm chain of 92 moves through line 153100
+- layer 193 Z 125.554 line 153104 (170.928, 11.896) -> (111.787, 26.614) entry_over_2mm chain of 134 moves through line 153237
+- layer 194 Z 126.204 line 155716 (140.417, 0.090) -> (109.840, 29.346) entry_over_2mm
+- layer 194 Z 126.204 line 155720 (110.160, 29.010) -> (170.533, 11.727) entry_over_2mm chain of 96 moves through line 155815
+- layer 194 Z 126.204 line 155819 (170.853, 12.041) -> (111.884, 26.972) entry_over_2mm chain of 138 moves through line 155956
+- layer 195 Z 126.855 line 158733 (140.409, 0.090) -> (170.467, 11.881) entry_over_2mm chain of 57 moves through line 158789
+- layer 195 Z 126.855 line 158793 (170.787, 12.205) -> (111.959, 27.358) entry_over_2mm chain of 133 moves through line 158925
+- layer 196 Z 127.505 line 161490 (140.403, 0.090) -> (170.388, 12.039) entry_over_2mm chain of 56 moves through line 161545
+- layer 196 Z 127.505 line 161549 (170.708, 12.340) -> (112.055, 27.725) entry_over_2mm chain of 140 moves through line 161688
+- layer 197 Z 128.156 line 164107 (140.398, 0.090) -> (110.020, 30.609) entry_over_2mm
+- layer 197 Z 128.156 line 164111 (110.340, 30.145) -> (170.331, 12.210) entry_over_2mm chain of 124 moves through line 164234
+- layer 197 Z 128.156 line 164238 (170.651, 12.517) -> (112.162, 28.064) entry_over_2mm chain of 148 moves through line 164385
+- layer 198 Z 128.807 line 166869 (140.394, 0.090) -> (170.258, 12.366) entry_over_2mm chain of 58 moves through line 166926
+- layer 198 Z 128.807 line 166930 (170.578, 12.659) -> (112.304, 28.329) entry_over_2mm chain of 149 moves through line 167078
+- layer 199 Z 129.457 line 169771 (140.390, 0.090) -> (170.196, 12.518) entry_over_2mm chain of 60 moves through line 169830
+- layer 199 Z 129.457 line 169834 (170.516, 12.821) -> (112.388, 28.685) entry_over_2mm chain of 139 moves through line 169972
+- layer 200 Z 130.108 line 172451 (140.385, 0.090) -> (110.520, 31.369) entry_over_2mm
+- layer 200 Z 130.108 line 172455 (110.840, 31.384) -> (170.126, 12.664) entry_over_2mm chain of 94 moves through line 172548
+- layer 200 Z 130.108 line 172552 (170.446, 12.953) -> (112.465, 29.061) entry_over_2mm chain of 137 moves through line 172688
+- layer 201 Z 130.758 line 174985 (140.382, 0.090) -> (110.579, 31.766) entry_over_2mm
+- layer 201 Z 130.758 line 174989 (110.899, 31.746) -> (170.061, 12.805) entry_over_2mm chain of 102 moves through line 175090
+- layer 201 Z 130.758 line 175094 (170.381, 13.095) -> (112.548, 29.429) entry_over_2mm chain of 142 moves through line 175235
+- layer 202 Z 131.409 line 177569 (140.378, 0.090) -> (110.650, 32.156) entry_over_2mm
+- layer 202 Z 131.409 line 177573 (110.970, 32.115) -> (169.999, 12.944) entry_over_2mm chain of 99 moves through line 177671
+- layer 202 Z 131.409 line 177675 (170.319, 13.240) -> (112.656, 29.717) entry_over_2mm chain of 140 moves through line 177814
+- layer 203 Z 132.059 line 180135 (140.374, 0.090) -> (110.703, 32.551) entry_over_2mm
+- layer 203 Z 132.059 line 180139 (111.023, 32.495) -> (169.938, 13.103) entry_over_2mm chain of 98 moves through line 180236
+- layer 203 Z 132.059 line 180240 (170.258, 13.389) -> (112.747, 30.028) entry_over_2mm chain of 138 moves through line 180377
+- layer 204 Z 132.710 line 182954 (140.372, 0.090) -> (110.774, 32.919) entry_over_2mm
+- layer 204 Z 132.710 line 182958 (111.094, 32.860) -> (169.885, 13.261) entry_over_2mm chain of 106 moves through line 183063
+- layer 204 Z 132.710 line 183067 (170.205, 13.552) -> (112.803, 30.396) entry_over_2mm chain of 146 moves through line 183212
+- layer 205 Z 133.360 line 185903 (140.369, 0.090) -> (110.839, 33.292) entry_over_2mm
+- layer 205 Z 133.360 line 185907 (111.159, 33.206) -> (169.835, 13.417) entry_over_2mm chain of 102 moves through line 186008
+- layer 205 Z 133.360 line 186012 (170.155, 13.718) -> (112.880, 30.736) entry_over_2mm chain of 144 moves through line 186155
+- layer 206 Z 134.011 line 188705 (140.366, 0.090) -> (110.894, 33.683) entry_over_2mm
+- layer 206 Z 134.011 line 188709 (111.214, 33.573) -> (169.775, 13.567) entry_over_2mm chain of 107 moves through line 188815
+- layer 206 Z 134.011 line 188819 (170.095, 13.853) -> (112.984, 31.012) entry_over_2mm chain of 150 moves through line 188968
+- layer 207 Z 134.661 line 191526 (140.363, 0.090) -> (110.944, 34.088) entry_over_2mm
+- layer 207 Z 134.661 line 191530 (111.264, 33.930) -> (169.726, 13.715) entry_over_2mm chain of 104 moves through line 191633
+- layer 207 Z 134.661 line 191637 (170.046, 14.013) -> (113.097, 31.246) entry_over_2mm chain of 146 moves through line 191782
+- layer 208 Z 135.312 line 194386 (140.360, 0.090) -> (110.989, 34.468) entry_over_2mm
+- layer 208 Z 135.312 line 194390 (111.309, 34.269) -> (169.684, 13.861) entry_over_2mm chain of 106 moves through line 194495
+- layer 208 Z 135.312 line 194499 (170.004, 14.177) -> (113.145, 31.594) entry_over_2mm chain of 147 moves through line 194645
+- layer 209 Z 135.962 line 197521 (140.358, 0.090) -> (111.048, 34.821) entry_over_2mm
+- layer 209 Z 135.962 line 197525 (111.368, 34.607) -> (169.644, 14.013) entry_over_2mm chain of 108 moves through line 197632
+- layer 209 Z 135.962 line 197636 (169.964, 14.349) -> (113.189, 31.959) entry_over_2mm chain of 150 moves through line 197785
+- layer 210 Z 136.613 line 200340 (140.357, 0.090) -> (111.100, 35.188) entry_over_2mm
+- layer 210 Z 136.613 line 200344 (111.420, 34.941) -> (169.597, 14.166) entry_over_2mm chain of 100 moves through line 200443
+- layer 210 Z 136.613 line 200447 (169.917, 14.499) -> (113.260, 32.276) entry_over_2mm chain of 142 moves through line 200588
+- layer 211 Z 137.264 line 203087 (140.354, 0.090) -> (111.147, 35.557) entry_over_2mm
+- layer 211 Z 137.264 line 203091 (111.467, 35.287) -> (169.551, 14.316) entry_over_2mm chain of 102 moves through line 203192
+- layer 211 Z 137.264 line 203196 (169.871, 14.654) -> (113.366, 32.481) entry_over_2mm chain of 146 moves through line 203341
+- layer 212 Z 137.914 line 205945 (140.352, 0.090) -> (111.202, 35.914) entry_over_2mm
+- layer 212 Z 137.914 line 205949 (111.522, 35.662) -> (169.501, 14.459) entry_over_2mm chain of 102 moves through line 206050
+- layer 212 Z 137.914 line 206054 (169.821, 14.797) -> (113.428, 32.765) entry_over_2mm chain of 145 moves through line 206198
+- layer 213 Z 138.565 line 208805 (140.350, 0.090) -> (111.252, 36.257) entry_over_2mm
+- layer 213 Z 138.565 line 208809 (111.572, 36.005) -> (169.454, 14.617) entry_over_2mm chain of 90 moves through line 208898
+- layer 213 Z 138.565 line 208902 (169.774, 14.944) -> (113.462, 33.112) entry_over_2mm chain of 129 moves through line 209030
+- layer 214 Z 139.215 line 211842 (140.348, 0.090) -> (111.309, 36.578) entry_over_2mm
+- layer 214 Z 139.215 line 211846 (111.629, 36.313) -> (169.422, 14.790) entry_over_2mm chain of 103 moves through line 211948
+- layer 214 Z 139.215 line 211952 (169.742, 15.121) -> (113.538, 33.383) entry_over_2mm chain of 148 moves through line 212099
+- layer 215 Z 139.866 line 214777 (140.346, 0.090) -> (111.351, 36.926) entry_over_2mm
+- layer 215 Z 139.866 line 214781 (111.671, 36.611) -> (169.395, 14.962) entry_over_2mm chain of 99 moves through line 214879
+- layer 215 Z 139.866 line 214883 (169.715, 15.301) -> (113.653, 33.533) entry_over_2mm chain of 142 moves through line 215024
+- layer 216 Z 140.516 line 217682 (140.342, 0.090) -> (111.391, 37.281) entry_over_2mm
+- layer 216 Z 140.516 line 217686 (111.711, 36.933) -> (169.337, 15.097) entry_over_2mm chain of 104 moves through line 217789
+- layer 216 Z 140.516 line 217793 (169.657, 15.409) -> (113.700, 33.811) entry_over_2mm chain of 151 moves through line 217943
+- layer 217 Z 141.167 line 220570 (140.340, 0.090) -> (111.428, 37.622) entry_over_2mm
+- layer 217 Z 141.167 line 220574 (111.748, 37.245) -> (169.290, 15.228) entry_over_2mm chain of 95 moves through line 220668
+- layer 217 Z 141.167 line 220672 (169.610, 15.544) -> (113.723, 34.143) entry_over_2mm chain of 138 moves through line 220809
+- layer 218 Z 141.817 line 223528 (140.337, 0.090) -> (111.479, 37.909) entry_over_2mm
+- layer 218 Z 141.817 line 223532 (111.799, 37.528) -> (169.257, 15.374) entry_over_2mm chain of 108 moves through line 223639
+- layer 218 Z 141.817 line 223643 (169.577, 15.699) -> (113.764, 34.427) entry_over_2mm chain of 160 moves through line 223802
+- layer 219 Z 142.468 line 226613 (140.335, 0.090) -> (111.529, 38.205) entry_over_2mm
+- layer 219 Z 142.468 line 226619 (112.169, 37.727) -> (169.215, 15.507) entry_over_2mm chain of 98 moves through line 226716
+- layer 219 Z 142.468 line 226720 (169.535, 15.827) -> (113.834, 34.624) entry_over_2mm chain of 146 moves through line 226865
+- layer 220 Z 143.118 line 229407 (140.332, 0.090) -> (111.560, 38.544) entry_over_2mm
+- layer 220 Z 143.118 line 229411 (111.880, 38.122) -> (169.177, 15.640) entry_over_2mm chain of 127 moves through line 229537
+- layer 220 Z 143.118 line 229541 (169.497, 15.958) -> (113.859, 34.894) entry_over_2mm chain of 152 moves through line 229692
+- layer 221 Z 143.769 line 232276 (140.330, 0.090) -> (111.591, 38.877) entry_over_2mm
+- layer 221 Z 143.769 line 232282 (112.231, 38.365) -> (169.119, 15.775) entry_over_2mm chain of 105 moves through line 232386
+- layer 221 Z 143.769 line 232390 (169.439, 16.050) -> (113.892, 35.156) entry_over_2mm chain of 148 moves through line 232537
+- layer 222 Z 144.419 line 235168 (140.327, 0.090) -> (111.622, 39.189) entry_over_2mm
+- layer 222 Z 144.419 line 235174 (112.262, 38.639) -> (169.090, 15.914) entry_over_2mm chain of 107 moves through line 235280
+- layer 222 Z 144.419 line 235284 (169.410, 16.213) -> (113.937, 35.366) entry_over_2mm chain of 156 moves through line 235439
+- layer 223 Z 145.070 line 238300 (140.325, 0.090) -> (111.662, 39.466) entry_over_2mm
+- layer 223 Z 145.070 line 238306 (112.302, 38.907) -> (169.061, 16.058) entry_over_2mm chain of 101 moves through line 238406
+- layer 223 Z 145.070 line 238410 (169.381, 16.370) -> (113.997, 35.532) entry_over_2mm chain of 153 moves through line 238562
+- layer 224 Z 145.721 line 241486 (140.322, 0.090) -> (111.681, 39.782) entry_over_2mm
+- layer 224 Z 145.721 line 241492 (112.321, 39.177) -> (169.040, 16.205) entry_over_2mm chain of 111 moves through line 241602
+- layer 224 Z 145.721 line 241606 (169.360, 16.536) -> (114.006, 35.807) entry_over_2mm chain of 165 moves through line 241770
+- layer 225 Z 146.371 line 244551 (140.318, 0.090) -> (111.708, 40.078) entry_over_2mm
+- layer 225 Z 146.371 line 244557 (112.348, 39.445) -> (169.012, 16.351) entry_over_2mm chain of 107 moves through line 244663
+- layer 225 Z 146.371 line 244667 (169.332, 16.679) -> (114.014, 36.082) entry_over_2mm chain of 159 moves through line 244825
+- layer 226 Z 147.022 line 247609 (140.317, 0.090) -> (111.732, 40.350) entry_over_2mm
+- layer 226 Z 147.022 line 247615 (112.372, 39.705) -> (168.987, 16.503) entry_over_2mm chain of 103 moves through line 247717
+- layer 226 Z 147.022 line 247721 (169.307, 16.833) -> (114.036, 36.294) entry_over_2mm chain of 151 moves through line 247871
+- layer 227 Z 147.672 line 250708 (140.314, 0.090) -> (111.765, 40.594) entry_over_2mm
+- layer 227 Z 147.672 line 250714 (112.405, 39.962) -> (168.952, 16.630) entry_over_2mm chain of 99 moves through line 250812
+- layer 227 Z 147.672 line 250816 (169.272, 16.956) -> (114.064, 36.486) entry_over_2mm chain of 152 moves through line 250967
+- layer 228 Z 148.323 line 254022 (140.311, 0.090) -> (111.787, 40.867) entry_over_2mm
+- layer 228 Z 148.323 line 254028 (112.427, 40.241) -> (168.917, 16.747) entry_over_2mm chain of 100 moves through line 254127
+- layer 228 Z 148.323 line 254131 (169.237, 17.073) -> (114.080, 36.690) entry_over_2mm chain of 151 moves through line 254281
+- layer 229 Z 148.973 line 256959 (140.306, 0.090) -> (111.805, 41.127) entry_over_2mm
+- layer 229 Z 148.973 line 256965 (112.445, 40.491) -> (168.888, 16.870) entry_over_2mm chain of 104 moves through line 257068
+- layer 229 Z 148.973 line 257072 (169.208, 17.201) -> (114.099, 36.885) entry_over_2mm chain of 148 moves through line 257219
+- layer 230 Z 149.624 line 259842 (140.303, 0.090) -> (111.831, 41.369) entry_over_2mm
+- layer 230 Z 149.624 line 259848 (112.471, 40.716) -> (168.860, 17.003) entry_over_2mm chain of 106 moves through line 259953
+- layer 230 Z 149.624 line 259957 (169.180, 17.338) -> (114.110, 37.082) entry_over_2mm chain of 152 moves through line 260108
+- layer 231 Z 150.274 line 262745 (140.299, 0.090) -> (111.850, 41.610) entry_over_2mm
+- layer 231 Z 150.274 line 262751 (112.490, 40.932) -> (168.837, 17.136) entry_over_2mm chain of 106 moves through line 262856
+- layer 231 Z 150.274 line 262860 (169.157, 17.481) -> (114.117, 37.285) entry_over_2mm chain of 149 moves through line 263008
+- layer 232 Z 150.925 line 265694 (140.295, 0.090) -> (111.868, 41.845) entry_over_2mm
+- layer 232 Z 150.925 line 265700 (112.508, 41.159) -> (168.816, 17.271) entry_over_2mm chain of 107 moves through line 265806
+- layer 232 Z 150.925 line 265810 (169.136, 17.627) -> (114.114, 37.515) entry_over_2mm chain of 153 moves through line 265962
+- layer 233 Z 151.575 line 269158 (140.290, 0.090) -> (111.891, 42.057) entry_over_2mm
+- layer 233 Z 151.575 line 269164 (112.531, 41.383) -> (168.793, 17.402) entry_over_2mm chain of 116 moves through line 269279
+- layer 233 Z 151.575 line 269283 (169.113, 17.769) -> (114.115, 37.718) entry_over_2mm chain of 160 moves through line 269442
+- layer 234 Z 152.226 line 272259 (140.285, 0.090) -> (111.914, 42.257) entry_over_2mm
+- layer 234 Z 152.226 line 272265 (112.554, 41.587) -> (168.777, 17.554) entry_over_2mm chain of 117 moves through line 272381
+- layer 234 Z 152.226 line 272385 (169.097, 17.921) -> (114.123, 37.882) entry_over_2mm chain of 156 moves through line 272540
+- layer 235 Z 152.876 line 275323 (140.281, 0.090) -> (111.925, 42.483) entry_over_2mm
+- layer 235 Z 152.876 line 275329 (112.565, 41.809) -> (168.747, 17.698) entry_over_2mm chain of 106 moves through line 275434
+- layer 235 Z 152.876 line 275438 (169.067, 18.034) -> (114.127, 38.062) entry_over_2mm chain of 149 moves through line 275586
+- layer 236 Z 153.527 line 278298 (140.276, 0.090) -> (111.932, 42.711) entry_over_2mm
+- layer 236 Z 153.527 line 278304 (112.572, 42.046) -> (168.724, 17.826) entry_over_2mm chain of 113 moves through line 278416
+- layer 236 Z 153.527 line 278420 (169.044, 18.167) -> (114.135, 38.224) entry_over_2mm chain of 155 moves through line 278574
+- layer 237 Z 154.178 line 281384 (140.271, 0.090) -> (111.937, 42.933) entry_over_2mm
+- layer 237 Z 154.178 line 281390 (112.577, 42.242) -> (168.701, 17.946) entry_over_2mm chain of 104 moves through line 281493
+- layer 237 Z 154.178 line 281497 (169.021, 18.291) -> (114.147, 38.358) entry_over_2mm chain of 143 moves through line 281639
+- layer 238 Z 154.828 line 284593 (140.265, 0.090) -> (111.946, 43.144) entry_over_2mm
+- layer 238 Z 154.828 line 284599 (112.586, 42.418) -> (168.679, 18.065) entry_over_2mm chain of 113 moves through line 284711
+- layer 238 Z 154.828 line 284715 (168.999, 18.412) -> (113.829, 39.292) entry_over_2mm chain of 152 moves through line 284866
+- layer 239 Z 155.479 line 287690 (140.261, 0.090) -> (111.945, 43.359) entry_over_2mm
+- layer 239 Z 155.479 line 287696 (112.585, 42.610) -> (168.661, 18.211) entry_over_2mm chain of 114 moves through line 287809
+- layer 239 Z 155.479 line 287813 (168.981, 18.554) -> (113.814, 39.491) entry_over_2mm chain of 153 moves through line 287965
+- layer 240 Z 156.129 line 290779 (140.255, 0.090) -> (111.962, 43.526) entry_over_2mm
+- layer 240 Z 156.129 line 290785 (112.602, 42.788) -> (168.646, 18.357) entry_over_2mm chain of 114 moves through line 290898
+- layer 240 Z 156.129 line 290902 (168.966, 18.703) -> (114.140, 38.834) entry_over_2mm chain of 152 moves through line 291053
+- layer 241 Z 156.780 line 293870 (140.250, 0.090) -> (111.977, 43.685) entry_over_2mm
+- layer 241 Z 156.780 line 293876 (112.617, 42.968) -> (168.638, 18.506) entry_over_2mm chain of 110 moves through line 293985
+- layer 241 Z 156.780 line 293989 (168.958, 18.862) -> (113.829, 39.753) entry_over_2mm chain of 150 moves through line 294138
+- layer 242 Z 157.430 line 296792 (140.244, 0.090) -> (111.976, 43.888) entry_over_2mm
+- layer 242 Z 157.430 line 296798 (112.616, 43.142) -> (168.607, 18.621) entry_over_2mm chain of 108 moves through line 296905
+- layer 242 Z 157.430 line 296909 (168.927, 18.955) -> (113.841, 39.835) entry_over_2mm chain of 148 moves through line 297056
+- layer 243 Z 158.081 line 299750 (140.239, 0.090) -> (111.974, 44.091) entry_over_2mm chain of 74 moves through line 299823
+- layer 243 Z 158.081 line 299829 (112.614, 43.299) -> (168.591, 18.746) entry_over_2mm chain of 118 moves through line 299946
+- layer 243 Z 158.081 line 299950 (168.911, 19.087) -> (113.835, 39.969) entry_over_2mm chain of 158 moves through line 300107
+- layer 244 Z 158.731 line 302816 (140.233, 0.090) -> (111.970, 44.291) entry_over_2mm chain of 76 moves through line 302891
+- layer 244 Z 158.731 line 302897 (112.610, 43.479) -> (168.575, 18.860) entry_over_2mm chain of 112 moves through line 303008
+- layer 244 Z 158.731 line 303012 (168.895, 19.216) -> (113.831, 40.099) entry_over_2mm chain of 151 moves through line 303162
+- layer 245 Z 159.382 line 305819 (140.228, 0.090) -> (111.650, 45.313) entry_over_2mm chain of 77 moves through line 305895
+- layer 245 Z 159.382 line 305901 (112.290, 44.078) -> (112.290, 43.517) entry_over_2mm
+- layer 245 Z 159.382 line 305905 (112.610, 43.617) -> (168.567, 18.981) entry_over_2mm chain of 127 moves through line 306031
+- layer 245 Z 159.382 line 306035 (168.887, 19.357) -> (113.836, 40.202) entry_over_2mm chain of 165 moves through line 306199
+- layer 246 Z 160.032 line 308981 (140.222, 0.090) -> (111.643, 45.513) entry_over_2mm chain of 79 moves through line 309059
+- layer 246 Z 160.032 line 309065 (112.283, 44.214) -> (112.283, 43.637) entry_over_2mm
+- layer 246 Z 160.032 line 309069 (112.603, 43.755) -> (168.557, 19.110) entry_over_2mm chain of 118 moves through line 309186
+- layer 246 Z 160.032 line 309190 (168.877, 19.493) -> (113.833, 40.275) entry_over_2mm chain of 157 moves through line 309346
+- layer 247 Z 160.683 line 312187 (140.216, 0.090) -> (111.653, 45.646) entry_over_2mm chain of 78 moves through line 312264
+- layer 247 Z 160.683 line 312270 (112.293, 44.361) -> (112.293, 43.806) entry_over_2mm
+- layer 247 Z 160.683 line 312274 (112.613, 43.889) -> (168.550, 19.245) entry_over_2mm chain of 111 moves through line 312384
+- layer 247 Z 160.683 line 312388 (168.870, 19.630) -> (113.822, 40.375) entry_over_2mm chain of 158 moves through line 312545
+- layer 248 Z 161.333 line 315236 (140.211, 0.090) -> (111.657, 45.796) entry_over_2mm chain of 70 moves through line 315305
+- layer 248 Z 161.333 line 315313 (112.617, 44.033) -> (168.542, 19.387) entry_over_2mm chain of 111 moves through line 315423
+- layer 248 Z 161.333 line 315427 (168.862, 19.773) -> (113.851, 40.344) entry_over_2mm chain of 153 moves through line 315579
+- layer 249 Z 161.984 line 318212 (140.205, 0.090) -> (111.660, 45.935) entry_over_2mm chain of 67 moves through line 318278
+- layer 249 Z 161.984 line 318284 (112.300, 44.623) -> (112.300, 44.067) entry_over_2mm
+- layer 249 Z 161.984 line 318288 (112.620, 44.144) -> (168.525, 19.521) entry_over_2mm chain of 106 moves through line 318393
+- layer 249 Z 161.984 line 318397 (168.845, 19.885) -> (113.867, 40.307) entry_over_2mm chain of 144 moves through line 318540
+- layer 250 Z 162.635 line 321101 (140.200, 0.090) -> (111.662, 46.069) entry_over_2mm chain of 75 moves through line 321175
+- layer 250 Z 162.635 line 321181 (112.302, 44.743) -> (112.302, 44.199) entry_over_2mm
+- layer 250 Z 162.635 line 321185 (112.622, 44.260) -> (168.514, 19.656) entry_over_2mm chain of 120 moves through line 321304
+- layer 250 Z 162.635 line 321308 (168.834, 20.023) -> (113.849, 40.384) entry_over_2mm chain of 162 moves through line 321469
+- layer 251 Z 163.285 line 324198 (140.194, 0.090) -> (111.668, 46.176) entry_over_2mm chain of 71 moves through line 324268
+- layer 251 Z 163.285 line 324274 (112.308, 44.828) -> (112.308, 44.236) entry_over_2mm
+- layer 251 Z 163.285 line 324278 (112.628, 44.306) -> (168.502, 19.778) entry_over_2mm chain of 122 moves through line 324399
+- layer 251 Z 163.285 line 324403 (168.822, 20.156) -> (113.848, 40.419) entry_over_2mm chain of 165 moves through line 324567
+- layer 252 Z 163.936 line 327314 (140.188, 0.090) -> (111.672, 46.280) entry_over_2mm chain of 69 moves through line 327382
+- layer 252 Z 163.936 line 327388 (112.312, 44.863) -> (112.312, 44.247) entry_over_2mm
+- layer 252 Z 163.936 line 327392 (112.632, 44.328) -> (168.495, 19.905) entry_over_2mm chain of 126 moves through line 327517
+- layer 252 Z 163.936 line 327521 (168.815, 20.297) -> (113.873, 40.314) entry_over_2mm chain of 169 moves through line 327689
+- layer 253 Z 164.586 line 330017 (140.182, 0.090) -> (111.665, 46.405) entry_over_2mm chain of 71 moves through line 330087
+- layer 253 Z 164.586 line 330093 (112.305, 44.927) -> (112.305, 44.302) entry_over_2mm
+- layer 253 Z 164.586 line 330097 (112.625, 44.394) -> (168.487, 20.036) entry_over_2mm chain of 121 moves through line 330217
+- layer 253 Z 164.586 line 330221 (168.807, 20.429) -> (113.863, 40.279) entry_over_2mm chain of 162 moves through line 330382
+- layer 254 Z 165.237 line 332785 (140.177, 0.090) -> (111.667, 46.491) entry_over_2mm chain of 72 moves through line 332856
+- layer 254 Z 165.237 line 332862 (112.307, 45.036) -> (112.307, 44.460) entry_over_2mm
+- layer 254 Z 165.237 line 332866 (112.627, 44.509) -> (168.478, 20.165) entry_over_2mm chain of 107 moves through line 332972
+- layer 254 Z 165.237 line 332976 (168.798, 20.558) -> (113.904, 40.095) entry_over_2mm chain of 150 moves through line 333125
+- layer 255 Z 165.887 line 335463 (140.170, 0.090) -> (111.662, 46.591) entry_over_2mm chain of 68 moves through line 335530
+- layer 255 Z 165.887 line 335536 (112.302, 45.086) -> (112.302, 44.414) entry_over_2mm
+- layer 255 Z 165.887 line 335540 (112.622, 44.521) -> (168.471, 20.296) entry_over_2mm chain of 117 moves through line 335656
+- layer 255 Z 165.887 line 335660 (168.791, 20.694) -> (113.932, 39.862) entry_over_2mm chain of 162 moves through line 335821
+- layer 256 Z 166.538 line 338149 (140.163, 0.090) -> (111.654, 46.694) entry_over_2mm chain of 66 moves through line 338214
+- layer 256 Z 166.538 line 338220 (112.294, 45.096) -> (112.294, 44.336) entry_over_2mm
+- layer 256 Z 166.538 line 338224 (112.614, 44.488) -> (168.450, 20.408) entry_over_2mm chain of 123 moves through line 338346
+- layer 256 Z 166.538 line 338350 (168.770, 20.788) -> (113.924, 39.767) entry_over_2mm chain of 164 moves through line 338513
+- layer 257 Z 167.188 line 341182 (140.157, 0.090) -> (111.640, 46.805) entry_over_2mm chain of 67 moves through line 341248
+- layer 257 Z 167.188 line 341254 (112.280, 45.084) -> (112.280, 44.256) entry_over_2mm
+- layer 257 Z 167.188 line 341258 (112.600, 44.451) -> (168.436, 20.519) entry_over_2mm chain of 124 moves through line 341381
+- layer 257 Z 167.188 line 341385 (168.756, 20.897) -> (113.981, 39.418) entry_over_2mm chain of 94 moves through line 341478
+- layer 258 Z 167.839 line 343938 (140.150, 0.090) -> (111.659, 46.747) entry_over_2mm chain of 63 moves through line 344000
+- layer 258 Z 167.839 line 344006 (112.299, 44.995) -> (112.299, 44.159) entry_over_2mm
+- layer 258 Z 167.839 line 344010 (112.619, 44.353) -> (168.422, 20.625) entry_over_2mm chain of 130 moves through line 344139
+- layer 258 Z 167.839 line 344143 (168.742, 21.009) -> (113.993, 39.083) entry_over_2mm chain of 91 moves through line 344233
+- layer 259 Z 168.489 line 346633 (140.144, 0.090) -> (111.666, 46.736) entry_over_2mm chain of 71 moves through line 346703
+- layer 259 Z 168.489 line 346709 (112.306, 44.978) -> (112.306, 44.150) entry_over_2mm
+- layer 259 Z 168.489 line 346713 (112.626, 44.306) -> (168.416, 20.736) entry_over_2mm chain of 117 moves through line 346829
+- layer 259 Z 168.489 line 346833 (168.736, 21.152) -> (114.048, 38.629) entry_over_2mm chain of 94 moves through line 346926
+- layer 260 Z 169.140 line 349217 (140.137, 0.090) -> (111.667, 46.727) entry_over_2mm chain of 64 moves through line 349280
+- layer 260 Z 169.140 line 349286 (112.307, 44.896) -> (112.307, 44.017) entry_over_2mm
+- layer 260 Z 169.140 line 349290 (112.627, 44.202) -> (168.408, 20.851) entry_over_2mm chain of 126 moves through line 349415
+- layer 260 Z 169.140 line 349419 (168.728, 21.273) -> (114.055, 38.252) entry_over_2mm chain of 91 moves through line 349509
+- layer 261 Z 169.790 line 351970 (140.131, 0.090) -> (111.667, 46.700) entry_over_2mm chain of 63 moves through line 352032
+- layer 261 Z 169.790 line 352036 (111.987, 45.777) -> (111.987, 45.229) entry_over_2mm
+- layer 261 Z 169.790 line 352040 (112.307, 44.759) -> (112.307, 43.792) entry_over_2mm
+- layer 261 Z 169.790 line 352044 (112.627, 43.993) -> (168.397, 20.964) entry_over_2mm chain of 110 moves through line 352153
+- layer 261 Z 169.790 line 352157 (168.717, 21.378) -> (114.077, 37.808) entry_over_2mm chain of 89 moves through line 352245
+- layer 262 Z 170.441 line 354466 (140.122, 0.090) -> (111.651, 46.737) entry_over_2mm chain of 68 moves through line 354533
+- layer 262 Z 170.441 line 354537 (111.971, 45.762) -> (111.971, 45.205) entry_over_2mm
+- layer 262 Z 170.441 line 354541 (112.291, 44.693) -> (112.291, 43.718) entry_over_2mm
+- layer 262 Z 170.441 line 354545 (112.611, 43.793) -> (168.378, 21.084) entry_over_2mm chain of 120 moves through line 354664
+- layer 262 Z 170.441 line 354668 (168.698, 21.466) -> (114.112, 37.187) entry_over_2mm chain of 92 moves through line 354759
+- layer 263 Z 171.092 line 356899 (140.115, 0.090) -> (111.637, 46.733) entry_over_2mm chain of 60 moves through line 356958
+- layer 263 Z 171.092 line 356962 (111.957, 45.736) -> (111.957, 45.184) entry_over_2mm
+- layer 263 Z 171.092 line 356970 (112.917, 43.089) -> (112.277, 43.599) entry_over_2mm
+- layer 263 Z 171.092 line 356974 (112.597, 43.830) -> (168.368, 21.206) entry_over_2mm chain of 116 moves through line 357089
+- layer 263 Z 171.092 line 357093 (168.688, 21.594) -> (114.476, 34.430) entry_over_2mm chain of 84 moves through line 357176
+- layer 264 Z 171.742 line 359248 (140.108, 0.090) -> (111.621, 46.708) entry_over_2mm chain of 63 moves through line 359310
+- layer 264 Z 171.742 line 359314 (111.941, 45.641) -> (111.941, 45.095) entry_over_2mm
+- layer 264 Z 171.742 line 359318 (112.261, 44.465) -> (112.261, 43.495) entry_over_2mm
+- layer 264 Z 171.742 line 359322 (112.581, 43.602) -> (112.581, 42.891) entry_over_2mm
+- layer 264 Z 171.742 line 359326 (112.901, 42.772) -> (168.356, 21.309) entry_over_2mm chain of 121 moves through line 359446
+- layer 264 Z 171.742 line 359450 (168.676, 21.711) -> (114.532, 33.437) entry_over_2mm chain of 85 moves through line 359534
+- layer 265 Z 172.393 line 361732 (140.100, 0.090) -> (111.636, 46.511) entry_over_2mm chain of 62 moves through line 361793
+- layer 265 Z 172.393 line 361797 (111.956, 45.404) -> (111.956, 44.825) entry_over_2mm
+- layer 265 Z 172.393 line 361801 (112.276, 44.172) -> (112.276, 43.146) entry_over_2mm
+- layer 265 Z 172.393 line 361805 (112.596, 43.331) -> (112.596, 42.612) entry_over_2mm
+- layer 265 Z 172.393 line 361809 (112.916, 42.487) -> (168.341, 21.411) entry_over_2mm chain of 117 moves through line 361925
+- layer 265 Z 172.393 line 361929 (168.661, 21.810) -> (114.621, 32.236) entry_over_2mm chain of 84 moves through line 362012
+- layer 266 Z 173.043 line 364199 (140.090, 0.090) -> (111.637, 46.336) entry_over_2mm chain of 61 moves through line 364259
+- layer 266 Z 173.043 line 364263 (111.957, 45.176) -> (111.957, 44.621) entry_over_2mm
+- layer 266 Z 173.043 line 364267 (112.277, 43.920) -> (112.277, 42.872) entry_over_2mm
+- layer 266 Z 173.043 line 364271 (112.597, 42.995) -> (112.597, 42.135) entry_over_2mm
+- layer 266 Z 173.043 line 364275 (112.917, 42.042) -> (168.326, 21.506) entry_over_2mm chain of 122 moves through line 364396
+- layer 266 Z 173.043 line 364400 (168.646, 21.910) -> (114.690, 31.163) entry_over_2mm chain of 81 moves through line 364480
+- layer 267 Z 173.694 line 366689 (140.083, 0.090) -> (111.644, 46.089) entry_over_2mm chain of 62 moves through line 366750
+- layer 267 Z 173.694 line 366754 (111.964, 44.891) -> (111.964, 44.297) entry_over_2mm
+- layer 267 Z 173.694 line 366758 (112.284, 43.584) -> (112.284, 42.520) entry_over_2mm
+- layer 267 Z 173.694 line 366762 (112.604, 42.608) -> (112.604, 41.753) entry_over_2mm
+- layer 267 Z 173.694 line 366766 (112.924, 41.637) -> (168.316, 21.603) entry_over_2mm chain of 130 moves through line 366895
+- layer 267 Z 173.694 line 366899 (168.636, 22.020) -> (114.766, 29.971) entry_over_2mm chain of 85 moves through line 366983
+- layer 267 Z 173.694 line 367109 (117.966, 1.400) -> (151.886, 3.151) different_island
+- layer 267 Z 173.694 line 367321 (156.261, 5.208) -> (133.330, 3.264) different_island chain of 37 moves through line 367357
+- layer 267 Z 173.694 line 367605 (125.052, 7.625) -> (159.458, 7.762) different_island chain of 61 moves through line 367665
+- layer 267 Z 173.694 line 367747 (164.809, 14.136) -> (119.821, 14.370) different_island chain of 91 moves through line 367837
+- layer 268 Z 174.344 line 369069 (140.074, 0.090) -> (111.650, 45.830) entry_over_2mm chain of 63 moves through line 369131
+- layer 268 Z 174.344 line 369135 (111.970, 44.570) -> (111.970, 43.987) entry_over_2mm
+- layer 268 Z 174.344 line 369139 (112.290, 43.388) -> (112.290, 41.926) entry_over_2mm
+- layer 268 Z 174.344 line 369143 (112.610, 42.268) -> (112.290, 42.657) entry_over_2mm
+- layer 268 Z 174.344 line 369147 (112.610, 41.541) -> (112.610, 40.814) entry_over_2mm
+- layer 268 Z 174.344 line 369151 (112.930, 40.998) -> (168.302, 21.691) entry_over_2mm chain of 122 moves through line 369272
+- layer 268 Z 174.344 line 369276 (168.622, 22.116) -> (114.863, 28.770) entry_over_2mm chain of 86 moves through line 369361
+- layer 268 Z 174.344 line 369487 (117.743, 1.582) -> (151.663, 3.008) different_island
+- layer 268 Z 174.344 line 369693 (156.474, 5.318) -> (128.090, 5.300) different_island chain of 46 moves through line 369738
+- layer 268 Z 174.344 line 369960 (124.705, 7.709) -> (159.397, 7.715) different_island chain of 60 moves through line 370019
+- layer 268 Z 174.344 line 370099 (164.837, 14.249) -> (119.708, 14.233) different_island chain of 86 moves through line 370184
+- layer 269 Z 174.995 line 371355 (140.064, 0.090) -> (111.675, 45.417) entry_over_2mm chain of 58 moves through line 371412
+- layer 269 Z 174.995 line 371416 (111.995, 44.143) -> (111.995, 43.512) entry_over_2mm
+- layer 269 Z 174.995 line 371420 (112.315, 42.936) -> (112.315, 41.410) entry_over_2mm
+- layer 269 Z 174.995 line 371424 (112.635, 41.684) -> (112.315, 42.173) entry_over_2mm
+- layer 269 Z 174.995 line 371428 (112.635, 40.874) -> (112.635, 40.064) entry_over_2mm
+- layer 269 Z 174.995 line 371432 (112.955, 40.288) -> (168.286, 21.779) entry_over_2mm chain of 114 moves through line 371545
+- layer 269 Z 174.995 line 371549 (168.606, 21.936) -> (114.926, 28.205) entry_over_2mm chain of 80 moves through line 371628
+- layer 269 Z 174.995 line 371754 (117.806, 1.359) -> (151.406, 2.854) different_island
+- layer 269 Z 174.995 line 371968 (156.822, 5.549) -> (128.088, 5.128) different_island chain of 40 moves through line 372007
+- layer 269 Z 174.995 line 372237 (124.527, 7.631) -> (159.219, 7.548) different_island chain of 55 moves through line 372291
+- layer 269 Z 174.995 line 372377 (164.928, 14.459) -> (119.589, 14.110) different_island chain of 82 moves through line 372458
+- layer 269 Z 174.995 line 372534 (117.842, 18.006) -> (166.504, 16.910) different_island chain of 91 moves through line 372624
+- layer 269 Z 174.995 line 372630 (166.670, 16.750) -> (116.862, 20.760) different_island chain of 121 moves through line 372750
+- layer 270 Z 175.645 line 373823 (140.055, 0.090) -> (111.691, 45.039) entry_over_2mm chain of 60 moves through line 373882
+- layer 270 Z 175.645 line 373886 (112.011, 43.728) -> (112.011, 43.063) entry_over_2mm
+- layer 270 Z 175.645 line 373890 (112.331, 42.441) -> (112.331, 40.855) entry_over_2mm
+- layer 270 Z 175.645 line 373894 (112.651, 41.103) -> (112.651, 39.350) entry_over_2mm
+- layer 270 Z 175.645 line 373898 (112.971, 39.340) -> (112.651, 40.227) entry_over_2mm
+- layer 270 Z 175.645 line 373902 (112.971, 39.927) -> (168.268, 21.849) entry_over_2mm chain of 115 moves through line 374016
+- layer 270 Z 175.645 line 374020 (168.588, 22.013) -> (114.946, 27.485) entry_over_2mm chain of 81 moves through line 374100
+- layer 270 Z 175.645 line 374222 (117.506, 1.684) -> (151.746, 2.940) different_island
+- layer 270 Z 175.645 line 374344 (167.106, 18.219) -> (118.026, 1.490) different_island chain of 35 moves through line 374378
+- layer 270 Z 175.645 line 374440 (137.365, 1.490) -> (145.842, 1.607) entry_over_2mm
+- layer 270 Z 175.645 line 374446 (146.164, 1.490) -> (153.221, 1.490) entry_over_2mm
+- layer 270 Z 175.645 line 374592 (151.756, 2.793) -> (128.065, 4.991) different_island chain of 39 moves through line 374630
+- layer 270 Z 175.645 line 374888 (124.475, 7.446) -> (158.745, 7.109) different_island chain of 57 moves through line 374944
+- layer 270 Z 175.645 line 375042 (165.136, 14.860) -> (119.473, 13.991) different_island chain of 87 moves through line 375128
+- layer 270 Z 175.645 line 375214 (117.562, 18.270) -> (166.182, 16.493) different_island chain of 90 moves through line 375303
+- layer 270 Z 175.645 line 375313 (166.498, 16.029) -> (116.847, 20.308) different_island chain of 121 moves through line 375433
+- layer 270 Z 175.645 line 375445 (115.955, 20.631) -> (140.055, 0.860) entry_over_2mm chain of 39 moves through line 375483
+- layer 270 Z 175.645 line 375931 (140.055, 0.860) -> (140.055, 0.090) entry_over_2mm
+- layer 271 Z 176.296 line 376500 (140.044, 0.090) -> (112.010, 42.662) entry_over_2mm chain of 57 moves through line 376556
+- layer 271 Z 176.296 line 376560 (112.330, 41.953) -> (112.330, 40.392) entry_over_2mm
+- layer 271 Z 176.296 line 376564 (112.650, 40.515) -> (112.650, 38.470) entry_over_2mm
+- layer 271 Z 176.296 line 376568 (112.970, 38.537) -> (112.650, 39.493) entry_over_2mm
+- layer 271 Z 176.296 line 376572 (112.970, 39.263) -> (168.255, 21.934) entry_over_2mm chain of 121 moves through line 376692
+- layer 271 Z 176.296 line 376696 (168.575, 22.117) -> (115.097, 26.195) entry_over_2mm chain of 81 moves through line 376776
+- layer 271 Z 176.296 line 376890 (117.337, 1.880) -> (142.617, 1.355) entry_over_2mm
+- layer 271 Z 176.296 line 376900 (143.897, 1.486) -> (151.577, 2.824) entry_over_2mm
+- layer 271 Z 176.296 line 377018 (165.337, 10.172) -> (119.368, 13.895) different_island chain of 121 moves through line 377138
+- layer 271 Z 176.296 line 377432 (137.868, 1.490) -> (146.524, 1.602) entry_over_2mm
+- layer 271 Z 176.296 line 377438 (146.671, 1.490) -> (152.364, 1.490) entry_over_2mm
+- layer 271 Z 176.296 line 377664 (162.886, 2.781) -> (116.174, 7.572) different_island chain of 43 moves through line 377706
+- layer 271 Z 176.296 line 377814 (115.758, 20.489) -> (140.044, 0.860) entry_over_2mm chain of 37 moves through line 377850
+- layer 271 Z 176.296 line 378310 (140.044, 0.860) -> (140.044, 0.090) entry_over_2mm
+- layer 272 Z 176.946 line 378899 (140.034, 0.090) -> (112.015, 42.197) entry_over_2mm chain of 57 moves through line 378955
+- layer 272 Z 176.946 line 378959 (112.335, 41.440) -> (112.335, 39.869) entry_over_2mm
+- layer 272 Z 176.946 line 378963 (112.655, 39.988) -> (112.655, 37.450) entry_over_2mm
+- layer 272 Z 176.946 line 378969 (113.295, 37.234) -> (112.655, 38.296) entry_over_2mm
+- layer 272 Z 176.946 line 378973 (112.975, 38.491) -> (168.236, 22.015) entry_over_2mm chain of 118 moves through line 379090
+- layer 272 Z 176.946 line 379094 (168.556, 22.194) -> (115.213, 24.612) entry_over_2mm chain of 80 moves through line 379173
+- layer 272 Z 176.946 line 379285 (117.453, 1.458) -> (141.133, 1.483) entry_over_2mm
+- layer 272 Z 176.946 line 379315 (145.613, 1.480) -> (150.733, 2.494) entry_over_2mm
+- layer 272 Z 176.946 line 379443 (167.053, 18.301) -> (119.246, 13.815) different_island chain of 115 moves through line 379557
+- layer 272 Z 176.946 line 379821 (138.219, 1.490) -> (151.867, 1.490) different_island
+- layer 272 Z 176.946 line 380023 (163.123, 3.437) -> (116.148, 7.233) different_island chain of 45 moves through line 380067
+- layer 272 Z 176.946 line 380181 (115.497, 20.384) -> (140.034, 0.860) entry_over_2mm chain of 39 moves through line 380219
+- layer 272 Z 176.946 line 380657 (140.034, 0.860) -> (140.034, 0.090) entry_over_2mm
+- layer 273 Z 177.597 line 381218 (140.023, 0.090) -> (112.012, 41.782) entry_over_2mm chain of 57 moves through line 381274
+- layer 273 Z 177.597 line 381278 (112.332, 40.957) -> (112.332, 39.424) entry_over_2mm
+- layer 273 Z 177.597 line 381282 (112.652, 39.474) -> (112.652, 37.004) entry_over_2mm
+- layer 273 Z 177.597 line 381286 (112.972, 37.261) -> (112.652, 37.828) entry_over_2mm
+- layer 273 Z 177.597 line 381290 (112.972, 37.984) -> (112.972, 36.539) entry_over_2mm
+- layer 273 Z 177.597 line 381294 (113.292, 36.488) -> (168.216, 22.095) entry_over_2mm chain of 107 moves through line 381400
+- layer 273 Z 177.597 line 381404 (168.536, 22.262) -> (115.153, 23.874) entry_over_2mm chain of 77 moves through line 381480
+- layer 273 Z 177.597 line 381592 (117.393, 1.445) -> (140.113, 1.478) entry_over_2mm
+- layer 273 Z 177.597 line 381632 (146.193, 1.480) -> (150.993, 2.538) entry_over_2mm
+- layer 273 Z 177.597 line 381756 (165.393, 10.699) -> (116.148, 6.769) different_island chain of 53 moves through line 381808
+- layer 273 Z 177.597 line 382188 (132.756, 2.721) -> (151.493, 1.490) different_island
+- layer 273 Z 177.597 line 382392 (163.219, 3.804) -> (140.023, 0.860) entry_over_2mm
+- layer 273 Z 177.597 line 382800 (140.023, 0.860) -> (140.023, 0.090) entry_over_2mm
+- layer 274 Z 178.247 line 383337 (140.013, 0.090) -> (112.016, 41.287) entry_over_2mm chain of 58 moves through line 383394
+- layer 274 Z 178.247 line 383398 (112.336, 40.400) -> (112.336, 38.874) entry_over_2mm
+- layer 274 Z 178.247 line 383402 (112.656, 38.901) -> (112.656, 36.441) entry_over_2mm
+- layer 274 Z 178.247 line 383408 (113.296, 35.928) -> (112.656, 37.261) entry_over_2mm
+- layer 274 Z 178.247 line 383412 (112.976, 37.216) -> (168.200, 22.181) entry_over_2mm chain of 106 moves through line 383517
+- layer 274 Z 178.247 line 383521 (168.520, 22.357) -> (114.991, 24.056) entry_over_2mm chain of 76 moves through line 383596
+- layer 274 Z 178.247 line 383706 (117.231, 1.638) -> (138.991, 1.486) entry_over_2mm
+- layer 274 Z 178.247 line 383756 (146.671, 1.474) -> (150.831, 2.426) entry_over_2mm
+- layer 274 Z 178.247 line 383882 (165.551, 11.540) -> (118.873, 14.000) different_island chain of 112 moves through line 383993
+- layer 274 Z 178.247 line 384249 (132.214, 2.799) -> (151.150, 1.490) different_island
+- layer 274 Z 178.247 line 384455 (163.220, 3.935) -> (116.156, 6.301) different_island chain of 45 moves through line 384499
+- layer 274 Z 178.247 line 384633 (115.362, 23.216) -> (140.013, 0.860) entry_over_2mm chain of 91 moves through line 384723
+- layer 274 Z 178.247 line 385153 (140.013, 0.860) -> (140.013, 0.090) entry_over_2mm
+- layer 275 Z 178.898 line 385714 (140.002, 0.090) -> (112.043, 40.622) entry_over_2mm chain of 57 moves through line 385770
+- layer 275 Z 178.898 line 385774 (112.363, 39.750) -> (112.363, 38.230) entry_over_2mm
+- layer 275 Z 178.898 line 385778 (112.683, 38.076) -> (112.683, 35.933) entry_over_2mm
+- layer 275 Z 178.898 line 385782 (113.003, 35.942) -> (112.683, 37.004) entry_over_2mm
+- layer 275 Z 178.898 line 385786 (113.003, 36.709) -> (113.003, 35.174) entry_over_2mm
+- layer 275 Z 178.898 line 385790 (113.323, 35.195) -> (168.182, 22.266) entry_over_2mm chain of 109 moves through line 385898
+- layer 275 Z 178.898 line 385902 (168.502, 22.437) -> (114.834, 24.229) entry_over_2mm chain of 78 moves through line 385979
+- layer 275 Z 178.898 line 386089 (117.074, 1.867) -> (138.194, 1.486) entry_over_2mm
+- layer 275 Z 178.898 line 386123 (143.314, 1.355) -> (143.954, 1.359) entry_over_2mm
+- layer 275 Z 178.898 line 386145 (147.154, 1.474) -> (150.994, 2.459) entry_over_2mm
+- layer 275 Z 178.898 line 386271 (166.994, 18.498) -> (124.310, 1.490) different_island chain of 35 moves through line 386305
+- layer 275 Z 178.898 line 386361 (130.977, 1.490) -> (150.714, 1.490) different_island
+- layer 275 Z 178.898 line 386487 (163.170, 3.945) -> (121.758, 9.228) different_island chain of 115 moves through line 386601
+- layer 275 Z 178.898 line 386815 (131.449, 2.964) -> (154.426, 3.876) different_island chain of 36 moves through line 386850
+- layer 275 Z 178.898 line 386978 (160.783, 9.316) -> (116.155, 5.921) different_island chain of 91 moves through line 387068
+- layer 275 Z 178.898 line 387254 (115.310, 23.001) -> (140.002, 0.860) entry_over_2mm chain of 91 moves through line 387344
+- layer 275 Z 178.898 line 387766 (140.002, 0.860) -> (140.002, 0.090) entry_over_2mm
+- layer 276 Z 179.549 line 388321 (139.990, 0.090) -> (112.060, 40.037) entry_over_2mm chain of 54 moves through line 388374
+- layer 276 Z 179.549 line 388378 (112.380, 39.123) -> (112.380, 37.580) entry_over_2mm
+- layer 276 Z 179.549 line 388382 (112.700, 37.575) -> (112.700, 35.138) entry_over_2mm
+- layer 276 Z 179.549 line 388386 (113.020, 35.159) -> (112.700, 35.950) entry_over_2mm
+- layer 276 Z 179.549 line 388390 (113.020, 36.045) -> (113.020, 34.274) entry_over_2mm
+- layer 276 Z 179.549 line 388394 (113.340, 34.415) -> (168.164, 22.360) entry_over_2mm chain of 119 moves through line 388512
+- layer 276 Z 179.549 line 388516 (168.484, 22.526) -> (114.681, 24.333) entry_over_2mm chain of 75 moves through line 388590
+- layer 276 Z 179.549 line 388702 (117.241, 1.431) -> (137.721, 1.355) entry_over_2mm
+- layer 276 Z 179.549 line 388724 (140.921, 1.356) -> (145.401, 1.362) entry_over_2mm
+- layer 276 Z 179.549 line 388740 (147.641, 1.481) -> (151.161, 2.496) entry_over_2mm
+- layer 276 Z 179.549 line 388864 (165.561, 11.925) -> (116.142, 5.668) different_island chain of 53 moves through line 388916
+- layer 276 Z 179.549 line 389072 (130.558, 3.196) -> (154.347, 3.818) different_island chain of 42 moves through line 389113
+- layer 276 Z 179.549 line 389265 (160.829, 9.401) -> (121.898, 8.901) different_island chain of 72 moves through line 389336
+- layer 276 Z 179.549 line 389472 (119.527, 12.337) -> (163.274, 12.516) different_island chain of 83 moves through line 389554
+- layer 276 Z 179.549 line 389576 (165.410, 11.892) -> (116.780, 18.245) different_island chain of 127 moves through line 389702
+- layer 276 Z 179.549 line 389738 (115.218, 22.913) -> (139.990, 0.860) entry_over_2mm chain of 92 moves through line 389829
+- layer 276 Z 179.549 line 390257 (139.990, 0.860) -> (139.990, 0.090) entry_over_2mm
+- layer 277 Z 180.199 line 390816 (139.979, 0.090) -> (112.077, 39.430) entry_over_2mm chain of 53 moves through line 390868
+- layer 277 Z 180.199 line 390872 (112.397, 38.503) -> (112.397, 37.025) entry_over_2mm
+- layer 277 Z 180.199 line 390876 (112.717, 36.854) -> (112.717, 34.778) entry_over_2mm
+- layer 277 Z 180.199 line 390880 (113.037, 34.500) -> (112.717, 35.816) entry_over_2mm
+- layer 277 Z 180.199 line 390884 (113.037, 35.397) -> (113.037, 33.602) entry_over_2mm
+- layer 277 Z 180.199 line 390888 (113.357, 33.746) -> (168.148, 22.456) entry_over_2mm chain of 106 moves through line 390993
+- layer 277 Z 180.199 line 390997 (168.468, 22.631) -> (114.535, 24.505) entry_over_2mm chain of 73 moves through line 391069
+- layer 277 Z 180.199 line 391181 (117.095, 1.629) -> (137.575, 1.471) entry_over_2mm
+- layer 277 Z 180.199 line 391197 (139.815, 1.358) -> (145.575, 1.359) entry_over_2mm
+- layer 277 Z 180.199 line 391211 (147.495, 1.465) -> (151.015, 2.417) entry_over_2mm
+- layer 277 Z 180.199 line 391339 (167.015, 18.856) -> (116.118, 5.513) different_island chain of 58 moves through line 391396
+- layer 277 Z 180.199 line 391544 (129.915, 3.372) -> (154.181, 3.712) different_island chain of 37 moves through line 391580
+- layer 277 Z 180.199 line 391718 (160.912, 9.552) -> (122.032, 8.614) different_island chain of 61 moves through line 391778
+- layer 277 Z 180.199 line 391902 (119.448, 12.274) -> (163.151, 12.412) different_island chain of 73 moves through line 391974
+- layer 277 Z 180.199 line 392000 (165.460, 12.300) -> (116.565, 18.525) different_island chain of 121 moves through line 392120
+- layer 277 Z 180.199 line 392152 (115.092, 22.943) -> (139.979, 0.860) entry_over_2mm chain of 91 moves through line 392242
+- layer 277 Z 180.199 line 392662 (139.979, 0.860) -> (139.979, 0.090) entry_over_2mm
+- layer 278 Z 180.850 line 393221 (139.966, 0.090) -> (112.100, 38.782) entry_over_2mm chain of 54 moves through line 393274
+- layer 278 Z 180.850 line 393278 (112.420, 37.848) -> (112.420, 36.343) entry_over_2mm
+- layer 278 Z 180.850 line 393282 (112.740, 36.201) -> (112.740, 34.140) entry_over_2mm
+- layer 278 Z 180.850 line 393288 (113.380, 33.271) -> (112.740, 35.171) entry_over_2mm
+- layer 278 Z 180.850 line 393292 (113.060, 34.652) -> (113.060, 32.663) entry_over_2mm
+- layer 278 Z 180.850 line 393296 (113.380, 32.627) -> (168.116, 22.513) entry_over_2mm chain of 117 moves through line 393412
+- layer 278 Z 180.850 line 393416 (168.436, 22.659) -> (114.389, 25.445) entry_over_2mm chain of 128 moves through line 393543
+- layer 278 Z 180.850 line 393655 (116.949, 1.872) -> (137.109, 1.472) entry_over_2mm
+- layer 278 Z 180.850 line 393669 (139.029, 1.363) -> (146.069, 1.360) entry_over_2mm
+- layer 278 Z 180.850 line 393681 (147.669, 1.467) -> (150.549, 2.220) entry_over_2mm
+- layer 278 Z 180.850 line 393811 (165.589, 12.434) -> (116.079, 5.458) different_island chain of 54 moves through line 393864
+- layer 278 Z 180.850 line 394012 (129.561, 3.425) -> (153.903, 3.539) different_island chain of 38 moves through line 394049
+- layer 278 Z 180.850 line 394189 (161.054, 9.777) -> (122.185, 8.309) different_island chain of 72 moves through line 394260
+- layer 278 Z 180.850 line 394386 (119.462, 12.082) -> (162.963, 12.214) different_island chain of 85 moves through line 394470
+- layer 278 Z 180.850 line 394506 (166.089, 17.023) -> (116.371, 18.734) different_island chain of 102 moves through line 394607
+- layer 278 Z 180.850 line 394639 (114.941, 23.096) -> (139.966, 0.860) entry_over_2mm chain of 85 moves through line 394723
+- layer 278 Z 180.850 line 395153 (139.966, 0.860) -> (139.966, 0.090) entry_over_2mm
+- layer 279 Z 181.500 line 395706 (139.954, 0.090) -> (112.112, 38.227) entry_over_2mm chain of 52 moves through line 395757
+- layer 279 Z 181.500 line 395761 (112.432, 37.102) -> (112.432, 36.063) entry_over_2mm
+- layer 279 Z 181.500 line 395765 (112.752, 35.617) -> (112.752, 33.654) entry_over_2mm
+- layer 279 Z 181.500 line 395769 (113.072, 34.041) -> (113.072, 32.106) entry_over_2mm
+- layer 279 Z 181.500 line 395773 (113.392, 32.071) -> (113.072, 33.073) entry_over_2mm
+- layer 279 Z 181.500 line 395777 (113.392, 32.707) -> (168.075, 22.555) entry_over_2mm chain of 102 moves through line 395878
+- layer 279 Z 181.500 line 395882 (168.395, 22.649) -> (114.251, 25.652) entry_over_2mm chain of 115 moves through line 395996
+- layer 279 Z 181.500 line 396112 (117.131, 1.462) -> (136.651, 1.473) entry_over_2mm
+- layer 279 Z 181.500 line 396124 (138.251, 1.371) -> (146.540, 1.368) entry_over_2mm
+- layer 279 Z 181.500 line 396266 (167.020, 19.182) -> (116.022, 5.507) different_island chain of 58 moves through line 396323
+- layer 279 Z 181.500 line 396481 (129.436, 3.401) -> (153.443, 3.292) different_island chain of 35 moves through line 396515
+- layer 279 Z 181.500 line 396671 (161.322, 10.151) -> (122.422, 7.952) different_island chain of 63 moves through line 396733
+- layer 279 Z 181.500 line 396873 (119.528, 11.820) -> (162.651, 11.862) different_island chain of 72 moves through line 396944
+- layer 279 Z 181.500 line 396992 (165.539, 16.203) -> (116.208, 18.928) different_island chain of 84 moves through line 397075
+- layer 279 Z 181.500 line 397109 (114.744, 23.414) -> (139.954, 0.860) entry_over_2mm chain of 85 moves through line 397193
+- layer 279 Z 181.500 line 397603 (139.954, 0.860) -> (139.954, 0.090) entry_over_2mm
+- layer 280 Z 182.151 line 398136 (139.941, 0.090) -> (112.102, 37.817) entry_over_2mm chain of 54 moves through line 398189
+- layer 280 Z 182.151 line 398193 (112.422, 36.622) -> (112.422, 35.629) entry_over_2mm
+- layer 280 Z 182.151 line 398197 (112.742, 35.110) -> (112.742, 33.298) entry_over_2mm
+- layer 280 Z 182.151 line 398201 (113.062, 33.573) -> (113.062, 31.628) entry_over_2mm
+- layer 280 Z 182.151 line 398205 (113.382, 31.602) -> (113.062, 32.601) entry_over_2mm
+- layer 280 Z 182.151 line 398209 (113.382, 32.250) -> (168.055, 22.641) entry_over_2mm chain of 107 moves through line 398315
+- layer 280 Z 182.151 line 398319 (168.375, 22.745) -> (113.794, 24.939) entry_over_2mm chain of 73 moves through line 398391
+- layer 280 Z 182.151 line 398509 (116.994, 1.694) -> (136.194, 1.484) entry_over_2mm
+- layer 280 Z 182.151 line 398521 (137.794, 1.371) -> (146.690, 1.363) entry_over_2mm
+- layer 280 Z 182.151 line 398663 (166.850, 18.741) -> (114.099, 25.314) different_island chain of 119 moves through line 398781
+- layer 280 Z 182.151 line 399215 (133.571, 1.490) -> (152.761, 2.969) different_island
+- layer 280 Z 182.151 line 399469 (165.152, 15.697) -> (139.941, 0.860) entry_over_2mm chain of 61 moves through line 399529
+- layer 280 Z 182.151 line 399957 (139.941, 0.860) -> (139.941, 0.090) entry_over_2mm
+- layer 281 Z 182.801 line 400506 (139.928, 0.090) -> (112.454, 35.006) entry_over_2mm chain of 51 moves through line 400556
+- layer 281 Z 182.801 line 400560 (112.774, 34.439) -> (112.774, 32.530) entry_over_2mm
+- layer 281 Z 182.801 line 400564 (113.094, 32.226) -> (112.774, 33.485) entry_over_2mm
+- layer 281 Z 182.801 line 400568 (113.094, 33.018) -> (113.094, 31.433) entry_over_2mm
+- layer 281 Z 182.801 line 400572 (113.414, 31.496) -> (168.028, 22.714) entry_over_2mm chain of 112 moves through line 400683
+- layer 281 Z 182.801 line 400687 (168.348, 22.808) -> (113.661, 26.098) entry_over_2mm chain of 80 moves through line 400766
+- layer 281 Z 182.801 line 400888 (117.181, 1.394) -> (136.061, 1.467) entry_over_2mm
+- layer 281 Z 182.801 line 400898 (137.341, 1.370) -> (147.125, 1.375) entry_over_2mm
+- layer 281 Z 182.801 line 401036 (165.365, 12.112) -> (115.868, 19.352) different_island chain of 126 moves through line 401161
+- layer 281 Z 182.801 line 401511 (133.174, 1.490) -> (151.956, 2.611) different_island
+- layer 281 Z 182.801 line 401743 (164.861, 15.321) -> (139.928, 0.860) entry_over_2mm chain of 63 moves through line 401805
+- layer 281 Z 182.801 line 402227 (139.928, 0.860) -> (139.928, 0.090) entry_over_2mm
+- layer 282 Z 183.452 line 402754 (139.915, 0.090) -> (112.139, 36.691) entry_over_2mm chain of 49 moves through line 402802
+- layer 282 Z 183.452 line 402806 (112.459, 35.456) -> (112.459, 34.519) entry_over_2mm
+- layer 282 Z 183.452 line 402810 (112.779, 33.895) -> (112.779, 31.787) entry_over_2mm
+- layer 282 Z 183.452 line 402816 (113.419, 31.257) -> (112.779, 32.841) entry_over_2mm
+- layer 282 Z 183.452 line 402820 (113.099, 32.465) -> (168.007, 22.799) entry_over_2mm chain of 111 moves through line 402930
+- layer 282 Z 183.452 line 402934 (168.327, 22.898) -> (113.524, 26.008) entry_over_2mm chain of 75 moves through line 403008
+- layer 282 Z 183.452 line 403140 (137.204, 1.356) -> (147.026, 1.355) entry_over_2mm
+- layer 282 Z 183.452 line 403284 (166.866, 19.111) -> (115.687, 19.605) different_island chain of 120 moves through line 403403
+- layer 282 Z 183.452 line 403735 (132.830, 1.490) -> (151.184, 2.305) different_island
+- layer 282 Z 183.452 line 403955 (164.620, 15.042) -> (139.915, 0.860) entry_over_2mm chain of 65 moves through line 404019
+- layer 282 Z 183.452 line 404441 (139.915, 0.860) -> (139.915, 0.090) entry_over_2mm
+- layer 283 Z 184.102 line 404982 (139.903, 0.090) -> (112.471, 33.924) entry_over_2mm chain of 55 moves through line 405036
+- layer 283 Z 184.102 line 405040 (112.791, 33.400) -> (112.791, 31.619) entry_over_2mm
+- layer 283 Z 184.102 line 405044 (113.111, 31.804) -> (167.972, 22.846) entry_over_2mm chain of 103 moves through line 405146
+- layer 283 Z 184.102 line 405150 (168.292, 22.939) -> (113.393, 26.454) entry_over_2mm chain of 77 moves through line 405226
+- layer 283 Z 184.102 line 405344 (117.233, 1.387) -> (135.473, 1.476) entry_over_2mm
+- layer 283 Z 184.102 line 405354 (136.753, 1.372) -> (147.155, 1.356) entry_over_2mm
+- layer 283 Z 184.102 line 405494 (165.395, 12.715) -> (115.502, 19.891) different_island chain of 120 moves through line 405613
+- layer 283 Z 184.102 line 405949 (132.440, 1.490) -> (150.434, 2.029) different_island
+- layer 283 Z 184.102 line 406159 (164.419, 14.821) -> (139.903, 0.860) entry_over_2mm chain of 65 moves through line 406223
+- layer 283 Z 184.102 line 406641 (139.903, 0.860) -> (139.903, 0.090) entry_over_2mm
+- layer 284 Z 184.753 line 407170 (139.890, 0.090) -> (112.483, 32.793) entry_over_2mm chain of 52 moves through line 407221
+- layer 284 Z 184.753 line 407225 (112.803, 32.849) -> (112.803, 31.975) entry_over_2mm
+- layer 284 Z 184.753 line 407229 (113.123, 31.640) -> (167.942, 22.901) entry_over_2mm chain of 111 moves through line 407339
+- layer 284 Z 184.753 line 407343 (168.262, 23.005) -> (113.262, 26.613) entry_over_2mm chain of 77 moves through line 407419
+- layer 284 Z 184.753 line 407539 (117.102, 1.614) -> (135.342, 1.468) entry_over_2mm
+- layer 284 Z 184.753 line 407549 (136.622, 1.364) -> (147.256, 1.359) entry_over_2mm
+- layer 284 Z 184.753 line 407691 (166.776, 19.150) -> (115.314, 20.194) different_island chain of 119 moves through line 407809
+- layer 284 Z 184.753 line 408165 (131.899, 1.490) -> (149.609, 1.804) different_island
+- layer 284 Z 184.753 line 408381 (164.246, 14.644) -> (139.890, 0.860) entry_over_2mm chain of 62 moves through line 408442
+- layer 284 Z 184.753 line 408876 (139.890, 0.860) -> (139.890, 0.090) entry_over_2mm
+- layer 285 Z 185.403 line 409433 (139.877, 0.090) -> (112.198, 34.882) entry_over_2mm chain of 53 moves through line 409485
+- layer 285 Z 185.403 line 409489 (112.518, 33.764) -> (112.518, 32.174) entry_over_2mm
+- layer 285 Z 185.403 line 409493 (112.838, 32.222) -> (167.912, 22.957) entry_over_2mm chain of 103 moves through line 409595
+- layer 285 Z 185.403 line 409599 (168.232, 23.073) -> (113.149, 26.617) entry_over_2mm chain of 74 moves through line 409672
+- layer 285 Z 185.403 line 409804 (136.189, 1.377) -> (147.304, 1.364) entry_over_2mm
+- layer 285 Z 185.403 line 409946 (165.544, 13.855) -> (120.848, 1.490) different_island chain of 32 moves through line 409977
+- layer 285 Z 185.403 line 410003 (130.838, 1.490) -> (156.049, 1.490) different_island
+- layer 285 Z 185.403 line 410113 (156.070, 5.239) -> (126.199, 4.640) different_island chain of 43 moves through line 410155
+- layer 285 Z 185.403 line 410347 (120.287, 10.091) -> (159.063, 8.012) different_island chain of 61 moves through line 410407
+- layer 285 Z 185.403 line 410495 (164.088, 14.503) -> (117.840, 14.166) different_island chain of 78 moves through line 410572
+- layer 285 Z 185.403 line 410670 (113.857, 20.579) -> (139.877, 0.860) entry_over_2mm chain of 37 moves through line 410706
+- layer 285 Z 185.403 line 411116 (139.877, 0.860) -> (139.877, 0.090) entry_over_2mm
+- layer 286 Z 186.054 line 411635 (139.865, 0.090) -> (112.209, 32.271) entry_over_2mm chain of 46 moves through line 411680
+- layer 286 Z 186.054 line 411684 (112.529, 32.504) -> (112.209, 33.588) entry_over_2mm
+- layer 286 Z 186.054 line 411688 (112.529, 33.262) -> (167.872, 23.001) entry_over_2mm chain of 110 moves through line 411797
+- layer 286 Z 186.054 line 411801 (168.192, 23.099) -> (113.042, 27.468) entry_over_2mm chain of 79 moves through line 411879
+- layer 286 Z 186.054 line 412015 (136.082, 1.367) -> (147.358, 1.372) entry_over_2mm
+- layer 286 Z 186.054 line 412243 (156.077, 5.290) -> (126.449, 4.478) different_island chain of 50 moves through line 412292
+- layer 286 Z 186.054 line 412462 (120.341, 9.963) -> (158.964, 7.993) different_island chain of 71 moves through line 412532
+- layer 286 Z 186.054 line 412616 (163.934, 14.379) -> (118.034, 13.696) different_island chain of 83 moves through line 412698
+- layer 286 Z 186.054 line 412784 (113.742, 21.397) -> (139.865, 0.860) entry_over_2mm chain of 38 moves through line 412821
+- layer 286 Z 186.054 line 413245 (139.865, 0.860) -> (139.865, 0.090) entry_over_2mm
+- layer 287 Z 186.704 line 413782 (139.853, 0.090) -> (112.209, 32.668) entry_over_2mm chain of 47 moves through line 413828
+- layer 287 Z 186.704 line 413832 (112.529, 32.717) -> (167.832, 23.045) entry_over_2mm chain of 109 moves through line 413940
+- layer 287 Z 186.704 line 413944 (168.152, 23.138) -> (113.002, 27.338) entry_over_2mm chain of 78 moves through line 414021
+- layer 287 Z 186.704 line 414157 (135.722, 1.378) -> (147.425, 1.382) entry_over_2mm
+- layer 287 Z 186.704 line 414381 (156.127, 5.407) -> (126.728, 4.308) different_island chain of 51 moves through line 414431
+- layer 287 Z 186.704 line 414603 (120.353, 9.893) -> (158.786, 7.893) different_island chain of 74 moves through line 414676
+- layer 287 Z 186.704 line 414752 (163.787, 14.262) -> (118.170, 13.347) different_island chain of 87 moves through line 414838
+- layer 287 Z 186.704 line 414926 (113.649, 21.972) -> (139.853, 0.860) entry_over_2mm chain of 37 moves through line 414962
+- layer 287 Z 186.704 line 415398 (139.853, 0.860) -> (139.853, 0.090) entry_over_2mm
+- layer 288 Z 187.355 line 415945 (139.841, 0.090) -> (112.185, 33.013) entry_over_2mm chain of 49 moves through line 415993
+- layer 288 Z 187.355 line 415997 (112.505, 32.675) -> (167.794, 23.094) entry_over_2mm chain of 108 moves through line 416104
+- layer 288 Z 187.355 line 416108 (168.114, 23.192) -> (112.985, 27.029) entry_over_2mm chain of 80 moves through line 416187
+- layer 288 Z 187.355 line 416333 (135.705, 1.363) -> (147.100, 1.355) entry_over_2mm
+- layer 288 Z 187.355 line 416553 (156.273, 5.614) -> (127.024, 4.136) different_island chain of 48 moves through line 416600
+- layer 288 Z 187.355 line 416772 (120.298, 9.916) -> (158.486, 7.675) different_island chain of 63 moves through line 416834
+- layer 288 Z 187.355 line 416916 (163.634, 14.139) -> (118.293, 13.016) different_island chain of 82 moves through line 416997
+- layer 288 Z 187.355 line 417067 (116.432, 16.694) -> (165.854, 17.700) different_island chain of 90 moves through line 417156
+- layer 288 Z 187.355 line 417162 (166.031, 17.503) -> (114.519, 21.537) different_island chain of 120 moves through line 417281
+- layer 288 Z 187.355 line 417301 (113.558, 22.555) -> (139.841, 0.860) entry_over_2mm chain of 41 moves through line 417341
+- layer 288 Z 187.355 line 417767 (139.841, 0.860) -> (139.841, 0.090) entry_over_2mm
+- layer 289 Z 188.006 line 418302 (139.829, 0.090) -> (111.790, 32.885) entry_over_2mm chain of 42 moves through line 418343
+- layer 289 Z 188.006 line 418349 (112.430, 32.686) -> (111.790, 33.757) entry_over_2mm
+- layer 289 Z 188.006 line 418353 (112.110, 33.925) -> (167.751, 23.120) entry_over_2mm chain of 118 moves through line 418470
+- layer 289 Z 188.006 line 418474 (168.071, 23.219) -> (112.968, 26.762) entry_over_2mm chain of 76 moves through line 418549
+- layer 289 Z 188.006 line 418693 (135.368, 1.376) -> (147.027, 1.356) entry_over_2mm
+- layer 289 Z 188.006 line 418841 (166.547, 19.320) -> (118.212, 1.490) different_island chain of 39 moves through line 418879
+- layer 289 Z 188.006 line 418909 (128.451, 1.490) -> (153.414, 1.490) different_island
+- layer 289 Z 188.006 line 419005 (151.903, 2.807) -> (127.319, 3.974) different_island chain of 42 moves through line 419046
+- layer 289 Z 188.006 line 419246 (120.127, 10.101) -> (157.950, 7.230) different_island chain of 69 moves through line 419314
+- layer 289 Z 188.006 line 419414 (163.450, 13.974) -> (118.446, 12.649) different_island chain of 82 moves through line 419495
+- layer 289 Z 188.006 line 419573 (116.374, 16.682) -> (165.676, 17.511) different_island chain of 95 moves through line 419667
+- layer 289 Z 188.006 line 419673 (165.896, 17.150) -> (114.152, 22.372) different_island chain of 129 moves through line 419801
+- layer 289 Z 188.006 line 419819 (113.443, 23.435) -> (139.829, 0.860) entry_over_2mm chain of 37 moves through line 419855
+- layer 289 Z 188.006 line 420291 (139.829, 0.860) -> (139.829, 0.090) entry_over_2mm
+- layer 290 Z 188.656 line 420842 (139.815, 0.090) -> (111.696, 33.021) entry_over_2mm chain of 43 moves through line 420884
+- layer 290 Z 188.656 line 420890 (112.336, 32.631) -> (111.696, 33.855) entry_over_2mm
+- layer 290 Z 188.656 line 420894 (112.016, 33.901) -> (167.700, 23.138) entry_over_2mm chain of 116 moves through line 421009
+- layer 290 Z 188.656 line 421013 (168.020, 23.223) -> (112.956, 26.465) entry_over_2mm chain of 77 moves through line 421089
+- layer 290 Z 188.656 line 421239 (135.356, 1.362) -> (146.946, 1.360) entry_over_2mm
+- layer 290 Z 188.656 line 421385 (166.466, 19.265) -> (115.549, 7.117) different_island chain of 63 moves through line 421447
+- layer 290 Z 188.656 line 421771 (129.018, 1.490) -> (152.443, 1.490) different_island
+- layer 290 Z 188.656 line 422015 (164.220, 10.291) -> (139.815, 0.860) entry_over_2mm chain of 33 moves through line 422047
+- layer 290 Z 188.656 line 422473 (139.815, 0.860) -> (139.815, 0.090) entry_over_2mm
+- layer 291 Z 189.307 line 423010 (139.801, 0.090) -> (111.580, 34.051) entry_over_2mm chain of 48 moves through line 423057
+- layer 291 Z 189.307 line 423061 (111.900, 34.077) -> (111.900, 32.605) entry_over_2mm
+- layer 291 Z 189.307 line 423065 (112.220, 32.556) -> (167.651, 23.166) entry_over_2mm chain of 114 moves through line 423178
+- layer 291 Z 189.307 line 423182 (167.971, 23.257) -> (112.942, 26.189) entry_over_2mm chain of 83 moves through line 423264
+- layer 291 Z 189.307 line 423412 (135.022, 1.379) -> (146.877, 1.369) entry_over_2mm
+- layer 291 Z 189.307 line 423560 (166.397, 19.233) -> (115.658, 6.799) different_island chain of 66 moves through line 423625
+- layer 291 Z 189.307 line 423899 (129.374, 1.490) -> (151.922, 1.490) different_island
+- layer 291 Z 189.307 line 424123 (164.239, 10.631) -> (139.801, 0.860) entry_over_2mm chain of 34 moves through line 424156
+- layer 291 Z 189.307 line 424596 (139.801, 0.860) -> (139.801, 0.090) entry_over_2mm
+- layer 292 Z 189.957 line 425151 (139.784, 0.090) -> (111.475, 34.894) entry_over_2mm chain of 48 moves through line 425198
+- layer 292 Z 189.957 line 425202 (111.795, 34.044) -> (111.795, 32.254) entry_over_2mm
+- layer 292 Z 189.957 line 425206 (112.115, 32.409) -> (167.604, 23.197) entry_over_2mm chain of 120 moves through line 425325
+- layer 292 Z 189.957 line 425329 (167.924, 23.289) -> (112.932, 25.906) entry_over_2mm chain of 85 moves through line 425413
+- layer 292 Z 189.957 line 425559 (135.012, 1.366) -> (146.813, 1.374) entry_over_2mm
+- layer 292 Z 189.957 line 425707 (166.333, 19.234) -> (115.778, 6.458) different_island chain of 67 moves through line 425773
+- layer 292 Z 189.957 line 426047 (129.728, 1.490) -> (151.539, 1.490) different_island
+- layer 292 Z 189.957 line 426245 (164.269, 11.051) -> (139.784, 0.860) entry_over_2mm chain of 33 moves through line 426277
+- layer 292 Z 189.957 line 426737 (139.784, 0.860) -> (139.784, 0.090) entry_over_2mm
+- layer 293 Z 190.608 line 427304 (139.757, 0.090) -> (111.404, 35.032) entry_over_2mm chain of 46 moves through line 427349
+- layer 293 Z 190.608 line 427353 (111.724, 33.866) -> (111.724, 31.852) entry_over_2mm
+- layer 293 Z 190.608 line 427357 (112.044, 31.834) -> (111.724, 32.859) entry_over_2mm
+- layer 293 Z 190.608 line 427361 (112.044, 32.487) -> (167.543, 23.205) entry_over_2mm chain of 121 moves through line 427481
+- layer 293 Z 190.608 line 427485 (167.863, 23.273) -> (167.863, 23.900) entry_over_2mm
+- layer 293 Z 190.608 line 427489 (168.183, 24.761) -> (112.922, 25.631) entry_over_2mm chain of 81 moves through line 427569
+- layer 293 Z 190.608 line 427717 (135.002, 1.361) -> (146.699, 1.371) entry_over_2mm
+- layer 293 Z 190.608 line 427867 (166.219, 19.085) -> (115.908, 6.153) different_island chain of 62 moves through line 427928
+- layer 293 Z 190.608 line 428206 (130.168, 1.490) -> (151.195, 1.490) different_island
+- layer 293 Z 190.608 line 428398 (164.295, 11.457) -> (139.757, 0.860) entry_over_2mm chain of 32 moves through line 428429
+- layer 293 Z 190.608 line 428887 (139.757, 0.860) -> (139.757, 0.090) entry_over_2mm
+- layer 294 Z 191.258 line 429434 (139.716, 0.090) -> (111.689, 31.429) entry_over_2mm chain of 45 moves through line 429478
+- layer 294 Z 191.258 line 429482 (112.009, 31.486) -> (111.689, 32.478) entry_over_2mm
+- layer 294 Z 191.258 line 429486 (112.009, 32.204) -> (167.479, 23.211) entry_over_2mm chain of 104 moves through line 429589
+- layer 294 Z 191.258 line 429593 (167.799, 23.282) -> (167.799, 23.912) entry_over_2mm
+- layer 294 Z 191.258 line 429597 (168.119, 24.747) -> (112.915, 25.339) entry_over_2mm chain of 81 moves through line 429677
+- layer 294 Z 191.258 line 429829 (134.995, 1.357) -> (146.452, 1.355) entry_over_2mm
+- layer 294 Z 191.258 line 429985 (166.292, 19.543) -> (116.045, 5.907) different_island chain of 63 moves through line 430047
+- layer 294 Z 191.258 line 430381 (132.467, 1.844) -> (148.468, 1.753) different_island
+- layer 294 Z 191.258 line 430625 (162.329, 6.216) -> (139.716, 0.860) entry_over_2mm
+- layer 294 Z 191.258 line 431055 (139.716, 0.860) -> (139.716, 0.090) entry_over_2mm
+- layer 295 Z 191.909 line 431582 (139.689, 0.090) -> (111.686, 30.989) entry_over_2mm chain of 43 moves through line 431624
+- layer 295 Z 191.909 line 431628 (112.006, 31.066) -> (111.686, 32.037) entry_over_2mm
+- layer 295 Z 191.909 line 431632 (112.006, 31.800) -> (167.421, 23.223) entry_over_2mm chain of 113 moves through line 431744
+- layer 295 Z 191.909 line 431748 (167.741, 23.301) -> (167.741, 23.932) entry_over_2mm
+- layer 295 Z 191.909 line 431752 (168.061, 24.762) -> (112.910, 25.084) entry_over_2mm chain of 82 moves through line 431833
+- layer 295 Z 191.909 line 431985 (134.990, 1.364) -> (146.224, 1.366) entry_over_2mm
+- layer 295 Z 191.909 line 432143 (166.064, 19.048) -> (116.181, 5.701) different_island chain of 62 moves through line 432204
+- layer 295 Z 191.909 line 432306 (124.637, 5.602) -> (153.824, 4.406) different_island chain of 53 moves through line 432358
+- layer 295 Z 191.909 line 432492 (159.835, 9.975) -> (121.460, 8.439) different_island chain of 71 moves through line 432562
+- layer 295 Z 191.909 line 432670 (117.144, 14.547) -> (162.497, 13.370) different_island chain of 83 moves through line 432752
+- layer 295 Z 191.909 line 432792 (164.693, 16.635) -> (115.004, 18.969) different_island chain of 93 moves through line 432884
+- layer 295 Z 191.909 line 432914 (113.941, 21.627) -> (139.689, 0.860) entry_over_2mm chain of 75 moves through line 432988
+- layer 295 Z 191.909 line 433438 (139.689, 0.860) -> (139.689, 0.090) entry_over_2mm
+- layer 296 Z 192.559 line 433969 (139.669, 0.090) -> (111.698, 30.538) entry_over_2mm chain of 45 moves through line 434013
+- layer 296 Z 192.559 line 434017 (112.018, 30.598) -> (111.698, 31.575) entry_over_2mm
+- layer 296 Z 192.559 line 434021 (112.018, 31.309) -> (167.357, 23.222) entry_over_2mm chain of 115 moves through line 434135
+- layer 296 Z 192.559 line 434139 (167.677, 23.293) -> (167.677, 23.916) entry_over_2mm
+- layer 296 Z 192.559 line 434143 (167.997, 24.767) -> (112.902, 24.836) entry_over_2mm chain of 84 moves through line 434226
+- layer 296 Z 192.559 line 434380 (134.982, 1.371) -> (145.871, 1.373) entry_over_2mm
+- layer 296 Z 192.559 line 434540 (166.031, 19.167) -> (116.327, 5.522) different_island chain of 62 moves through line 434601
+- layer 296 Z 192.559 line 434711 (128.546, 3.385) -> (153.534, 4.302) different_island chain of 49 moves through line 434759
+- layer 296 Z 192.559 line 434885 (159.671, 9.923) -> (121.621, 8.296) different_island chain of 71 moves through line 434955
+- layer 296 Z 192.559 line 435059 (117.461, 13.916) -> (162.258, 13.179) different_island chain of 86 moves through line 435144
+- layer 296 Z 192.559 line 435184 (164.560, 16.561) -> (115.058, 18.696) different_island chain of 100 moves through line 435283
+- layer 296 Z 192.559 line 435311 (113.763, 21.924) -> (139.669, 0.860) entry_over_2mm chain of 76 moves through line 435386
+- layer 296 Z 192.559 line 435842 (139.669, 0.860) -> (139.669, 0.090) entry_over_2mm
+- layer 297 Z 193.210 line 436387 (139.648, 0.090) -> (111.712, 30.198) entry_over_2mm chain of 44 moves through line 436430
+- layer 297 Z 193.210 line 436434 (112.032, 30.223) -> (111.712, 31.161) entry_over_2mm
+- layer 297 Z 193.210 line 436438 (112.032, 30.849) -> (167.288, 23.224) entry_over_2mm chain of 119 moves through line 436556
+- layer 297 Z 193.210 line 436560 (167.608, 23.296) -> (167.608, 23.909) entry_over_2mm
+- layer 297 Z 193.210 line 436564 (167.928, 24.738) -> (112.897, 24.573) entry_over_2mm chain of 84 moves through line 436647
+- layer 297 Z 193.210 line 436797 (134.977, 1.378) -> (145.518, 1.369) entry_over_2mm
+- layer 297 Z 193.210 line 436963 (165.998, 19.283) -> (116.500, 5.336) different_island chain of 64 moves through line 437026
+- layer 297 Z 193.210 line 437150 (128.847, 3.279) -> (153.185, 4.192) different_island chain of 45 moves through line 437194
+- layer 297 Z 193.210 line 437322 (159.490, 9.853) -> (121.845, 8.088) different_island chain of 69 moves through line 437390
+- layer 297 Z 193.210 line 437500 (118.006, 12.972) -> (162.002, 12.976) different_island chain of 82 moves through line 437581
+- layer 297 Z 193.210 line 437615 (164.422, 16.475) -> (115.067, 18.521) different_island chain of 99 moves through line 437713
+- layer 297 Z 193.210 line 437739 (113.590, 22.212) -> (139.648, 0.860) entry_over_2mm chain of 76 moves through line 437814
+- layer 297 Z 193.210 line 438268 (139.648, 0.860) -> (139.648, 0.090) entry_over_2mm
+- layer 298 Z 193.860 line 438801 (139.627, 0.090) -> (111.722, 29.848) entry_over_2mm chain of 50 moves through line 438850
+- layer 298 Z 193.860 line 438854 (112.042, 29.853) -> (111.722, 30.739) entry_over_2mm
+- layer 298 Z 193.860 line 438858 (112.042, 30.403) -> (167.221, 23.230) entry_over_2mm chain of 113 moves through line 438970
+- layer 298 Z 193.860 line 438974 (167.541, 23.310) -> (167.541, 23.920) entry_over_2mm
+- layer 298 Z 193.860 line 438978 (167.861, 24.723) -> (112.894, 24.328) entry_over_2mm chain of 88 moves through line 439065
+- layer 298 Z 193.860 line 439217 (134.974, 1.384) -> (145.110, 1.362) entry_over_2mm
+- layer 298 Z 193.860 line 439387 (165.910, 19.272) -> (116.738, 5.065) different_island chain of 65 moves through line 439451
+- layer 298 Z 193.860 line 439599 (129.041, 3.232) -> (152.818, 4.103) different_island chain of 45 moves through line 439643
+- layer 298 Z 193.860 line 439783 (159.260, 9.735) -> (122.176, 7.798) different_island chain of 70 moves through line 439852
+- layer 298 Z 193.860 line 439986 (118.704, 11.920) -> (161.732, 12.755) different_island chain of 83 moves through line 440068
+- layer 298 Z 193.860 line 440106 (164.278, 16.391) -> (115.059, 18.409) different_island chain of 98 moves through line 440203
+- layer 298 Z 193.860 line 440231 (113.400, 22.536) -> (139.627, 0.860) entry_over_2mm chain of 80 moves through line 440310
+- layer 298 Z 193.860 line 440772 (139.627, 0.860) -> (139.627, 0.090) entry_over_2mm
+- layer 299 Z 194.511 line 441313 (139.607, 0.090) -> (111.739, 29.450) entry_over_2mm chain of 51 moves through line 441363
+- layer 299 Z 194.511 line 441367 (112.059, 29.452) -> (111.739, 30.296) entry_over_2mm
+- layer 299 Z 194.511 line 441371 (112.059, 29.998) -> (167.138, 23.204) entry_over_2mm chain of 121 moves through line 441491
+- layer 299 Z 194.511 line 441495 (167.458, 23.275) -> (167.458, 23.906) entry_over_2mm
+- layer 299 Z 194.511 line 441499 (167.778, 24.694) -> (112.891, 24.059) entry_over_2mm chain of 92 moves through line 441590
+- layer 299 Z 194.511 line 441746 (135.291, 1.366) -> (144.865, 1.380) entry_over_2mm
+- layer 299 Z 194.511 line 441912 (165.025, 15.715) -> (115.029, 18.348) different_island chain of 136 moves through line 442047
+- layer 299 Z 194.511 line 442409 (129.225, 3.190) -> (152.497, 4.044) different_island chain of 45 moves through line 442453
+- layer 299 Z 194.511 line 442721 (164.118, 16.294) -> (139.607, 0.860) entry_over_2mm chain of 72 moves through line 442792
+- layer 299 Z 194.511 line 443258 (139.607, 0.860) -> (139.607, 0.090) entry_over_2mm
+- layer 300 Z 195.161 line 443805 (139.581, 0.090) -> (111.760, 28.990) entry_over_2mm chain of 50 moves through line 443854
+- layer 300 Z 195.161 line 443858 (112.080, 29.250) -> (167.060, 23.191) entry_over_2mm chain of 120 moves through line 443977
+- layer 300 Z 195.161 line 443981 (167.380, 23.273) -> (167.380, 23.884) entry_over_2mm
+- layer 300 Z 195.161 line 443985 (167.700, 24.677) -> (112.891, 23.820) entry_over_2mm chain of 90 moves through line 444074
+- layer 300 Z 195.161 line 444236 (135.611, 1.364) -> (144.267, 1.371) entry_over_2mm
+- layer 300 Z 195.161 line 444408 (165.707, 19.120) -> (114.974, 18.336) different_island chain of 129 moves through line 444536
+- layer 300 Z 195.161 line 444826 (133.220, 1.490) -> (152.254, 4.033) different_island
+- layer 300 Z 195.161 line 445026 (163.946, 16.181) -> (139.581, 0.860) entry_over_2mm chain of 67 moves through line 445092
+- layer 300 Z 195.161 line 445576 (139.581, 0.860) -> (139.581, 0.090) entry_over_2mm
+- layer 301 Z 195.812 line 446139 (139.555, 0.090) -> (111.459, 31.496) entry_over_2mm chain of 51 moves through line 446189
+- layer 301 Z 195.812 line 446193 (111.779, 30.179) -> (111.779, 28.613) entry_over_2mm
+- layer 301 Z 195.812 line 446197 (112.099, 28.829) -> (166.976, 23.168) entry_over_2mm chain of 125 moves through line 446321
+- layer 301 Z 195.812 line 446325 (167.296, 23.230) -> (167.296, 23.840) entry_over_2mm
+- layer 301 Z 195.812 line 446329 (167.616, 24.644) -> (112.896, 23.550) entry_over_2mm chain of 88 moves through line 446416
+- layer 301 Z 195.812 line 446584 (135.936, 1.364) -> (143.558, 1.369) entry_over_2mm
+- layer 301 Z 195.812 line 446594 (144.838, 1.470) -> (148.678, 2.606) entry_over_2mm
+- layer 301 Z 195.812 line 446756 (165.638, 19.176) -> (114.883, 18.410) different_island chain of 130 moves through line 446885
+- layer 301 Z 195.812 line 447153 (132.877, 1.490) -> (145.854, 1.490) different_island
+- layer 301 Z 195.812 line 447313 (163.745, 16.023) -> (139.555, 0.860) entry_over_2mm chain of 64 moves through line 447376
+- layer 301 Z 195.812 line 447852 (139.555, 0.860) -> (139.555, 0.090) entry_over_2mm
+- layer 302 Z 196.463 line 448407 (139.528, 0.090) -> (111.797, 28.460) entry_over_2mm chain of 53 moves through line 448459
+- layer 302 Z 196.463 line 448463 (112.117, 28.432) -> (166.887, 23.137) entry_over_2mm chain of 119 moves through line 448581
+- layer 302 Z 196.463 line 448585 (167.207, 23.208) -> (167.207, 23.808) entry_over_2mm
+- layer 302 Z 196.463 line 448589 (167.527, 24.595) -> (112.901, 23.325) entry_over_2mm chain of 99 moves through line 448687
+- layer 302 Z 196.463 line 448861 (136.581, 1.361) -> (142.661, 1.373) entry_over_2mm
+- layer 302 Z 196.463 line 448873 (144.261, 1.483) -> (148.421, 2.669) entry_over_2mm
+- layer 302 Z 196.463 line 449039 (165.701, 19.628) -> (114.721, 18.642) different_island chain of 129 moves through line 449167
+- layer 302 Z 196.463 line 449437 (132.497, 1.490) -> (146.209, 1.490) different_island
+- layer 302 Z 196.463 line 449599 (163.504, 15.804) -> (139.528, 0.860) entry_over_2mm chain of 75 moves through line 449673
+- layer 302 Z 196.463 line 450171 (139.528, 0.860) -> (139.528, 0.090) entry_over_2mm
+- layer 303 Z 197.113 line 450752 (139.496, 0.090) -> (111.494, 30.452) entry_over_2mm chain of 61 moves through line 450812
+- layer 303 Z 197.113 line 450816 (111.814, 29.131) -> (111.814, 28.152) entry_over_2mm
+- layer 303 Z 197.113 line 450820 (112.134, 28.111) -> (166.807, 23.127) entry_over_2mm chain of 113 moves through line 450932
+- layer 303 Z 197.113 line 450936 (167.127, 23.223) -> (167.127, 23.805) entry_over_2mm
+- layer 303 Z 197.113 line 450940 (167.447, 24.587) -> (112.909, 23.071) entry_over_2mm chain of 107 moves through line 451046
+- layer 303 Z 197.113 line 451212 (120.589, 1.467) -> (135.629, 1.481) entry_over_2mm
+- layer 303 Z 197.113 line 451230 (138.189, 1.356) -> (141.069, 1.357) entry_over_2mm
+- layer 303 Z 197.113 line 451246 (143.309, 1.470) -> (148.109, 2.713) entry_over_2mm
+- layer 303 Z 197.113 line 451414 (165.069, 17.630) -> (114.412, 19.176) different_island chain of 132 moves through line 451545
+- layer 303 Z 197.113 line 451835 (131.985, 1.490) -> (146.564, 1.490) different_island
+- layer 303 Z 197.113 line 452015 (163.169, 15.476) -> (139.496, 0.860) entry_over_2mm chain of 84 moves through line 452098
+- layer 303 Z 197.113 line 452606 (139.496, 0.860) -> (139.496, 0.090) entry_over_2mm
+- layer 304 Z 197.764 line 453199 (139.464, 0.090) -> (111.508, 29.996) entry_over_2mm chain of 53 moves through line 453251
+- layer 304 Z 197.764 line 453255 (111.828, 28.689) -> (111.828, 27.741) entry_over_2mm
+- layer 304 Z 197.764 line 453259 (112.148, 27.723) -> (166.704, 23.081) entry_over_2mm chain of 124 moves through line 453382
+- layer 304 Z 197.764 line 453386 (167.024, 23.142) -> (167.024, 23.740) entry_over_2mm
+- layer 304 Z 197.764 line 453390 (167.344, 24.529) -> (112.921, 22.833) entry_over_2mm chain of 100 moves through line 453489
+- layer 304 Z 197.764 line 453655 (120.921, 1.479) -> (136.601, 1.476) entry_over_2mm
+- layer 304 Z 197.764 line 453693 (142.361, 1.357) -> (148.121, 2.890) entry_over_2mm
+- layer 304 Z 197.764 line 453863 (165.401, 19.289) -> (121.021, 1.591) different_island chain of 55 moves through line 453917
+- layer 304 Z 197.764 line 453945 (131.052, 1.490) -> (147.102, 1.490) different_island
+- layer 304 Z 197.764 line 454061 (148.845, 3.011) -> (126.457, 5.173) different_island chain of 45 moves through line 454105
+- layer 304 Z 197.764 line 454271 (120.325, 10.134) -> (158.071, 9.343) different_island chain of 75 moves through line 454345
+- layer 304 Z 197.764 line 454397 (162.633, 14.887) -> (117.506, 13.701) different_island chain of 93 moves through line 454489
+- layer 304 Z 197.764 line 454575 (113.331, 21.093) -> (139.464, 0.860) entry_over_2mm chain of 48 moves through line 454622
+- layer 304 Z 197.764 line 455146 (139.464, 0.860) -> (139.464, 0.090) entry_over_2mm
+- layer 305 Z 198.414 line 455753 (139.426, 0.090) -> (111.528, 29.477) entry_over_2mm chain of 53 moves through line 455805
+- layer 305 Z 198.414 line 455809 (111.848, 28.270) -> (111.848, 27.351) entry_over_2mm
+- layer 305 Z 198.414 line 455813 (112.168, 27.320) -> (166.607, 23.043) entry_over_2mm chain of 120 moves through line 455932
+- layer 305 Z 198.414 line 455936 (166.927, 23.139) -> (166.927, 23.709) entry_over_2mm
+- layer 305 Z 198.414 line 455940 (167.247, 24.484) -> (112.940, 22.633) entry_over_2mm chain of 101 moves through line 456040
+- layer 305 Z 198.414 line 456208 (121.260, 1.508) -> (137.900, 1.355) entry_over_2mm
+- layer 305 Z 198.414 line 456226 (140.460, 1.487) -> (148.140, 3.101) entry_over_2mm
+- layer 305 Z 198.414 line 456490 (149.345, 3.408) -> (126.907, 5.041) different_island chain of 45 moves through line 456534
+- layer 305 Z 198.414 line 456684 (120.532, 10.010) -> (157.752, 9.167) different_island chain of 73 moves through line 456756
+- layer 305 Z 198.414 line 456830 (160.637, 12.411) -> (117.721, 13.422) different_island chain of 86 moves through line 456915
+- layer 305 Z 198.414 line 456975 (115.737, 16.474) -> (139.426, 0.860) entry_over_2mm chain of 86 moves through line 457060
+- layer 305 Z 198.414 line 457568 (139.426, 0.860) -> (139.426, 0.090) entry_over_2mm
+- layer 306 Z 199.065 line 458153 (139.387, 0.090) -> (111.547, 29.023) entry_over_2mm chain of 57 moves through line 458209
+- layer 306 Z 199.065 line 458213 (111.867, 27.849) -> (111.867, 26.939) entry_over_2mm
+- layer 306 Z 199.065 line 458217 (112.187, 26.920) -> (166.515, 23.020) entry_over_2mm chain of 116 moves through line 458332
+- layer 306 Z 199.065 line 458336 (166.835, 23.119) -> (166.835, 23.679) entry_over_2mm
+- layer 306 Z 199.065 line 458340 (167.155, 24.469) -> (112.995, 22.327) entry_over_2mm chain of 108 moves through line 458447
+- layer 306 Z 199.065 line 458615 (121.635, 1.533) -> (147.875, 3.206) different_island
+- layer 306 Z 199.065 line 458879 (149.551, 3.710) -> (127.330, 4.929) different_island chain of 40 moves through line 458918
+- layer 306 Z 199.065 line 459070 (120.782, 9.846) -> (157.422, 9.015) different_island chain of 72 moves through line 459141
+- layer 306 Z 199.065 line 459213 (160.302, 12.160) -> (117.931, 13.171) different_island chain of 85 moves through line 459297
+- layer 306 Z 199.065 line 459353 (115.705, 16.506) -> (139.387, 0.860) entry_over_2mm chain of 91 moves through line 459443
+- layer 306 Z 199.065 line 459953 (139.387, 0.860) -> (139.387, 0.090) entry_over_2mm
+- layer 307 Z 199.715 line 460546 (139.344, 0.090) -> (111.568, 28.578) entry_over_2mm chain of 54 moves through line 460599
+- layer 307 Z 199.715 line 460603 (111.888, 27.432) -> (111.888, 26.548) entry_over_2mm
+- layer 307 Z 199.715 line 460607 (112.208, 26.517) -> (166.390, 22.944) entry_over_2mm chain of 133 moves through line 460739
+- layer 307 Z 199.715 line 460743 (166.710, 23.004) -> (166.710, 23.583) entry_over_2mm
+- layer 307 Z 199.715 line 460747 (167.030, 24.357) -> (113.069, 21.996) entry_over_2mm chain of 100 moves through line 460846
+- layer 307 Z 199.715 line 461020 (122.029, 1.565) -> (147.949, 3.441) different_island
+- layer 307 Z 199.715 line 461282 (149.646, 3.961) -> (127.705, 4.891) different_island chain of 45 moves through line 461326
+- layer 307 Z 199.715 line 461514 (123.368, 7.702) -> (157.102, 8.901) different_island chain of 70 moves through line 461583
+- layer 307 Z 199.715 line 461659 (160.059, 12.027) -> (118.164, 12.936) different_island chain of 97 moves through line 461755
+- layer 307 Z 199.715 line 461805 (115.723, 16.455) -> (139.344, 0.860) entry_over_2mm chain of 89 moves through line 461893
+- layer 307 Z 199.715 line 462429 (139.344, 0.860) -> (139.344, 0.090) entry_over_2mm
+- layer 308 Z 200.366 line 463042 (139.298, 0.090) -> (111.592, 28.107) entry_over_2mm chain of 54 moves through line 463095
+- layer 308 Z 200.366 line 463099 (111.912, 27.012) -> (111.912, 26.137) entry_over_2mm
+- layer 308 Z 200.366 line 463103 (112.232, 26.121) -> (166.275, 22.877) entry_over_2mm chain of 127 moves through line 463229
+- layer 308 Z 200.366 line 463233 (166.595, 22.961) -> (166.595, 23.523) entry_over_2mm
+- layer 308 Z 200.366 line 463237 (166.915, 24.279) -> (113.131, 21.615) entry_over_2mm chain of 100 moves through line 463336
+- layer 309 Z 201.016 line 465637 (139.252, 0.090) -> (111.616, 27.683) entry_over_2mm chain of 51 moves through line 465687
+- layer 309 Z 201.016 line 465691 (111.936, 26.581) -> (111.936, 25.677) entry_over_2mm
+- layer 309 Z 201.016 line 465695 (112.256, 25.730) -> (166.132, 22.764) entry_over_2mm chain of 118 moves through line 465812
+- layer 309 Z 201.016 line 465816 (166.452, 22.814) -> (166.452, 23.396) entry_over_2mm
+- layer 309 Z 201.016 line 465820 (166.772, 24.117) -> (113.172, 21.423) entry_over_2mm chain of 93 moves through line 465912
+- layer 310 Z 201.667 line 468021 (139.205, 0.090) -> (111.645, 27.318) entry_over_2mm chain of 52 moves through line 468072
+- layer 310 Z 201.667 line 468076 (111.965, 26.137) -> (111.965, 25.109) entry_over_2mm
+- layer 310 Z 201.667 line 468080 (112.285, 25.305) -> (165.992, 22.663) entry_over_2mm chain of 129 moves through line 468208
+- layer 310 Z 201.667 line 468212 (166.312, 22.704) -> (166.312, 23.287) entry_over_2mm
+- layer 310 Z 201.667 line 468216 (166.632, 23.979) -> (113.229, 21.176) entry_over_2mm chain of 96 moves through line 468311
+- layer 311 Z 202.317 line 470329 (139.161, 0.090) -> (111.708, 26.872) entry_over_2mm chain of 53 moves through line 470381
+- layer 311 Z 202.317 line 470385 (112.028, 25.742) -> (112.028, 24.824) entry_over_2mm
+- layer 311 Z 202.317 line 470389 (112.348, 24.959) -> (165.825, 22.508) entry_over_2mm chain of 127 moves through line 470515
+- layer 311 Z 202.317 line 470519 (166.145, 22.524) -> (166.145, 23.119) entry_over_2mm
+- layer 311 Z 202.317 line 470523 (166.465, 23.778) -> (113.287, 20.996) entry_over_2mm chain of 94 moves through line 470616
+- layer 312 Z 202.968 line 472587 (139.121, 0.090) -> (111.800, 26.342) entry_over_2mm chain of 55 moves through line 472641
+- layer 312 Z 202.968 line 472645 (112.120, 25.296) -> (112.120, 24.494) entry_over_2mm
+- layer 312 Z 202.968 line 472649 (112.440, 24.576) -> (165.653, 22.349) entry_over_2mm chain of 125 moves through line 472773
+- layer 312 Z 202.968 line 472777 (165.973, 22.354) -> (165.973, 22.957) entry_over_2mm
+- layer 312 Z 202.968 line 472781 (166.293, 23.570) -> (113.366, 20.753) entry_over_2mm chain of 97 moves through line 472877
+- layer 313 Z 203.618 line 474890 (139.082, 0.090) -> (111.866, 25.865) entry_over_2mm chain of 55 moves through line 474944
+- layer 313 Z 203.618 line 474948 (112.186, 24.950) -> (112.186, 24.207) entry_over_2mm
+- layer 313 Z 203.618 line 474952 (112.506, 24.263) -> (165.454, 22.137) entry_over_2mm chain of 115 moves through line 475066
+- layer 313 Z 203.618 line 475070 (165.774, 22.118) -> (165.774, 22.730) entry_over_2mm
+- layer 313 Z 203.618 line 475074 (166.094, 23.316) -> (113.451, 20.525) entry_over_2mm chain of 103 moves through line 475176
+- layer 314 Z 204.269 line 477264 (139.024, 0.090) -> (111.919, 25.558) entry_over_2mm chain of 52 moves through line 477315
+- layer 314 Z 204.269 line 477319 (112.239, 24.623) -> (112.239, 23.850) entry_over_2mm
+- layer 314 Z 204.269 line 477323 (112.559, 23.965) -> (165.257, 21.929) entry_over_2mm chain of 123 moves through line 477445
+- layer 314 Z 204.269 line 477449 (165.577, 21.923) -> (165.577, 22.519) entry_over_2mm
+- layer 314 Z 204.269 line 477453 (165.897, 23.074) -> (113.553, 20.310) entry_over_2mm chain of 97 moves through line 477549
+- layer 315 Z 204.920 line 479614 (138.969, 0.090) -> (111.986, 25.183) entry_over_2mm chain of 53 moves through line 479666
+- layer 315 Z 204.920 line 479670 (112.306, 24.304) -> (112.306, 23.527) entry_over_2mm
+- layer 315 Z 204.920 line 479674 (112.626, 23.670) -> (165.008, 21.654) entry_over_2mm chain of 113 moves through line 479786
+- layer 315 Z 204.920 line 479790 (165.328, 21.615) -> (165.328, 22.224) entry_over_2mm
+- layer 315 Z 204.920 line 479794 (165.648, 22.731) -> (113.676, 20.101) entry_over_2mm chain of 97 moves through line 479890
+- layer 316 Z 205.570 line 482129 (138.908, 0.090) -> (112.051, 24.929) entry_over_2mm chain of 53 moves through line 482181
+- layer 316 Z 205.570 line 482185 (112.371, 23.996) -> (112.371, 23.189) entry_over_2mm
+- layer 316 Z 205.570 line 482189 (112.691, 23.403) -> (164.787, 21.435) entry_over_2mm chain of 113 moves through line 482301
+- layer 316 Z 205.570 line 482305 (165.107, 21.410) -> (165.107, 21.997) entry_over_2mm
+- layer 316 Z 205.570 line 482309 (165.427, 22.490) -> (113.819, 19.846) entry_over_2mm chain of 100 moves through line 482408
+- layer 317 Z 206.221 line 484653 (138.849, 0.090) -> (112.147, 24.562) entry_over_2mm chain of 51 moves through line 484703
+- layer 317 Z 206.221 line 484707 (112.467, 23.708) -> (112.467, 22.965) entry_over_2mm
+- layer 317 Z 206.221 line 484711 (112.787, 23.095) -> (164.505, 21.141) entry_over_2mm chain of 112 moves through line 484822
+- layer 317 Z 206.221 line 484826 (164.825, 21.110) -> (164.825, 21.688) entry_over_2mm
+- layer 317 Z 206.221 line 484832 (165.465, 22.916) -> (113.957, 19.631) entry_over_2mm chain of 97 moves through line 484928
+- layer 318 Z 206.871 line 487136 (138.786, 0.090) -> (112.231, 24.315) entry_over_2mm chain of 48 moves through line 487183
+- layer 318 Z 206.871 line 487187 (112.551, 23.499) -> (112.551, 22.871) entry_over_2mm
+- layer 318 Z 206.871 line 487191 (112.871, 22.807) -> (164.175, 20.793) entry_over_2mm chain of 101 moves through line 487291
+- layer 318 Z 206.871 line 487295 (164.495, 20.719) -> (164.495, 21.303) entry_over_2mm
+- layer 318 Z 206.871 line 487301 (165.135, 22.449) -> (114.092, 19.499) entry_over_2mm chain of 95 moves through line 487395
+- layer 319 Z 207.522 line 489419 (138.718, 0.162) -> (112.357, 23.984) entry_over_2mm chain of 49 moves through line 489467
+- layer 319 Z 207.522 line 489471 (112.677, 23.197) -> (112.677, 22.632) entry_over_2mm
+- layer 319 Z 207.522 line 489475 (112.997, 22.522) -> (163.813, 20.432) entry_over_2mm chain of 106 moves through line 489580
+- layer 319 Z 207.522 line 489584 (164.133, 20.370) -> (164.133, 20.929) entry_over_2mm
+- layer 319 Z 207.522 line 489590 (164.773, 21.966) -> (114.291, 19.264) entry_over_2mm chain of 96 moves through line 489685
+- layer 320 Z 208.172 line 491646 (138.658, 0.401) -> (112.515, 23.598) entry_over_2mm chain of 45 moves through line 491690
+- layer 320 Z 208.172 line 491694 (112.835, 22.857) -> (112.835, 22.298) entry_over_2mm
+- layer 320 Z 208.172 line 491698 (113.155, 22.261) -> (163.454, 20.105) entry_over_2mm chain of 105 moves through line 491802
+- layer 320 Z 208.172 line 491806 (163.774, 20.036) -> (163.774, 20.581) entry_over_2mm
+- layer 320 Z 208.172 line 491812 (164.414, 21.585) -> (114.819, 18.378) entry_over_2mm chain of 81 moves through line 491892
+- layer 321 Z 208.823 line 493621 (138.602, 0.743) -> (112.672, 23.261) entry_over_2mm chain of 46 moves through line 493666
+- layer 321 Z 208.823 line 493672 (113.312, 21.987) -> (163.153, 19.887) entry_over_2mm chain of 108 moves through line 493779
+- layer 321 Z 208.823 line 493787 (164.113, 21.349) -> (115.037, 18.259) entry_over_2mm chain of 77 moves through line 493863
+- layer 322 Z 209.473 line 495606 (138.543, 1.154) -> (112.810, 23.040) entry_over_2mm chain of 37 moves through line 495642
+- layer 322 Z 209.473 line 495648 (113.450, 21.753) -> (162.826, 19.671) entry_over_2mm chain of 96 moves through line 495743
+- layer 322 Z 209.473 line 495751 (163.786, 21.080) -> (115.317, 18.055) entry_over_2mm chain of 70 moves through line 495820
+- layer 323 Z 210.124 line 497598 (138.478, 1.614) -> (113.023, 22.701) entry_over_2mm chain of 38 moves through line 497635
+- layer 323 Z 210.124 line 497641 (113.663, 21.508) -> (162.548, 19.543) entry_over_2mm chain of 89 moves through line 497729
+- layer 323 Z 210.124 line 497737 (163.508, 20.925) -> (115.589, 17.903) entry_over_2mm chain of 73 moves through line 497809
+- layer 324 Z 210.774 line 499556 (138.433, 2.114) -> (113.536, 21.755) entry_over_2mm chain of 34 moves through line 499589
+- layer 324 Z 210.774 line 499595 (114.176, 21.114) -> (162.196, 19.363) entry_over_2mm chain of 91 moves through line 499685
+- layer 324 Z 210.774 line 499693 (163.156, 20.656) -> (115.871, 17.814) entry_over_2mm chain of 64 moves through line 499756
+- layer 325 Z 211.425 line 501313 (138.396, 2.645) -> (113.801, 21.494) entry_over_2mm chain of 27 moves through line 501339
+- layer 325 Z 211.425 line 501345 (114.441, 20.826) -> (161.789, 19.123) entry_over_2mm chain of 91 moves through line 501435
+- layer 325 Z 211.425 line 501443 (162.749, 20.343) -> (116.214, 17.649) entry_over_2mm chain of 56 moves through line 501498
+- layer 326 Z 212.075 line 502879 (138.366, 3.201) -> (114.071, 21.288) entry_over_2mm
+- layer 326 Z 212.075 line 502885 (114.711, 20.644) -> (161.396, 18.909) entry_over_2mm chain of 86 moves through line 502970
+- layer 326 Z 212.075 line 502978 (162.356, 20.082) -> (116.559, 17.544) entry_over_2mm chain of 54 moves through line 503031
+- layer 327 Z 212.726 line 504323 (138.343, 3.779) -> (114.402, 21.003) entry_over_2mm
+- layer 327 Z 212.726 line 504329 (115.042, 20.447) -> (160.867, 18.597) entry_over_2mm chain of 83 moves through line 504411
+- layer 327 Z 212.726 line 504421 (162.147, 20.168) -> (116.930, 17.447) entry_over_2mm chain of 56 moves through line 504476
+- layer 328 Z 213.377 line 505782 (138.317, 4.375) -> (114.688, 20.892) entry_over_2mm
+- layer 328 Z 213.377 line 505788 (115.328, 20.311) -> (160.446, 18.429) entry_over_2mm chain of 80 moves through line 505867
+- layer 328 Z 213.377 line 505877 (161.726, 19.941) -> (117.401, 17.292) entry_over_2mm chain of 51 moves through line 505927
+- layer 329 Z 214.027 line 507261 (138.297, 4.989) -> (115.028, 20.719) entry_over_2mm
+- layer 329 Z 214.027 line 507267 (115.668, 20.151) -> (160.090, 18.353) entry_over_2mm chain of 83 moves through line 507349
+- layer 329 Z 214.027 line 507357 (161.050, 19.413) -> (117.939, 17.124) entry_over_2mm chain of 49 moves through line 507405
+- layer 330 Z 214.678 line 508685 (138.263, 5.616) -> (115.365, 20.619) entry_over_2mm
+- layer 330 Z 214.678 line 508691 (116.005, 19.955) -> (159.759, 18.333) entry_over_2mm chain of 78 moves through line 508768
+- layer 330 Z 214.678 line 508776 (160.719, 19.397) -> (118.600, 16.882) entry_over_2mm chain of 49 moves through line 508824
+- layer 331 Z 215.328 line 510031 (138.233, 6.255) -> (115.747, 20.489) entry_over_2mm
+- layer 331 Z 215.328 line 510039 (116.707, 19.729) -> (159.252, 18.172) entry_over_2mm chain of 75 moves through line 510113
+- layer 331 Z 215.328 line 510121 (160.212, 19.141) -> (119.398, 16.578) entry_over_2mm chain of 46 moves through line 510166
+- layer 332 Z 215.979 line 511206 (138.196, 6.906) -> (116.183, 20.380) entry_over_2mm
+- layer 332 Z 215.979 line 511214 (117.143, 19.468) -> (158.695, 18.012) entry_over_2mm chain of 81 moves through line 511294
+- layer 332 Z 215.979 line 511304 (159.975, 19.269) -> (120.237, 16.279) entry_over_2mm chain of 45 moves through line 511348
+- layer 333 Z 216.629 line 512315 (138.158, 7.568) -> (116.701, 20.213) entry_over_2mm
+- layer 333 Z 216.629 line 512325 (117.981, 19.145) -> (157.969, 17.741) entry_over_2mm chain of 77 moves through line 512401
+- layer 333 Z 216.629 line 512411 (159.249, 18.877) -> (121.458, 15.761) entry_over_2mm chain of 41 moves through line 512451
+- layer 333 Z 216.629 line 512617 (154.418, 14.595) -> (134.527, 9.242) entry_over_2mm
+- layer 334 Z 217.280 line 513404 (138.149, 8.239) -> (117.313, 19.991) entry_over_2mm
+- layer 334 Z 217.280 line 513414 (118.593, 18.692) -> (157.231, 17.511) entry_over_2mm chain of 104 moves through line 513517
+- layer 334 Z 217.280 line 513529 (158.831, 18.900) -> (122.556, 15.433) entry_over_2mm chain of 40 moves through line 513568
+- layer 334 Z 217.280 line 513702 (152.956, 14.232) -> (141.695, 9.970) entry_over_2mm
+- layer 335 Z 217.930 line 514407 (138.121, 8.918) -> (118.013, 19.765) entry_over_2mm
+- layer 335 Z 217.930 line 514417 (119.293, 18.517) -> (156.380, 17.259) entry_over_2mm chain of 89 moves through line 514505
+- layer 335 Z 217.930 line 514517 (157.980, 18.538) -> (124.153, 14.916) entry_over_2mm chain of 37 moves through line 514553
+- layer 335 Z 217.930 line 514645 (151.353, 13.929) -> (129.316, 12.136) entry_over_2mm
+- layer 336 Z 218.581 line 515232 (138.087, 9.606) -> (118.812, 19.480) entry_over_2mm
+- layer 336 Z 218.581 line 515244 (120.412, 18.197) -> (155.367, 16.975) entry_over_2mm chain of 57 moves through line 515300
+- layer 336 Z 218.581 line 515312 (156.967, 18.113) -> (125.853, 14.477) entry_over_2mm chain of 35 moves through line 515346
+- layer 336 Z 218.581 line 515364 (128.413, 13.441) -> (128.093, 13.239) entry_over_2mm
+- layer 336 Z 218.581 line 515376 (129.693, 12.507) -> (146.013, 12.276) entry_over_2mm
+- layer 336 Z 218.581 line 515400 (149.533, 13.680) -> (129.991, 12.537) entry_over_2mm
+- layer 337 Z 219.231 line 515917 (138.047, 10.300) -> (119.891, 19.029) entry_over_2mm
+- layer 337 Z 219.231 line 515929 (121.491, 17.924) -> (153.979, 16.558) entry_over_2mm chain of 55 moves through line 515983
+- layer 337 Z 219.231 line 515999 (156.219, 18.006) -> (127.848, 14.058) entry_over_2mm chain of 31 moves through line 516029
+- layer 337 Z 219.231 line 516153 (147.368, 13.454) -> (138.030, 11.070) entry_over_2mm
+- layer 337 Z 219.231 line 516361 (138.030, 11.070) -> (138.047, 10.300) entry_over_2mm
+- layer 338 Z 219.882 line 516658 (138.005, 11.001) -> (120.791, 18.820) entry_over_2mm
+- layer 338 Z 219.882 line 516674 (123.031, 17.448) -> (152.523, 16.159) entry_over_2mm chain of 81 moves through line 516754
+- layer 338 Z 219.882 line 516772 (155.083, 17.699) -> (131.008, 13.471) entry_over_2mm chain of 25 moves through line 516796
+- layer 339 Z 220.532 line 517325 (137.950, 11.708) -> (156.701, 19.400) entry_over_2mm
+- layer 339 Z 220.532 line 517329 (157.021, 19.310) -> (121.845, 18.540) entry_over_2mm chain of 41 moves through line 517369
+- layer 339 Z 220.532 line 517387 (124.405, 17.182) -> (151.092, 16.000) entry_over_2mm chain of 75 moves through line 517461
+- layer 339 Z 220.532 line 517477 (153.332, 17.174) -> (134.678, 13.244) entry_over_2mm
+- layer 340 Z 221.183 line 517938 (137.930, 12.422) -> (123.336, 18.111) entry_over_2mm
+- layer 340 Z 221.183 line 518048 (151.940, 16.978) -> (137.915, 13.192) entry_over_2mm
+- layer 341 Z 221.834 line 518417 (137.867, 13.141) -> (120.979, 19.855) entry_over_2mm
+- layer 341 Z 221.834 line 518421 (121.299, 19.939) -> (154.259, 18.893) entry_over_2mm chain of 53 moves through line 518473
+- layer 341 Z 221.834 line 518477 (154.579, 18.735) -> (124.714, 17.860) entry_over_2mm chain of 32 moves through line 518508
+- layer 341 Z 221.834 line 518571 (150.539, 16.883) -> (137.853, 13.911) entry_over_2mm
+- layer 342 Z 222.484 line 518884 (137.896, 13.867) -> (122.262, 19.568) entry_over_2mm
+- layer 342 Z 222.484 line 518888 (122.582, 19.543) -> (152.982, 18.688) entry_over_2mm chain of 45 moves through line 518932
+- layer 342 Z 222.484 line 518936 (153.302, 18.540) -> (126.601, 17.441) entry_over_2mm chain of 30 moves through line 518965
+- layer 343 Z 223.135 line 519278 (137.914, 14.597) -> (123.610, 19.259) entry_over_2mm
+- layer 343 Z 223.135 line 519282 (123.930, 19.103) -> (151.770, 18.312) entry_over_2mm chain of 32 moves through line 519313
+- layer 343 Z 223.135 line 519317 (152.090, 18.441) -> (128.699, 17.152) entry_over_2mm chain of 28 moves through line 519344
+- layer 344 Z 223.785 line 519643 (138.065, 15.334) -> (125.352, 18.910) entry_over_2mm
+- layer 344 Z 223.785 line 519649 (125.992, 18.912) -> (150.312, 18.219) entry_over_2mm chain of 50 moves through line 519698
+- layer 344 Z 223.785 line 519702 (150.632, 18.342) -> (131.616, 16.810) entry_over_2mm chain of 23 moves through line 519724
+- layer 345 Z 224.436 line 519947 (138.256, 16.077) -> (127.355, 18.571) entry_over_2mm
+- layer 345 Z 224.436 line 519981 (149.115, 18.315) -> (135.672, 16.728) entry_over_2mm
+- layer 347 Z 225.737 line 520278 (144.462, 18.224) -> (138.947, 17.577) outside_stl
