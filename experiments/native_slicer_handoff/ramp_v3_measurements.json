@@ -1,0 +1,6052 @@
+{
+  "source": "experiments/native_slicer_handoff/references/approved_ramp_v3.gcode",
+  "sha256": "3425054763c89875b60770da70ac0e2c704153c1aa58c7520adf7e8aee562afa",
+  "sha256_expected": "3425054763c89875b60770da70ac0e2c704153c1aa58c7520adf7e8aee562afa",
+  "sha256_match": true,
+  "n_lines": 35383,
+  "stl_fixture": {
+    "path": "validation/test_models/orthocad_sample_top_insole.stl",
+    "sha256": "6c67e279aa33ea15bd6ffb0c9ba8feecee907d73dfdc5eacadda24e09052df14",
+    "triangles": 74940,
+    "bounds_min_mm": [
+      -0.6896716356277466,
+      -46.34617614746094,
+      0.0
+    ],
+    "bounds_max_mm": [
+      272.4146423339844,
+      46.3486442565918,
+      25.2396297454834
+    ],
+    "span_mm": [
+      273.10430908203125,
+      92.69482421875,
+      25.2396297454834
+    ],
+    "note": "Public repo fixture. Not the private ApexCore_Single_Insole.stl. Not belt-placed."
+  },
+  "config_keys_sampled": {
+    "belt_angle": "45",
+    "default_acceleration": "8000",
+    "enable_pressure_advance": "0",
+    "filament_flow_ratio": "1.03",
+    "filament_max_volumetric_speed": "35",
+    "filament_retraction_length": "0",
+    "first_layer_flow_ratio": "1.4215",
+    "gap_fill_flow_ratio": "0.9011",
+    "gap_infill_speed": "26",
+    "infill_wall_overlap": "15%",
+    "initial_layer_print_height": "0.46",
+    "initial_layer_speed": "10",
+    "inner_wall_flow_ratio": "1.1003",
+    "inner_wall_speed": "42",
+    "layer_height": "0.46",
+    "line_width": "1",
+    "max_layer_height": "0.32",
+    "nozzle_diameter": "1",
+    "nozzle_temperature": "225",
+    "outer_wall_acceleration": "8000",
+    "outer_wall_flow_ratio": "1.0142",
+    "outer_wall_line_width": "1",
+    "outer_wall_speed": "26",
+    "pressure_advance": "0.05",
+    "print_direction": "toe_first",
+    "printer_structure": "belt",
+    "retraction_length": "0",
+    "slow_down_layer_time": "4",
+    "sparse_infill_density": "26%",
+    "sparse_infill_flow_ratio": "1.0138",
+    "sparse_infill_pattern": "gyroid",
+    "sparse_infill_speed": "26",
+    "travel_acceleration": "10000",
+    "travel_speed": "212",
+    "use_relative_e_distances": "1",
+    "wall_generator": "arachne",
+    "wall_loops": "2"
+  },
+  "measurements": {
+    "n_layers": 146,
+    "regions": {
+      "SOLID": 27,
+      "SPARSE": 119
+    },
+    "z_comment_first": 0.651,
+    "z_comment_last": 94.979,
+    "z_step": {
+      "n": 145,
+      "min": 0.6499999999999915,
+      "p50": 0.6509999999999962,
+      "p95": 0.6510000000000091,
+      "max": 0.6510000000000105,
+      "mean": 0.6505379310344828
+    },
+    "z_step_vs_sqrt2_h": {
+      "target": 0.6505382386916237,
+      "max_abs_err": 0.0005382386916322757,
+      "rounded_to_0.001": true
+    },
+    "station_first": 0.0,
+    "station_last": 84.981,
+    "thickness_first": 0.651,
+    "thickness_last": 9.998,
+    "slope_fit": {
+      "n": 144,
+      "intercept": 1.4999812864352633,
+      "slope_mm_per_mm": 0.10000043830240618,
+      "resid_max_abs": 0.0005174967885501758,
+      "model": "thickness = 1.5 + 0.1*station",
+      "model_max_abs": 0.0005000000000006111
+    },
+    "x_span": {
+      "n": 146,
+      "min": 35.99916,
+      "p50": 36.0,
+      "p95": 36.00048250000002,
+      "max": 36.00099,
+      "mean": 36.00001602739726
+    },
+    "x_center": {
+      "n": 146,
+      "min": 140.0,
+      "p50": 140.0,
+      "p95": 140.0,
+      "max": 140.0,
+      "mean": 140.0
+    },
+    "y_bottom_center": {
+      "n": 146,
+      "min": 0.09,
+      "p50": 0.09,
+      "p95": 0.09,
+      "max": 0.09,
+      "mean": 0.08999999999999998
+    },
+    "unique_y_bottom_rounded_3": [
+      0.09
+    ],
+    "formula_rel": {
+      "n": 15645,
+      "min": 6.012388378060757e-10,
+      "p50": 2.6027651618639796e-06,
+      "p95": 5.267627077308865e-06,
+      "max": 8.126155498803354e-06,
+      "mean": 2.6743364707176587e-06
+    },
+    "formula_rel_signed_max": 8.126155498803354e-06,
+    "formula_n": 15645,
+    "narrow_n": 0,
+    "narrow_examples": [],
+    "dir_el": {
+      "X": {
+        "n": 1592,
+        "min": 0.13030615942028984,
+        "p50": 0.17236657142857142,
+        "p95": 0.172378374007992,
+        "max": 0.2275080663747408,
+        "mean": 0.1709301691764662
+      },
+      "Y": {
+        "n": 1346,
+        "min": 0.11633138695619884,
+        "p50": 0.17236655187257857,
+        "p95": 0.17237968909891782,
+        "max": 0.22750472589792065,
+        "mean": 0.1711854965406676
+      },
+      "diag": {
+        "n": 12707,
+        "min": 0.11498480218958387,
+        "p50": 0.17236658134770227,
+        "p95": 0.17238135159877122,
+        "max": 0.17240873133978749,
+        "mean": 0.1720973973449656
+      }
+    },
+    "e_positive_mm": 5009.263479999944,
+    "e_net_mm": 5008.263479999944,
+    "volume_cm3": 12.048690657570464,
+    "mass_g_at_1p2": 14.458428789084557,
+    "time_s_commanded_no_accel": 910.072389439108,
+    "peak_flow": [
+      {
+        "line": 681,
+        "layer": 21,
+        "feature": "Gap infill",
+        "role": "gap",
+        "w": 1.09372,
+        "L": 0.863,
+        "e": 0.16422,
+        "v_mm_s": 60.0,
+        "q": 27.462020132951846,
+        "comment": ""
+      },
+      {
+        "line": 685,
+        "layer": 21,
+        "feature": "Gap infill",
+        "role": "gap",
+        "w": 1.09372,
+        "L": 0.863,
+        "e": 0.16422,
+        "v_mm_s": 60.0,
+        "q": 27.462020132951846,
+        "comment": ""
+      },
+      {
+        "line": 679,
+        "layer": 21,
+        "feature": "Gap infill",
+        "role": "gap",
+        "w": 1.09371,
+        "L": 16.589,
+        "e": 3.15669,
+        "v_mm_s": 60.0,
+        "q": 27.46179725096588,
+        "comment": ""
+      },
+      {
+        "line": 683,
+        "layer": 21,
+        "feature": "Gap infill",
+        "role": "gap",
+        "w": 1.09371,
+        "L": 33.178,
+        "e": 6.31338,
+        "v_mm_s": 60.0,
+        "q": 27.46179725096588,
+        "comment": ""
+      },
+      {
+        "line": 687,
+        "layer": 21,
+        "feature": "Gap infill",
+        "role": "gap",
+        "w": 1.09371,
+        "L": 16.589,
+        "e": 3.15669,
+        "v_mm_s": 60.0,
+        "q": 27.46179725096588,
+        "comment": ""
+      },
+      {
+        "line": 648,
+        "layer": 20,
+        "feature": "Gap infill",
+        "role": "gap",
+        "w": 1.0728,
+        "L": 33.242000000000004,
+        "e": 6.19263,
+        "v_mm_s": 60.0,
+        "q": 26.884701341833793,
+        "comment": ""
+      },
+      {
+        "line": 652,
+        "layer": 20,
+        "feature": "Gap infill",
+        "role": "gap",
+        "w": 1.0728,
+        "L": 16.620999999999995,
+        "e": 3.09631,
+        "v_mm_s": 60.0,
+        "q": 26.884657927805602,
+        "comment": ""
+      },
+      {
+        "line": 644,
+        "layer": 20,
+        "feature": "Gap infill",
+        "role": "gap",
+        "w": 1.0728,
+        "L": 16.62100000000001,
+        "e": 3.09631,
+        "v_mm_s": 60.0,
+        "q": 26.88465792780558,
+        "comment": ""
+      }
+    ],
+    "peak_q": 27.462020132951846,
+    "n_z_only": 146,
+    "z_only_f": [
+      600.0
+    ],
+    "z_only_all_standalone_pattern": true,
+    "z_only_first_last": [
+      {
+        "line": 43,
+        "layer": 1,
+        "z0": null,
+        "z1": 0.651,
+        "y": 0.09,
+        "x": 140.0,
+        "f": 600.0,
+        "raw_f": 600.0
+      },
+      {
+        "line": 34262,
+        "layer": 146,
+        "z0": 94.328,
+        "z1": 94.979,
+        "y": 0.09,
+        "x": 140.0,
+        "f": 600.0,
+        "raw_f": 600.0
+      }
+    ],
+    "n_travels": 1198,
+    "travel_speed_unique": [
+      200.0
+    ],
+    "n_belt_edge_travels": 1,
+    "n_outside_face_travels": 0,
+    "outside_examples": [],
+    "n_top_crossings": 1,
+    "top_cross_examples": [
+      {
+        "line": 47,
+        "layer": 1,
+        "x0": 157.54,
+        "y0": 0.09,
+        "x1": 122.46,
+        "y1": 0.09,
+        "f": 12000.0,
+        "feature": "Outer wall",
+        "comment": "belt-only return",
+        "L": 35.08,
+        "at": "collinear_top",
+        "wall_line": null
+      }
+    ],
+    "n_perimeter_crossings": 238,
+    "perimeter_cross_by_wall_and_comment": {
+      "Inner wall | gyroid interior approach": 119,
+      "Inner wall | gyroid return to belt center": 119
+    },
+    "peri_cross_examples": [
+      {
+        "line": 996,
+        "layer": 28,
+        "feature": "Sparse infill",
+        "comment": "gyroid interior approach",
+        "wall_feature": "Inner wall",
+        "wall_line": 1029,
+        "at": [
+          138.75913669064747,
+          0.8599999999999999
+        ]
+      },
+      {
+        "line": 1017,
+        "layer": 28,
+        "feature": "Sparse infill",
+        "comment": "gyroid return to belt center",
+        "wall_feature": "Inner wall",
+        "wall_line": 1021,
+        "at": [
+          145.47530935251797,
+          0.86
+        ]
+      },
+      {
+        "line": 1056,
+        "layer": 29,
+        "feature": "Sparse infill",
+        "comment": "gyroid interior approach",
+        "wall_feature": "Inner wall",
+        "wall_line": 1089,
+        "at": [
+          138.9143718592965,
+          0.8599999999999999
+        ]
+      },
+      {
+        "line": 1077,
+        "layer": 29,
+        "feature": "Sparse infill",
+        "comment": "gyroid return to belt center",
+        "wall_feature": "Inner wall",
+        "wall_line": 1081,
+        "at": [
+          145.61663316582914,
+          0.86
+        ]
+      },
+      {
+        "line": 1116,
+        "layer": 30,
+        "feature": "Sparse infill",
+        "comment": "gyroid interior approach",
+        "wall_feature": "Inner wall",
+        "wall_line": 1149,
+        "at": [
+          138.8926148409894,
+          0.86
+        ]
+      },
+      {
+        "line": 1137,
+        "layer": 30,
+        "feature": "Sparse infill",
+        "comment": "gyroid return to belt center",
+        "wall_feature": "Inner wall",
+        "wall_line": 1141,
+        "at": [
+          145.49067137809186,
+          0.86
+        ]
+      },
+      {
+        "line": 1176,
+        "layer": 31,
+        "feature": "Sparse infill",
+        "comment": "gyroid interior approach",
+        "wall_feature": "Inner wall",
+        "wall_line": 1240,
+        "at": [
+          140.46360975609755,
+          0.8599999999999999
+        ]
+      },
+      {
+        "line": 1236,
+        "layer": 31,
+        "feature": "Sparse infill",
+        "comment": "gyroid return to belt center",
+        "wall_feature": "Inner wall",
+        "wall_line": 1248,
+        "at": [
+          134.60077181208055,
+          0.8599999999999999
+        ]
+      }
+    ],
+    "n_retractions": 146,
+    "retract_e": [
+      -1.0,
+      -0.5
+    ],
+    "retract_f": [
+      1200.0,
+      1800.0
+    ],
+    "unretract_e": [
+      0.5
+    ],
+    "seam_start_dx": {
+      "n": 146,
+      "min": -3.568000000000012,
+      "p50": 0.0,
+      "p95": 2.8307499999999948,
+      "max": 3.9819999999999993,
+      "mean": 0.049349315068492654
+    },
+    "seam_closed_on_bottom_center": 6,
+    "seam_exceptions": [
+      {
+        "layer": 7,
+        "start": [
+          140.0,
+          0.661
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 8,
+        "start": [
+          140.0,
+          0.682
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 9,
+        "start": [
+          140.0,
+          0.703
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 10,
+        "start": [
+          140.0,
+          0.724
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 11,
+        "start": [
+          140.0,
+          0.745
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 12,
+        "start": [
+          140.0,
+          0.766
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 13,
+        "start": [
+          140.0,
+          0.786
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 14,
+        "start": [
+          140.0,
+          0.807
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 15,
+        "start": [
+          140.0,
+          0.828
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 16,
+        "start": [
+          140.0,
+          0.849
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 17,
+        "start": [
+          140.0,
+          0.87
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      },
+      {
+        "layer": 18,
+        "start": [
+          140.0,
+          0.891
+        ],
+        "end": [
+          140.0,
+          0.09
+        ],
+        "feature": "Gap infill",
+        "comment": true
+      }
+    ],
+    "n_seam_exceptions": 140,
+    "outer_seam_rows": [
+      {
+        "layer": 1,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 2,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 3,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 4,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 5,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 6,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 7,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 8,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 9,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 10,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 11,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 12,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 13,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 14,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 15,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 16,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 17,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 18,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 19,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 20,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 21,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 22,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 23,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 24,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 25,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 26,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 27,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 28,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 29,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 30,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 31,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 32,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 33,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 34,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 35,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 36,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 37,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 38,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 39,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 40,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 41,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 42,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 43,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 44,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 45,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 46,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 47,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 48,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 49,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 50,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 51,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 52,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 53,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 54,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 55,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 56,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 57,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 58,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 59,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 60,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 61,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 62,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 63,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 64,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 65,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 66,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 67,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 68,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 69,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 70,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 71,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 72,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 73,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 74,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 75,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 76,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 77,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 78,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 79,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 80,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 81,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 82,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 83,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 84,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 85,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 86,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 87,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 88,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 89,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 90,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 91,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 92,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 93,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 94,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 95,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 96,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 97,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 98,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 99,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 100,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 101,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 102,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 103,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 104,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 105,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 106,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 107,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 108,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 109,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 110,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 111,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 112,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 113,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 114,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 115,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 116,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 117,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 118,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 119,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 120,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 121,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 122,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 123,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 124,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 125,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 126,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 127,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 128,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 129,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 130,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 131,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 132,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 133,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 134,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 135,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 136,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 137,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 138,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 139,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 140,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 141,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 142,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 143,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 144,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 145,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      },
+      {
+        "layer": 146,
+        "outer_start": [
+          140.0,
+          0.09
+        ],
+        "outer_end": [
+          140.0,
+          0.09
+        ]
+      }
+    ],
+    "speeds_by_feature": {
+      "Outer wall": {
+        "n": 727,
+        "unique_mm_s": [
+          [
+            35.0,
+            435
+          ],
+          [
+            20.0,
+            290
+          ],
+          [
+            10.0,
+            2
+          ]
+        ]
+      },
+      "Gap infill": {
+        "n": 142,
+        "unique_mm_s": [
+          [
+            60.0,
+            140
+          ],
+          [
+            10.0,
+            2
+          ]
+        ]
+      },
+      "Sparse infill": {
+        "n": 14181,
+        "unique_mm_s": [
+          [
+            60.0,
+            14181
+          ]
+        ]
+      },
+      "Inner wall": {
+        "n": 595,
+        "unique_mm_s": [
+          [
+            35.0,
+            595
+          ]
+        ]
+      }
+    },
+    "speeds_by_role": {
+      "belt_facing_outer": {
+        "n": 292,
+        "unique_mm_s": [
+          [
+            20.0,
+            290
+          ],
+          [
+            10.0,
+            2
+          ]
+        ]
+      },
+      "side_outer": {
+        "n": 290,
+        "unique_mm_s": [
+          [
+            35.0,
+            290
+          ]
+        ]
+      },
+      "top_outer": {
+        "n": 145,
+        "unique_mm_s": [
+          [
+            35.0,
+            145
+          ]
+        ]
+      },
+      "gap": {
+        "n": 142,
+        "unique_mm_s": [
+          [
+            60.0,
+            140
+          ],
+          [
+            10.0,
+            2
+          ]
+        ]
+      },
+      "gyroid": {
+        "n": 14181,
+        "unique_mm_s": [
+          [
+            60.0,
+            14181
+          ]
+        ]
+      },
+      "inner": {
+        "n": 595,
+        "unique_mm_s": [
+          [
+            35.0,
+            595
+          ]
+        ]
+      }
+    },
+    "width_by_feature": {
+      "Outer wall": {
+        "n": 727,
+        "min": 0.78007,
+        "p50": 1.0,
+        "p95": 1.030987,
+        "max": 1.28833,
+        "mean": 0.9921618982118294
+      },
+      "Gap infill": {
+        "n": 142,
+        "min": 0.78007,
+        "p50": 0.8755,
+        "p95": 1.0727995000000001,
+        "max": 1.09372,
+        "mean": 0.8999084507042251
+      },
+      "Sparse infill": {
+        "n": 14181,
+        "min": 0.69996,
+        "p50": 1.0,
+        "p95": 1.00008,
+        "max": 1.00022,
+        "mean": 0.9987133819899866
+      },
+      "Inner wall": {
+        "n": 595,
+        "min": 0.99999,
+        "p50": 1.0,
+        "p95": 1.0,
+        "max": 1.00001,
+        "mean": 1.0
+      }
+    },
+    "first_sparse_ann": {
+      "layer": 28,
+      "z": 18.215,
+      "station": 15.196,
+      "thickness_ann": 3.02,
+      "region": "SPARSE",
+      "types": [
+        "Inner wall",
+        "Outer wall",
+        "Sparse infill"
+      ],
+      "ymin": 0.09,
+      "ymax": 3.36,
+      "y_center_span": 3.27,
+      "y_face_lo": -0.41000000000000003,
+      "y_face_hi": 3.86,
+      "x_span": 36.0,
+      "edge_w": {
+        "bottom": 1.0,
+        "top": 1.0,
+        "left": 1.0,
+        "right": 1.0
+      },
+      "z_from_Y_top": 2.3758787847867993,
+      "y_from_Z_minus_z_top": 15.189121215213202,
+      "ann_sum": 18.216
+    },
+    "last_solid_ann": {
+      "layer": 27,
+      "z": 17.565,
+      "station": 14.604,
+      "thickness_ann": 2.96,
+      "region": "SOLID",
+      "types": [
+        "Gap infill",
+        "Outer wall"
+      ],
+      "ymin": 0.09,
+      "ymax": 3.387,
+      "y_center_span": 3.297,
+      "y_face_lo": -0.35472000000000004,
+      "y_face_hi": 3.83172,
+      "x_span": 35.99944000000001,
+      "edge_w": {
+        "bottom": 0.88944,
+        "top": 0.88944,
+        "left": 0.88944,
+        "right": 0.88944
+      },
+      "z_from_Y_top": 2.3949706678788365,
+      "y_from_Z_minus_z_top": 14.519029332121164,
+      "ann_sum": 17.564
+    },
+    "first_inner": {
+      "layer": 28,
+      "z": 18.215,
+      "station": 15.196,
+      "thickness_ann": 3.02,
+      "region": "SPARSE",
+      "types": [
+        "Inner wall",
+        "Outer wall",
+        "Sparse infill"
+      ],
+      "ymin": 0.09,
+      "ymax": 3.36,
+      "y_center_span": 3.27,
+      "y_face_lo": -0.41000000000000003,
+      "y_face_hi": 3.86,
+      "x_span": 36.0,
+      "edge_w": {
+        "bottom": 1.0,
+        "top": 1.0,
+        "left": 1.0,
+        "right": 1.0
+      },
+      "z_from_Y_top": 2.3758787847867993,
+      "y_from_Z_minus_z_top": 15.189121215213202,
+      "ann_sum": 18.216
+    },
+    "first_gyroid": {
+      "layer": 28,
+      "z": 18.215,
+      "station": 15.196,
+      "thickness_ann": 3.02,
+      "region": "SPARSE",
+      "types": [
+        "Inner wall",
+        "Outer wall",
+        "Sparse infill"
+      ],
+      "ymin": 0.09,
+      "ymax": 3.36,
+      "y_center_span": 3.27,
+      "y_face_lo": -0.41000000000000003,
+      "y_face_hi": 3.86,
+      "x_span": 36.0,
+      "edge_w": {
+        "bottom": 1.0,
+        "top": 1.0,
+        "left": 1.0,
+        "right": 1.0
+      },
+      "z_from_Y_top": 2.3758787847867993,
+      "y_from_Z_minus_z_top": 15.189121215213202,
+      "ann_sum": 18.216
+    },
+    "interior_clear_last_solid": 2.40756,
+    "interior_clear_first_sparse": 2.27,
+    "y_center_span_last_solid": 3.297,
+    "y_center_span_first_sparse": 3.27,
+    "y_face_span_last_solid": 4.18644,
+    "y_face_span_first_sparse": 4.27,
+    "overlaps": {
+      "n_pairs": 476,
+      "by_side": {
+        "bottom": {
+          "n": 119,
+          "min": 0.22999999999999998,
+          "p50": 0.22999999999999998,
+          "p95": 0.22999999999999998,
+          "max": 0.22999999999999998,
+          "mean": 0.23
+        },
+        "top": {
+          "n": 119,
+          "min": 0.22999999999999865,
+          "p50": 0.23000000000000043,
+          "p95": 0.23000000000000043,
+          "max": 0.23000000000000043,
+          "mean": 0.23
+        },
+        "left": {
+          "n": 119,
+          "min": 0.22999500000000395,
+          "p50": 0.23000000000000398,
+          "p95": 0.230005000000004,
+          "max": 0.230005000000004,
+          "mean": 0.2300000840336174
+        },
+        "right": {
+          "n": 119,
+          "min": 0.22999499999998974,
+          "p50": 0.22999999999998977,
+          "p95": 0.2300049999999898,
+          "max": 0.2300049999999898,
+          "mean": 0.2300000840336032
+        }
+      },
+      "all": {
+        "n": 476,
+        "min": 0.22999499999998974,
+        "p50": 0.22999999999999998,
+        "p95": 0.23000000000000398,
+        "max": 0.230005000000004,
+        "mean": 0.23000004201680516
+      },
+      "min_example": {
+        "layer": 28,
+        "side": "right",
+        "dist": 0.7700000000000102,
+        "w_outer": 1.0,
+        "w_inner": 0.99999,
+        "overlap": 0.22999499999998974
+      },
+      "max_example": {
+        "layer": 30,
+        "side": "left",
+        "dist": 0.769999999999996,
+        "w_outer": 1.00001,
+        "w_inner": 1.0,
+        "overlap": 0.230005000000004
+      }
+    },
+    "gyroid_anchor": {
+      "endpoints": 28362,
+      "within_0.20_mm_of_inner": 0,
+      "fraction": 0.0,
+      "dist": {
+        "n": 28362,
+        "min": 0.6199999999999999,
+        "p50": 2.0700000000000003,
+        "p95": 4.491999999999999,
+        "max": 5.766,
+        "mean": 2.294356392355969
+      }
+    },
+    "gyroid_fit": {
+      "n_segments": 14181,
+      "n_midpoints_fit": 4727,
+      "segment_length_mm": {
+        "n": 14181,
+        "min": 0.1094577544078097,
+        "p50": 0.33955853692697746,
+        "p95": 0.9902908663619995,
+        "max": 1.5654737302171613,
+        "mean": 0.39831646444031565
+      },
+      "vertices_per_polyline": {
+        "n": 119,
+        "min": 8.0,
+        "p50": 122.0,
+        "p95": 228.49999999999997,
+        "max": 265.0,
+        "mean": 119.16806722689076
+      },
+      "best_zero_isosurface": {
+        "frame": "physical_x_only_phase_on_z",
+        "period_mm": 2.75,
+        "phase": 0.0,
+        "median_abs": 0.5990076033507548
+      },
+      "interpretation": "median |f| near 0 would support the candidate isosurface; values near the random-field median (about 0.4 to 0.7) do not",
+      "thickest_layer": 146,
+      "n_polylines": 119
+    },
+    "n_gyroid_segments": 14181,
+    "layer_table_ends": {
+      "first3": [
+        {
+          "layer": 1,
+          "z": 0.651,
+          "station": 0.0,
+          "thickness_ann": 0.651,
+          "region": "SOLID",
+          "types": [
+            "Outer wall"
+          ],
+          "ymin": 0.09,
+          "ymax": 0.09,
+          "y_center_span": 0.0,
+          "y_face_lo": -0.37,
+          "y_face_hi": 0.55,
+          "x_span": 36.0,
+          "edge_w": {
+            "bottom": 0.92,
+            "top": 0.92,
+            "left": null,
+            "right": null
+          },
+          "z_from_Y_top": 0.06363961030678927,
+          "y_from_Z_minus_z_top": 0.5873603896932107,
+          "ann_sum": 0.651
+        },
+        {
+          "layer": 2,
+          "z": 1.301,
+          "station": 0.0,
+          "thickness_ann": 1.301,
+          "region": "SOLID",
+          "types": [
+            "Outer wall"
+          ],
+          "ymin": 0.09,
+          "ymax": 0.895,
+          "y_center_span": 0.805,
+          "y_face_lo": -0.4275,
+          "y_face_hi": 1.4125,
+          "x_span": 36.00098000000001,
+          "edge_w": {
+            "bottom": 1.035,
+            "top": 1.035,
+            "left": 1.03498,
+            "right": 1.03498
+          },
+          "z_from_Y_top": 0.63286056916196,
+          "y_from_Z_minus_z_top": 0.018139430838040038,
+          "ann_sum": 1.301
+        },
+        {
+          "layer": 3,
+          "z": 1.952,
+          "station": 0.411,
+          "thickness_ann": 1.541,
+          "region": "SOLID",
+          "types": [
+            "Outer wall"
+          ],
+          "ymin": 0.09,
+          "ymax": 1.065,
+          "y_center_span": 0.975,
+          "y_face_lo": -0.512345,
+          "y_face_hi": 1.667345,
+          "x_span": 36.00072,
+          "edge_w": {
+            "bottom": 1.20469,
+            "top": 1.20469,
+            "left": 1.20472,
+            "right": 1.20472
+          },
+          "z_from_Y_top": 0.753068721963673,
+          "y_from_Z_minus_z_top": 0.5479312780363269,
+          "ann_sum": 1.952
+        }
+      ],
+      "around_transition": [
+        {
+          "layer": 27,
+          "z": 17.565,
+          "station": 14.604,
+          "thickness_ann": 2.96,
+          "region": "SOLID",
+          "types": [
+            "Gap infill",
+            "Outer wall"
+          ],
+          "ymin": 0.09,
+          "ymax": 3.387,
+          "y_center_span": 3.297,
+          "y_face_lo": -0.35472000000000004,
+          "y_face_hi": 3.83172,
+          "x_span": 35.99944000000001,
+          "edge_w": {
+            "bottom": 0.88944,
+            "top": 0.88944,
+            "left": 0.88944,
+            "right": 0.88944
+          },
+          "z_from_Y_top": 2.3949706678788365,
+          "y_from_Z_minus_z_top": 14.519029332121164,
+          "ann_sum": 17.564
+        },
+        {
+          "layer": 28,
+          "z": 18.215,
+          "station": 15.196,
+          "thickness_ann": 3.02,
+          "region": "SPARSE",
+          "types": [
+            "Inner wall",
+            "Outer wall",
+            "Sparse infill"
+          ],
+          "ymin": 0.09,
+          "ymax": 3.36,
+          "y_center_span": 3.27,
+          "y_face_lo": -0.41000000000000003,
+          "y_face_hi": 3.86,
+          "x_span": 36.0,
+          "edge_w": {
+            "bottom": 1.0,
+            "top": 1.0,
+            "left": 1.0,
+            "right": 1.0
+          },
+          "z_from_Y_top": 2.3758787847867993,
+          "y_from_Z_minus_z_top": 15.189121215213202,
+          "ann_sum": 18.216
+        },
+        {
+          "layer": 29,
+          "z": 18.866,
+          "station": 15.787,
+          "thickness_ann": 3.079,
+          "region": "SPARSE",
+          "types": [
+            "Inner wall",
+            "Outer wall",
+            "Sparse infill"
+          ],
+          "ymin": 0.09,
+          "ymax": 3.444,
+          "y_center_span": 3.354,
+          "y_face_lo": -0.41000000000000003,
+          "y_face_hi": 3.944,
+          "x_span": 36.0,
+          "edge_w": {
+            "bottom": 1.0,
+            "top": 1.0,
+            "left": 1.0,
+            "right": 1.0
+          },
+          "z_from_Y_top": 2.4352757544064696,
+          "y_from_Z_minus_z_top": 15.779724245593531,
+          "ann_sum": 18.866
+        }
+      ],
+      "last2": [
+        {
+          "layer": 145,
+          "z": 94.328,
+          "station": 84.389,
+          "thickness_ann": 9.939,
+          "region": "SPARSE",
+          "types": [
+            "Inner wall",
+            "Outer wall",
+            "Sparse infill"
+          ],
+          "ymin": 0.09,
+          "ymax": 13.146,
+          "y_center_span": 13.056000000000001,
+          "y_face_lo": -0.41000000000000003,
+          "y_face_hi": 13.646,
+          "x_span": 36.0,
+          "edge_w": {
+            "bottom": 1.0,
+            "top": 1.0,
+            "left": 1.0,
+            "right": 1.0
+          },
+          "z_from_Y_top": 9.295625745478354,
+          "y_from_Z_minus_z_top": 84.38237425452164,
+          "ann_sum": 94.328
+        },
+        {
+          "layer": 146,
+          "z": 94.979,
+          "station": 84.981,
+          "thickness_ann": 9.998,
+          "region": "SPARSE",
+          "types": [
+            "Custom",
+            "Inner wall",
+            "Outer wall",
+            "Sparse infill"
+          ],
+          "ymin": 0.09,
+          "ymax": 13.229,
+          "y_center_span": 13.139,
+          "y_face_lo": -0.41000000000000003,
+          "y_face_hi": 13.729,
+          "x_span": 36.0,
+          "edge_w": {
+            "bottom": 1.0,
+            "top": 1.0,
+            "left": 1.0,
+            "right": 1.0
+          },
+          "z_from_Y_top": 9.354315608316837,
+          "y_from_Z_minus_z_top": 84.97368439168316,
+          "ann_sum": 94.979
+        }
+      ]
+    },
+    "preamble": [
+      [
+        18,
+        "M201 X5000 Y5000 Z100 E5000"
+      ],
+      [
+        19,
+        "M203 X500 Y500 Z20 E60"
+      ],
+      [
+        20,
+        "M204 P10000 R1000 T10000"
+      ],
+      [
+        21,
+        "M205 X10.00 Y10.00 Z0.40 E2.50 ; sets the jerk limits, mm/sec"
+      ],
+      [
+        23,
+        "PRINT_START"
+      ],
+      [
+        24,
+        "M104 S225"
+      ],
+      [
+        25,
+        "M105"
+      ],
+      [
+        26,
+        "M109 S225"
+      ],
+      [
+        27,
+        "SET_PRESSURE_ADVANCE ADVANCE=0.05"
+      ],
+      [
+        28,
+        "M82 ;absolute extrusion mode"
+      ],
+      [
+        30,
+        "M83 ;relative extrusion mode"
+      ],
+      [
+        31,
+        "M106 S127"
+      ],
+      [
+        32,
+        "M106 P1 S63"
+      ],
+      [
+        34,
+        "M83"
+      ],
+      [
+        35,
+        "M204 S4000"
+      ]
+    ],
+    "footer_filament_time": [
+      "; filament used [mm] = 5008.26",
+      "; filament used [cm3] = 12.05",
+      "; filament used [g] = 14.46",
+      "; estimated printing time (normal mode) = 28m 29s"
+    ],
+    "min_width": 0.69996,
+    "max_width": 1.28833,
+    "q_over_35": [],
+    "n_q_over_35": 0,
+    "n_q_over_27_46": 5,
+    "series": [
+      {
+        "layer": 1,
+        "z": 0.651,
+        "station": 0.0,
+        "t": 0.651,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 0.09,
+        "xmin": 122.46,
+        "xmax": 157.54,
+        "x_span": 36.0,
+        "y_span": 0.0,
+        "y_face": 0.92,
+        "wb": 0.92,
+        "wt": 0.92,
+        "types": [
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 2,
+        "z": 1.301,
+        "station": 0.0,
+        "t": 1.301,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 0.895,
+        "xmin": 122.517,
+        "xmax": 157.483,
+        "x_span": 36.00098000000001,
+        "y_span": 0.805,
+        "y_face": 1.84,
+        "wb": 1.035,
+        "wt": 1.035,
+        "types": [
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 3,
+        "z": 1.952,
+        "station": 0.411,
+        "t": 1.541,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 1.065,
+        "xmin": 122.602,
+        "xmax": 157.398,
+        "x_span": 36.00072,
+        "y_span": 0.975,
+        "y_face": 2.1797,
+        "wb": 1.20469,
+        "wt": 1.20469,
+        "types": [
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 4,
+        "z": 2.602,
+        "station": 1.002,
+        "t": 1.6,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 1.107,
+        "xmin": 122.623,
+        "xmax": 157.377,
+        "x_span": 36.00050000000002,
+        "y_span": 1.017,
+        "y_face": 2.2635,
+        "wb": 1.24651,
+        "wt": 1.24651,
+        "types": [
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 5,
+        "z": 3.253,
+        "station": 1.593,
+        "t": 1.659,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 1.148,
+        "xmin": 122.644,
+        "xmax": 157.356,
+        "x_span": 36.00031,
+        "y_span": 1.0579999999999998,
+        "y_face": 2.3463,
+        "wb": 1.28833,
+        "wt": 1.28833,
+        "types": [
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 6,
+        "z": 3.903,
+        "station": 2.185,
+        "t": 1.718,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 1.74,
+        "xmin": 122.39,
+        "xmax": 157.61,
+        "x_span": 36.00009,
+        "y_span": 1.65,
+        "y_face": 2.4301,
+        "wb": 0.78007,
+        "wt": 0.78007,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 7,
+        "z": 4.554,
+        "station": 2.776,
+        "t": 1.778,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 1.803,
+        "xmin": 122.4,
+        "xmax": 157.6,
+        "x_span": 36.000969999999995,
+        "y_span": 1.7129999999999999,
+        "y_face": 2.514,
+        "wb": 0.80098,
+        "wt": 0.80098,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 8,
+        "z": 5.204,
+        "station": 3.368,
+        "t": 1.837,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 1.866,
+        "xmin": 122.411,
+        "xmax": 157.589,
+        "x_span": 35.99990000000001,
+        "y_span": 1.776,
+        "y_face": 2.5979,
+        "wb": 0.82189,
+        "wt": 0.82189,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 9,
+        "z": 5.855,
+        "station": 3.959,
+        "t": 1.896,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 1.928,
+        "xmin": 122.421,
+        "xmax": 157.579,
+        "x_span": 36.000789999999995,
+        "y_span": 1.8379999999999999,
+        "y_face": 2.6808,
+        "wb": 0.8428,
+        "wt": 0.8428,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 10,
+        "z": 6.505,
+        "station": 4.55,
+        "t": 1.955,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 1.991,
+        "xmin": 122.432,
+        "xmax": 157.568,
+        "x_span": 35.99971000000002,
+        "y_span": 1.901,
+        "y_face": 2.7647,
+        "wb": 0.86371,
+        "wt": 0.86371,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 11,
+        "z": 7.156,
+        "station": 5.142,
+        "t": 2.014,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.054,
+        "xmin": 122.442,
+        "xmax": 157.558,
+        "x_span": 36.00062,
+        "y_span": 1.9639999999999997,
+        "y_face": 2.8486,
+        "wb": 0.88462,
+        "wt": 0.88462,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 12,
+        "z": 7.806,
+        "station": 5.733,
+        "t": 2.073,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.117,
+        "xmin": 122.453,
+        "xmax": 157.547,
+        "x_span": 35.999520000000004,
+        "y_span": 2.027,
+        "y_face": 2.9325,
+        "wb": 0.90553,
+        "wt": 0.90553,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 13,
+        "z": 8.457,
+        "station": 6.325,
+        "t": 2.132,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.179,
+        "xmin": 122.463,
+        "xmax": 157.537,
+        "x_span": 36.00043000000001,
+        "y_span": 2.089,
+        "y_face": 3.0154,
+        "wb": 0.92644,
+        "wt": 0.92644,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 14,
+        "z": 9.108,
+        "station": 6.916,
+        "t": 2.192,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.242,
+        "xmin": 122.474,
+        "xmax": 157.526,
+        "x_span": 35.999340000000004,
+        "y_span": 2.152,
+        "y_face": 3.0994,
+        "wb": 0.94735,
+        "wt": 0.94735,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 15,
+        "z": 9.758,
+        "station": 7.507,
+        "t": 2.251,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.305,
+        "xmin": 122.484,
+        "xmax": 157.516,
+        "x_span": 36.00023999999999,
+        "y_span": 2.2150000000000003,
+        "y_face": 3.1833,
+        "wb": 0.96825,
+        "wt": 0.96825,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 16,
+        "z": 10.409,
+        "station": 8.099,
+        "t": 2.31,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.367,
+        "xmin": 122.495,
+        "xmax": 157.505,
+        "x_span": 35.99916,
+        "y_span": 2.277,
+        "y_face": 3.2662,
+        "wb": 0.98916,
+        "wt": 0.98916,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 17,
+        "z": 11.059,
+        "station": 8.69,
+        "t": 2.369,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.43,
+        "xmin": 122.505,
+        "xmax": 157.495,
+        "x_span": 36.00008000000001,
+        "y_span": 2.3400000000000003,
+        "y_face": 3.3501,
+        "wb": 1.01007,
+        "wt": 1.01007,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 18,
+        "z": 11.71,
+        "station": 9.282,
+        "t": 2.428,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.493,
+        "xmin": 122.515,
+        "xmax": 157.485,
+        "x_span": 36.00099,
+        "y_span": 2.403,
+        "y_face": 3.434,
+        "wb": 1.03098,
+        "wt": 1.03098,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 19,
+        "z": 12.36,
+        "station": 9.873,
+        "t": 2.487,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.556,
+        "xmin": 122.526,
+        "xmax": 157.474,
+        "x_span": 35.99988999999999,
+        "y_span": 2.466,
+        "y_face": 3.5179,
+        "wb": 1.05189,
+        "wt": 1.05189,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 20,
+        "z": 13.011,
+        "station": 10.464,
+        "t": 2.546,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.618,
+        "xmin": 122.536,
+        "xmax": 157.464,
+        "x_span": 36.000799999999984,
+        "y_span": 2.528,
+        "y_face": 3.6008,
+        "wb": 1.0728,
+        "wt": 1.0728,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 21,
+        "z": 13.661,
+        "station": 11.056,
+        "t": 2.606,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 2.681,
+        "xmin": 122.547,
+        "xmax": 157.453,
+        "x_span": 35.99972000000001,
+        "y_span": 2.591,
+        "y_face": 3.6847,
+        "wb": 1.09371,
+        "wt": 1.09371,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 22,
+        "z": 14.312,
+        "station": 11.647,
+        "t": 2.665,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 3.039,
+        "xmin": 122.41,
+        "xmax": 157.59,
+        "x_span": 35.999750000000006,
+        "y_span": 2.9490000000000003,
+        "y_face": 3.7688,
+        "wb": 0.81975,
+        "wt": 0.81975,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 23,
+        "z": 14.962,
+        "station": 12.239,
+        "t": 2.724,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 3.108,
+        "xmin": 122.417,
+        "xmax": 157.583,
+        "x_span": 35.99968999999999,
+        "y_span": 3.0180000000000002,
+        "y_face": 3.8517,
+        "wb": 0.83369,
+        "wt": 0.83369,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 24,
+        "z": 15.613,
+        "station": 12.83,
+        "t": 2.783,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 3.178,
+        "xmin": 122.424,
+        "xmax": 157.576,
+        "x_span": 35.99961999999999,
+        "y_span": 3.088,
+        "y_face": 3.9356,
+        "wb": 0.84762,
+        "wt": 0.84762,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 25,
+        "z": 16.263,
+        "station": 13.421,
+        "t": 2.842,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 3.248,
+        "xmin": 122.431,
+        "xmax": 157.569,
+        "x_span": 35.99955999999999,
+        "y_span": 3.1580000000000004,
+        "y_face": 4.0196,
+        "wb": 0.86156,
+        "wt": 0.86156,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 26,
+        "z": 16.914,
+        "station": 14.013,
+        "t": 2.901,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 3.318,
+        "xmin": 122.438,
+        "xmax": 157.562,
+        "x_span": 35.9995,
+        "y_span": 3.228,
+        "y_face": 4.1035,
+        "wb": 0.8755,
+        "wt": 0.8755,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 27,
+        "z": 17.565,
+        "station": 14.604,
+        "t": 2.96,
+        "region": "SOLID",
+        "ymin": 0.09,
+        "ymax": 3.387,
+        "xmin": 122.445,
+        "xmax": 157.555,
+        "x_span": 35.99944000000001,
+        "y_span": 3.297,
+        "y_face": 4.1864,
+        "wb": 0.88944,
+        "wt": 0.88944,
+        "types": [
+          "Gap infill",
+          "Outer wall"
+        ]
+      },
+      {
+        "layer": 28,
+        "z": 18.215,
+        "station": 15.196,
+        "t": 3.02,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 3.36,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 3.27,
+        "y_face": 4.27,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 29,
+        "z": 18.866,
+        "station": 15.787,
+        "t": 3.079,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 3.444,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 3.354,
+        "y_face": 4.354,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 30,
+        "z": 19.516,
+        "station": 16.378,
+        "t": 3.138,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 3.528,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.00000999999999,
+        "y_span": 3.438,
+        "y_face": 4.438,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 31,
+        "z": 20.167,
+        "station": 16.97,
+        "t": 3.197,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 3.611,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 3.5210000000000004,
+        "y_face": 4.521,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 32,
+        "z": 20.817,
+        "station": 17.561,
+        "t": 3.256,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 3.695,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 3.605,
+        "y_face": 4.605,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 33,
+        "z": 21.468,
+        "station": 18.153,
+        "t": 3.315,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 3.778,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 3.688,
+        "y_face": 4.688,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 34,
+        "z": 22.118,
+        "station": 18.744,
+        "t": 3.374,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 3.862,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 3.7720000000000002,
+        "y_face": 4.772,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 35,
+        "z": 22.769,
+        "station": 19.335,
+        "t": 3.434,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 3.946,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.00000999999999,
+        "y_span": 3.8560000000000003,
+        "y_face": 4.856,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 36,
+        "z": 23.419,
+        "station": 19.927,
+        "t": 3.493,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.029,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 3.939,
+        "y_face": 4.939,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 37,
+        "z": 24.07,
+        "station": 20.518,
+        "t": 3.552,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.113,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 4.023000000000001,
+        "y_face": 5.023,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 38,
+        "z": 24.72,
+        "station": 21.11,
+        "t": 3.611,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.197,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 4.107,
+        "y_face": 5.107,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 39,
+        "z": 25.371,
+        "station": 21.701,
+        "t": 3.67,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.28,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 4.19,
+        "y_face": 5.19,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 40,
+        "z": 26.022,
+        "station": 22.292,
+        "t": 3.729,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.364,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 35.99999000000001,
+        "y_span": 4.274,
+        "y_face": 5.274,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 41,
+        "z": 26.672,
+        "station": 22.884,
+        "t": 3.788,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.448,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 4.3580000000000005,
+        "y_face": 5.358,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 42,
+        "z": 27.323,
+        "station": 23.475,
+        "t": 3.848,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.531,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 4.441,
+        "y_face": 5.441,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 43,
+        "z": 27.973,
+        "station": 24.066,
+        "t": 3.907,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.615,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 4.525,
+        "y_face": 5.525,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 44,
+        "z": 28.624,
+        "station": 24.658,
+        "t": 3.966,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.698,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.00000999999999,
+        "y_span": 4.6080000000000005,
+        "y_face": 5.608,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 45,
+        "z": 29.274,
+        "station": 25.249,
+        "t": 4.025,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.782,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 4.692,
+        "y_face": 5.692,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 46,
+        "z": 29.925,
+        "station": 25.841,
+        "t": 4.084,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.866,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 4.776,
+        "y_face": 5.776,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 47,
+        "z": 30.575,
+        "station": 26.432,
+        "t": 4.143,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 4.949,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 4.859,
+        "y_face": 5.859,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 48,
+        "z": 31.226,
+        "station": 27.023,
+        "t": 4.202,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.033,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 4.9430000000000005,
+        "y_face": 5.943,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 49,
+        "z": 31.876,
+        "station": 27.615,
+        "t": 4.261,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.117,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.027,
+        "y_face": 6.027,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 50,
+        "z": 32.527,
+        "station": 28.206,
+        "t": 4.321,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.2,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.11,
+        "y_face": 6.11,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 51,
+        "z": 33.177,
+        "station": 28.798,
+        "t": 4.38,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.284,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.194,
+        "y_face": 6.194,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 52,
+        "z": 33.828,
+        "station": 29.389,
+        "t": 4.439,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.368,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.2780000000000005,
+        "y_face": 6.278,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 53,
+        "z": 34.479,
+        "station": 29.98,
+        "t": 4.498,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.451,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.361,
+        "y_face": 6.361,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 54,
+        "z": 35.129,
+        "station": 30.572,
+        "t": 4.557,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.535,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.445,
+        "y_face": 6.445,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 55,
+        "z": 35.78,
+        "station": 31.163,
+        "t": 4.616,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.618,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.5280000000000005,
+        "y_face": 6.528,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 56,
+        "z": 36.43,
+        "station": 31.755,
+        "t": 4.675,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.702,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.612,
+        "y_face": 6.612,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 57,
+        "z": 37.081,
+        "station": 32.346,
+        "t": 4.735,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.786,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.696,
+        "y_face": 6.696,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 58,
+        "z": 37.731,
+        "station": 32.937,
+        "t": 4.794,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.869,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.779,
+        "y_face": 6.779,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 59,
+        "z": 38.382,
+        "station": 33.529,
+        "t": 4.853,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 5.953,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.863,
+        "y_face": 6.863,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 60,
+        "z": 39.032,
+        "station": 34.12,
+        "t": 4.912,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.037,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 5.947,
+        "y_face": 6.947,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 61,
+        "z": 39.683,
+        "station": 34.712,
+        "t": 4.971,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.12,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.03,
+        "y_face": 7.03,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 62,
+        "z": 40.333,
+        "station": 35.303,
+        "t": 5.03,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.204,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.114,
+        "y_face": 7.114,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 63,
+        "z": 40.984,
+        "station": 35.894,
+        "t": 5.089,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.288,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.198,
+        "y_face": 7.198,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 64,
+        "z": 41.634,
+        "station": 36.486,
+        "t": 5.149,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.371,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.281000000000001,
+        "y_face": 7.281,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 65,
+        "z": 42.285,
+        "station": 37.077,
+        "t": 5.208,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.455,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.365,
+        "y_face": 7.365,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 66,
+        "z": 42.936,
+        "station": 37.669,
+        "t": 5.267,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.538,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.448,
+        "y_face": 7.448,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 67,
+        "z": 43.586,
+        "station": 38.26,
+        "t": 5.326,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.622,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.532,
+        "y_face": 7.532,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 68,
+        "z": 44.237,
+        "station": 38.851,
+        "t": 5.385,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.706,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.6160000000000005,
+        "y_face": 7.616,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 69,
+        "z": 44.887,
+        "station": 39.443,
+        "t": 5.444,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.789,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.699,
+        "y_face": 7.699,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 70,
+        "z": 45.538,
+        "station": 40.034,
+        "t": 5.503,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.873,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.783,
+        "y_face": 7.783,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 71,
+        "z": 46.188,
+        "station": 40.626,
+        "t": 5.563,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 6.957,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.867,
+        "y_face": 7.867,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 72,
+        "z": 46.839,
+        "station": 41.217,
+        "t": 5.622,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.04,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 6.95,
+        "y_face": 7.95,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 73,
+        "z": 47.489,
+        "station": 41.808,
+        "t": 5.681,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.124,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.034,
+        "y_face": 8.034,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 74,
+        "z": 48.14,
+        "station": 42.4,
+        "t": 5.74,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.208,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.118,
+        "y_face": 8.118,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 75,
+        "z": 48.79,
+        "station": 42.991,
+        "t": 5.799,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.291,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.2010000000000005,
+        "y_face": 8.201,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 76,
+        "z": 49.441,
+        "station": 43.583,
+        "t": 5.858,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.375,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.285,
+        "y_face": 8.285,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 77,
+        "z": 50.091,
+        "station": 44.174,
+        "t": 5.917,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.458,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.368,
+        "y_face": 8.368,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 78,
+        "z": 50.742,
+        "station": 44.765,
+        "t": 5.977,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.542,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.452,
+        "y_face": 8.452,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 79,
+        "z": 51.393,
+        "station": 45.357,
+        "t": 6.036,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.626,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.5360000000000005,
+        "y_face": 8.536,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 80,
+        "z": 52.043,
+        "station": 45.948,
+        "t": 6.095,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.709,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.619,
+        "y_face": 8.619,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 81,
+        "z": 52.694,
+        "station": 46.54,
+        "t": 6.154,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.793,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.703,
+        "y_face": 8.703,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 82,
+        "z": 53.344,
+        "station": 47.131,
+        "t": 6.213,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.877,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.787,
+        "y_face": 8.787,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 83,
+        "z": 53.995,
+        "station": 47.722,
+        "t": 6.272,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 7.96,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.87,
+        "y_face": 8.87,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 84,
+        "z": 54.645,
+        "station": 48.314,
+        "t": 6.331,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.044,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 7.954000000000001,
+        "y_face": 8.954,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 85,
+        "z": 55.296,
+        "station": 48.905,
+        "t": 6.391,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.128,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.038,
+        "y_face": 9.038,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 86,
+        "z": 55.946,
+        "station": 49.497,
+        "t": 6.45,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.211,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.121,
+        "y_face": 9.121,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 87,
+        "z": 56.597,
+        "station": 50.088,
+        "t": 6.509,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.295,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.205,
+        "y_face": 9.205,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 88,
+        "z": 57.247,
+        "station": 50.679,
+        "t": 6.568,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.378,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.288,
+        "y_face": 9.288,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 89,
+        "z": 57.898,
+        "station": 51.271,
+        "t": 6.627,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.462,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.372,
+        "y_face": 9.372,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 90,
+        "z": 58.548,
+        "station": 51.862,
+        "t": 6.686,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.546,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.456,
+        "y_face": 9.456,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 91,
+        "z": 59.199,
+        "station": 52.454,
+        "t": 6.745,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.629,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.539,
+        "y_face": 9.539,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 92,
+        "z": 59.85,
+        "station": 53.045,
+        "t": 6.805,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.713,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.623,
+        "y_face": 9.623,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 93,
+        "z": 60.5,
+        "station": 53.636,
+        "t": 6.864,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.797,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.707,
+        "y_face": 9.707,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 94,
+        "z": 61.151,
+        "station": 54.228,
+        "t": 6.923,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.88,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.790000000000001,
+        "y_face": 9.79,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 95,
+        "z": 61.801,
+        "station": 54.819,
+        "t": 6.982,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 8.964,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.874,
+        "y_face": 9.874,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 96,
+        "z": 62.452,
+        "station": 55.411,
+        "t": 7.041,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.048,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 8.958,
+        "y_face": 9.958,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 97,
+        "z": 63.102,
+        "station": 56.002,
+        "t": 7.1,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.131,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.041,
+        "y_face": 10.041,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 98,
+        "z": 63.753,
+        "station": 56.593,
+        "t": 7.159,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.215,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.125,
+        "y_face": 10.125,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 99,
+        "z": 64.403,
+        "station": 57.185,
+        "t": 7.218,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.298,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.208,
+        "y_face": 10.208,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 100,
+        "z": 65.054,
+        "station": 57.776,
+        "t": 7.278,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.382,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.292,
+        "y_face": 10.292,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 101,
+        "z": 65.704,
+        "station": 58.368,
+        "t": 7.337,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.466,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.376,
+        "y_face": 10.376,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 102,
+        "z": 66.355,
+        "station": 58.959,
+        "t": 7.396,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.549,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.459,
+        "y_face": 10.459,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 103,
+        "z": 67.005,
+        "station": 59.55,
+        "t": 7.455,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.633,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.543,
+        "y_face": 10.543,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 104,
+        "z": 67.656,
+        "station": 60.142,
+        "t": 7.514,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.717,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.627,
+        "y_face": 10.627,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 105,
+        "z": 68.307,
+        "station": 60.733,
+        "t": 7.573,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.8,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.71,
+        "y_face": 10.71,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 106,
+        "z": 68.957,
+        "station": 61.325,
+        "t": 7.632,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.884,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.794,
+        "y_face": 10.794,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 107,
+        "z": 69.608,
+        "station": 61.916,
+        "t": 7.692,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 9.968,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.878,
+        "y_face": 10.878,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 108,
+        "z": 70.258,
+        "station": 62.507,
+        "t": 7.751,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.051,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 9.961,
+        "y_face": 10.961,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 109,
+        "z": 70.909,
+        "station": 63.099,
+        "t": 7.81,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.135,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.045,
+        "y_face": 11.045,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 110,
+        "z": 71.559,
+        "station": 63.69,
+        "t": 7.869,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.218,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.128,
+        "y_face": 11.128,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 111,
+        "z": 72.21,
+        "station": 64.282,
+        "t": 7.928,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.302,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.212,
+        "y_face": 11.212,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 112,
+        "z": 72.86,
+        "station": 64.873,
+        "t": 7.987,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.386,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.296,
+        "y_face": 11.296,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 113,
+        "z": 73.511,
+        "station": 65.464,
+        "t": 8.046,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.469,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.379,
+        "y_face": 11.379,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 114,
+        "z": 74.161,
+        "station": 66.056,
+        "t": 8.106,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.553,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.463000000000001,
+        "y_face": 11.463,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 115,
+        "z": 74.812,
+        "station": 66.647,
+        "t": 8.165,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.637,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.547,
+        "y_face": 11.547,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 116,
+        "z": 75.462,
+        "station": 67.239,
+        "t": 8.224,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.72,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.63,
+        "y_face": 11.63,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 117,
+        "z": 76.113,
+        "station": 67.83,
+        "t": 8.283,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.804,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.714,
+        "y_face": 11.714,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 118,
+        "z": 76.764,
+        "station": 68.421,
+        "t": 8.342,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.888,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.798,
+        "y_face": 11.798,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 119,
+        "z": 77.414,
+        "station": 69.013,
+        "t": 8.401,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 10.971,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.881,
+        "y_face": 11.881,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 120,
+        "z": 78.065,
+        "station": 69.604,
+        "t": 8.46,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.055,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 10.965,
+        "y_face": 11.965,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 121,
+        "z": 78.715,
+        "station": 70.196,
+        "t": 8.52,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.138,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.048,
+        "y_face": 12.048,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 122,
+        "z": 79.366,
+        "station": 70.787,
+        "t": 8.579,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.222,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.132,
+        "y_face": 12.132,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 123,
+        "z": 80.016,
+        "station": 71.378,
+        "t": 8.638,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.306,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.216,
+        "y_face": 12.216,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 124,
+        "z": 80.667,
+        "station": 71.97,
+        "t": 8.697,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.389,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.299,
+        "y_face": 12.299,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 125,
+        "z": 81.317,
+        "station": 72.561,
+        "t": 8.756,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.473,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.383000000000001,
+        "y_face": 12.383,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 126,
+        "z": 81.968,
+        "station": 73.153,
+        "t": 8.815,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.557,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.467,
+        "y_face": 12.467,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 127,
+        "z": 82.618,
+        "station": 73.744,
+        "t": 8.874,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.64,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.55,
+        "y_face": 12.55,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 128,
+        "z": 83.269,
+        "station": 74.335,
+        "t": 8.934,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.724,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.634,
+        "y_face": 12.634,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 129,
+        "z": 83.919,
+        "station": 74.927,
+        "t": 8.993,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.808,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.718,
+        "y_face": 12.718,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 130,
+        "z": 84.57,
+        "station": 75.518,
+        "t": 9.052,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.891,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.801,
+        "y_face": 12.801,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 131,
+        "z": 85.221,
+        "station": 76.11,
+        "t": 9.111,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 11.975,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.885,
+        "y_face": 12.885,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 132,
+        "z": 85.871,
+        "station": 76.701,
+        "t": 9.17,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.058,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 11.968,
+        "y_face": 12.968,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 133,
+        "z": 86.522,
+        "station": 77.292,
+        "t": 9.229,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.142,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.052,
+        "y_face": 13.052,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 134,
+        "z": 87.172,
+        "station": 77.884,
+        "t": 9.288,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.226,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.136000000000001,
+        "y_face": 13.136,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 135,
+        "z": 87.823,
+        "station": 78.475,
+        "t": 9.348,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.309,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.219,
+        "y_face": 13.219,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 136,
+        "z": 88.473,
+        "station": 79.067,
+        "t": 9.407,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.393,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.303,
+        "y_face": 13.303,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 137,
+        "z": 89.124,
+        "station": 79.658,
+        "t": 9.466,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.477,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.387,
+        "y_face": 13.387,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 138,
+        "z": 89.774,
+        "station": 80.249,
+        "t": 9.525,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.56,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.47,
+        "y_face": 13.47,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 139,
+        "z": 90.425,
+        "station": 80.841,
+        "t": 9.584,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.644,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.554,
+        "y_face": 13.554,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 140,
+        "z": 91.075,
+        "station": 81.432,
+        "t": 9.643,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.728,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.638,
+        "y_face": 13.638,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 141,
+        "z": 91.726,
+        "station": 82.024,
+        "t": 9.702,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.811,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.721,
+        "y_face": 13.721,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 142,
+        "z": 92.376,
+        "station": 82.615,
+        "t": 9.761,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.895,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.805,
+        "y_face": 13.805,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 143,
+        "z": 93.027,
+        "station": 83.206,
+        "t": 9.821,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 12.978,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.888,
+        "y_face": 13.888,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 144,
+        "z": 93.678,
+        "station": 83.798,
+        "t": 9.88,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 13.062,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 12.972,
+        "y_face": 13.972,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 145,
+        "z": 94.328,
+        "station": 84.389,
+        "t": 9.939,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 13.146,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 13.056000000000001,
+        "y_face": 14.056,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      },
+      {
+        "layer": 146,
+        "z": 94.979,
+        "station": 84.981,
+        "t": 9.998,
+        "region": "SPARSE",
+        "ymin": 0.09,
+        "ymax": 13.229,
+        "xmin": 122.5,
+        "xmax": 157.5,
+        "x_span": 36.0,
+        "y_span": 13.139,
+        "y_face": 14.139,
+        "wb": 1.0,
+        "wt": 1.0,
+        "types": [
+          "Custom",
+          "Inner wall",
+          "Outer wall",
+          "Sparse infill"
+        ]
+      }
+    ],
+    "corrections": {
+      "outer_face_span_over_sqrt2_minus_annotated_thickness": {
+        "n": 146,
+        "min": -0.0007775002644763163,
+        "p50": -1.66221793067578e-05,
+        "p95": 0.0005353086360725956,
+        "max": 0.0007546109807687884,
+        "mean": -1.5982116184611022e-05
+      },
+      "nominal_bottom_face_Y": {
+        "n": 146,
+        "min": -0.554165,
+        "p50": -0.41000000000000003,
+        "p95": -0.34104874999999996,
+        "max": -0.30003500000000005,
+        "mean": -0.40593267123287685
+      },
+      "z_comment_minus_round_i_times_sqrt2_h": {
+        "n": 146,
+        "min": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0,
+        "mean": 0.0
+      },
+      "layer_classes": {
+        "single_toe_bead": 1,
+        "single_outer_loop": 4,
+        "solid_gap_plus_outer": 22,
+        "gyroid_two_walls": 119
+      },
+      "outer_seam_layers": 146,
+      "outer_seam_misses_x140_y0_090": [],
+      "travel_recount_note": "perimeter_cross_by_wall_and_comment is the proper-intersection count. It contains only Inner wall gyroid approach and return. n_top_crossings counts the layer-1 belt-line retrace, which is collinear with the only bead on that layer and is not a top-surface crossing."
+    }
+  },
+  "gates": {
+    "cli_as_shipped": {
+      "slicer_detected": "unknown",
+      "results": [
+        {
+          "status": "OK",
+          "rule": "SLICER-SKIP",
+          "message": "Slicer detected: 'unknown' \u2014 OBP belt checks apply to OrcaSlicer only. Passing without checks."
+        }
+      ],
+      "exit_meaning": "PASS"
+    },
+    "rules_forced": {
+      "note": "slicer forced to orcaslicer so the R rules actually run; the CLI does not do this",
+      "z_only_counted_by_R3": 145,
+      "z_only_first": [
+        [
+          59,
+          "G1 Z1.301 F600"
+        ],
+        [
+          81,
+          "G1 Z1.952 F600"
+        ]
+      ],
+      "z_only_last": [
+        34262,
+        "G1 Z94.979 F600"
+      ],
+      "first_layer_y_min": 0.09,
+      "first_layer_y_max": 0.09,
+      "gantry_violations": 0,
+      "unknown_pos_model_moves": 0,
+      "model_layers": 146,
+      "results": [
+        {
+          "status": "OK",
+          "rule": "R1-Z-CONST",
+          "message": "Z constant within every layer"
+        },
+        {
+          "status": "OK",
+          "rule": "R2-NO-NEG-Z",
+          "message": "No negative Z values"
+        },
+        {
+          "status": "FAIL",
+          "rule": "R3-NO-Z-ONLY",
+          "message": "145 Z-only moves (belt advances without nozzle). First at line 59: G1 Z1.301 F600. This caused the v7 crash \u2014 use combined XYZ for layer change."
+        },
+        {
+          "status": "OK",
+          "rule": "R4-Z-ONCE",
+          "message": "Z appears \u22643\u00d7 per layer (travel_with_z=0, layers=146)"
+        },
+        {
+          "status": "OK",
+          "rule": "R5-EXT-NO-Z",
+          "message": "All 15645 extrusion moves are XY-only"
+        },
+        {
+          "status": "OK",
+          "rule": "R6-Y-HOPS",
+          "message": "Heuristic: 427 Y-lifts / 145 retracts (gantry lifts; not a machine interlock)"
+        },
+        {
+          "status": "OK",
+          "rule": "R7-1ST-Y",
+          "message": "First layer Y range [0.090, 0.090]mm"
+        },
+        {
+          "status": "WARN",
+          "rule": "R8-Z-STEP",
+          "message": "Avg Z step=0.651mm (expected ~0.283mm). Check layer height and cos(45\u00b0) scaling."
+        },
+        {
+          "status": "OK",
+          "rule": "R9-Z-MONO",
+          "message": "Z monotonically increasing between layers"
+        },
+        {
+          "status": "OK",
+          "rule": "R11-GANTRY",
+          "message": "Known machine gantry Y \u2265 -0.05mm on model moves (emitted Y is Y_mach, not virtual Y)"
+        }
+      ]
+    },
+    "check_gcode": {
+      "status": "PASS",
+      "message": "check_gcode ok (CONFIG toe_first and slow_down_layer_time)"
+    }
+  },
+  "runtime_probe": {
+    "numpy_gyroid_450_layers_s": 0.2934375969998655,
+    "numpy_grid": [
+      320,
+      80
+    ],
+    "shapely_rect_offset_450_s": 0.01301682600001186,
+    "shapely_400vert_offset_50_s": 0.010914582999930644,
+    "shapely_400vert_per_layer_ms": 0.21829165999861289,
+    "shapely_version": "2.1.2",
+    "python_loop_8000_segments_s": 0.002977528999963397,
+    "loop_checksum": 4180.973672691628
+  },
+  "private_inputs_absent": [
+    "VertexSlice_ApexCore_Gyroid_Ramp_v3_CuraSpeeds.gcode",
+    "ApexCore_Single_Insole.stl",
+    "ApexCore_Single_Insole_Gyroid_Test.gcode",
+    "cura_reference_1mm.gcode",
+    "VertexSlice_ApexCore_Gyroid_1p5_to_10mm_Ramp_v2.gcode"
+  ]
+}

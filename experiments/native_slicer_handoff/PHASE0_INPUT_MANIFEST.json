@@ -1,0 +1,56 @@
+{
+  "phase": 0,
+  "purpose": "Checksum record for the Phase 0 read. Extracted files were written only under /tmp and are not part of this commit.",
+  "extraction": {
+    "command": "python3 experiments/native_slicer_handoff/extract_references.py --output /tmp/vertexslice-native-references",
+    "archive_sha256": "b8197b1952c57e4f31e0096bc7eb652e0c3b04faa7993c4d693d812dd4f54dc1",
+    "script_result": "Verified archive and all five reference artifacts",
+    "base_commit": "e4e5776c03046707ebe244f60ee11221abad12d2"
+  },
+  "repository_copies": [
+    {
+      "name": "VertexSlice_ApexCore_Gyroid_Ramp_v3_CuraSpeeds.gcode",
+      "sha256": "7e2c14fab60ffc1e4c8213fa89a2fee3f204ea7ba14da446c7137cf452b4bbf9",
+      "matches_REFERENCES_md": true,
+      "original_sha256_provenance_only": "5ded7340959c5307434880d9d504e5c1b1413803c53ecba9779e502d3777c3ab"
+    },
+    {
+      "name": "ApexCore_Single_Insole.stl",
+      "sha256": "8eabb8d5e04835d4ee9ee291d4d4c88ada71ab92ea1e8be7fe9c6dd875318649",
+      "matches_REFERENCES_md": true,
+      "byte_identical_to_original": true
+    },
+    {
+      "name": "ApexCore_Single_Insole_Gyroid_Test.gcode",
+      "sha256": "59885df7853a3995e254f243434e7d2b012e1a86b6773693e53b0651e23bd508",
+      "matches_REFERENCES_md": true,
+      "byte_identical_to_original": true,
+      "physically_approved": false
+    },
+    {
+      "name": "cura_reference_1mm.gcode",
+      "sha256": "3e544589242dc280d17a3b1ec71a09b23a926a7f3f24d0f4beb521c1effdc59a",
+      "matches_REFERENCES_md": true,
+      "original_sha256_provenance_only": "e54731ff1e428a280835085348be894ae9bafb1eebcd2bed17c4b3eca44de0c9"
+    },
+    {
+      "name": "VertexSlice_ApexCore_Gyroid_1p5_to_10mm_Ramp_v2.gcode",
+      "sha256": "95994d1a6dcfba9ea480e8d2d813bf9535f1f27a55c37e0782ad938d057aab15",
+      "matches_REFERENCES_md": true,
+      "original_sha256_provenance_only": "33292f15729b1c07b9ae308da60c6b1a5bbb5b45d87d1ad68aacee821435c801"
+    }
+  ],
+  "public_ramp_motion_copy": {
+    "path": "experiments/native_slicer_handoff/references/approved_ramp_v3.gcode",
+    "sha256": "3425054763c89875b60770da70ac0e2c704153c1aa58c7520adf7e8aee562afa",
+    "executable_commands_identical_to_extracted_v3": true,
+    "executable_command_count": 17605,
+    "full_text_lines_differing": 1
+  },
+  "not_committed": [
+    "/tmp/vertexslice-native-references/",
+    "/tmp/vertexslice-phase0-rewrite/",
+    "/tmp/vertexslice-phase0-summary.json"
+  ],
+  "architecture_commit_read": "97f117af1c48e94cf9403e0ee113abe0391ceed0"
+}
