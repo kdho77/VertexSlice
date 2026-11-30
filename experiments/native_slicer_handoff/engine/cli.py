@@ -186,7 +186,15 @@ def main(argv=None) -> int:
     ramp = sub.add_parser("write-ramp", help="write the analytic ramp STL")
     ramp.add_argument("--stl", required=True)
 
+    rewrite = sub.add_parser("rewrite", help="repair travel in the printed ApexCore file")
+    rewrite.add_argument("--stl", required=True)
+    rewrite.add_argument("--source", required=True)
+    rewrite.add_argument("--gcode", required=True)
+    rewrite.add_argument("--report", required=True)
+
     sl = sub.add_parser("slice", help="slice an STL to candidate G-code")
+    sl.add_argument("--frame", choices=("part", "apexcore"), default="part",
+                    help="part uses Y along the belt; apexcore seats the transverse STL Y axis across the belt")
     sl.add_argument("--stl", required=True)
     sl.add_argument("--gcode", required=True)
     sl.add_argument("--report", help="JSON clearance report")
@@ -211,6 +219,49 @@ def main(argv=None) -> int:
         return 0
 
     triangles = read_stl(Path(args.stl))
+    if args.cmd == "rewrite":
+        from rewrite_travels import rewrite_text, UnreachableTravels
+        src, target = Path(args.source), Path(args.gcode)
+        if src.resolve() == target.resolve():
+            parser.error("choose a separate output file for the rewrite")
+        try:
+            text, report = rewrite_text(src.read_text(), triangles)
+        except UnreachableTravels as exc:
+            Path(args.report).write_text(json.dumps(exc.report, indent=2) + "\n")
+            print(exc, file=sys.stderr)
+            return 2
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        report["sha256"] = hashlib.sha256(text.encode()).hexdigest()
+        Path(args.report).write_text(json.dumps(report, indent=2) + "\n")
+        return 0
+    if args.frame == "apexcore":
+        from polygon_plan import sections as anatomical_sections, plan
+        from gcode import emit_plans
+        plans = []
+        failures = []
+        for index, z, polygon in anatomical_sections(triangles):
+            try:
+                plans.append(plan(index, z, polygon, ramp_flow=not args.no_ramp_ceiling))
+            except ValueError as exc:
+                failures.append({"layer": index, "reason": str(exc)})
+        result = {"layers": len(plans) + len(failures), "planned_layers": len(plans),
+                  "rejected_layers": failures}
+        if failures or not plans:
+            if args.report:
+                Path(args.report).write_text(json.dumps(result, indent=2) + "\n")
+            print(json.dumps(result))
+            return 2
+        text, report = emit_plans(plans, ramp_flow=not args.no_ramp_ceiling, rejected_narrow=[])
+        result.update(sha256=hashlib.sha256(text.encode()).hexdigest(),
+                      peak_flow_mm3_s=report["peak_flow_mm3_s"], extrusions=report["extrusions"])
+        path = Path(args.gcode)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        if args.report:
+            Path(args.report).write_text(json.dumps(result, indent=2) + "\n")
+        print(json.dumps(result))
+        return 0
     sections = slice_mesh(triangles)
     text, report = build_gcode(sections, ramp_flow=not args.no_ramp_ceiling)
     gcode_path = Path(args.gcode)

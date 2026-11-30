@@ -803,7 +803,7 @@ def slice_belt_loops(triangles: np.ndarray, machine_z: float, xmz_max: float, or
     vb = rolled[:, :, 0] - rolled[:, :, 2]
     denom = va - vb
     param = np.divide(va - level, denom, out=np.zeros_like(va), where=np.abs(denom) > 1e-12)
-    ok = ((va - level) * (vb - level) < 0.0) & (param >= 0.0) & (param <= 1.0)
+    ok = ((va <= level) != (vb <= level)) & (param >= 0.0) & (param <= 1.0)
     ii, ee = np.where(ok)
     if len(ii) == 0:
         return []
@@ -837,6 +837,8 @@ def _chain_loops(starts, ends, tol: float = 1e-4):
         xy.setdefault(kb, b)
         adj[ka].append(kb)
         adj[kb].append(ka)
+    if any(len(set(neighbors)) != 2 for neighbors in adj.values()):
+        raise ValueError("open or branching STL intersection")
     used = set()
     loops = []
     for start in list(adj):

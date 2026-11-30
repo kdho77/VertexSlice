@@ -185,7 +185,7 @@ PERIOD_SCALE = 1.0
 LEVEL = 0.0
 
 
-def gyroid_chains(rect, machine_z, step=0.25, k=None, level=None):
+def gyroid_chains(rect, machine_z, step=0.25, k=None, level=None, *, anchor_rectangle=True):
     """Polylines of the substitute gyroid inside `rect` (xmin, ymin, xmax, ymax).
 
     Each returned chain touches the rectangle boundary, which is the anchor
@@ -215,7 +215,7 @@ def gyroid_chains(rect, machine_z, step=0.25, k=None, level=None):
     segments = marching_squares(xs, ys, values)
     chains = []
     for chain in _chain(segments):
-        anchored = _anchor(chain, rect)
+        anchored = _anchor(chain, rect) if anchor_rectangle else chain
         decimated = _decimate(anchored, 0.03)
         rounded = [(q3(px), q3(py)) for px, py in decimated]
         cleaned = [rounded[0]]

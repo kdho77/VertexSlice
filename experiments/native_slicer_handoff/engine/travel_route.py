@@ -92,19 +92,6 @@ def _rect_ring(xmin, ymin, xmax, ymax):
     return [(xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)]
 
 
-def _contained_connector(start, end, outline, wall_width):
-    """Straight inside the STL inset, otherwise the shorter path on that inset.
-
-    Returns None when the section has no compliant route. The caller does not
-    substitute a walk along the outer perimeter.
-    """
-    from interior_route import route_interior
-
-    if not outline or wall_width is None or wall_width <= 0:
-        return [start, end] if start != end else [start]
-    return route_interior(start, end, [outline], wall_width)
-
-
 def order_chains(chains, seam_x, seam_y, width, xmin, xmax, ymax, inner=None, outline=None, wall_width=None):
     """Deterministic chain order. Connectors use the STL inset router.
 
@@ -114,12 +101,17 @@ def order_chains(chains, seam_x, seam_y, width, xmin, xmax, ymax, inner=None, ou
 
     `outline` is the layer's STL cross-section in the same plane as the
     chains. When it is omitted, the outer rectangle is that section. The
-    inset is 1.5 wall widths. A connector that cannot stay inside it is left
-    as the straight segment and is not walked along the perimeter.
+    inset is 1.5 wall widths. An unreachable connector rejects the layer.
     """
     if outline is None and None not in (xmin, xmax, ymax):
         outline = _rect_ring(xmin, seam_y, xmax, ymax)
     spacing = width if wall_width is None else wall_width
+    from shapely.geometry import Polygon
+    from inset import InsetRouter
+    if outline is None or spacing <= 0:
+        raise ValueError("missing travel outline or invalid wall width")
+    router = InsetRouter(Polygon(outline), spacing)
+    seam = (seam_x, seam_y)
     remaining = [(i, list(chain)) for i, chain in enumerate(chains)]
     cursor = (seam_x, seam_y)
     beads = []
@@ -180,16 +172,16 @@ def order_chains(chains, seam_x, seam_y, width, xmin, xmax, ymax, inner=None, ou
         # Chain choice can use a short list. The emitted connector cannot.
         # A direct hop that misses the open top can still cut the inner wall.
         start = seq[0]
-        path = _contained_connector(cursor, start, outline, spacing)
+        path = router.route(cursor, start, seam=seam)
         if not path:
-            path = [cursor, start] if cursor != start else [cursor]
+            raise ValueError(f"no interior route from {cursor} to {start}")
         remaining.pop(pos)
         planned.append((path, seq))
         _deposit(seq, width, beads)
         cursor = seq[-1]
-    back = _contained_connector(cursor, (seam_x, seam_y), outline, spacing)
+    back = router.route(cursor, seam, seam=seam)
     if not back:
-        back = [cursor, (seam_x, seam_y)] if cursor != (seam_x, seam_y) else [cursor]
+        raise ValueError(f"no interior return from {cursor} to {(seam_x, seam_y)}")
     planned.append((back, None))
     return planned
 

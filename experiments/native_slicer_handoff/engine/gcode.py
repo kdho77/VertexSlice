@@ -240,6 +240,10 @@ def build_gcode(sections, *, ramp_flow: bool = True) -> tuple[str, dict]:
             )
     if not plans:
         raise RuntimeError("no layer had a bead at least as wide as the layer height")
+    return emit_plans(plans, ramp_flow=ramp_flow, rejected_narrow=rejected_narrow)
+
+
+def emit_plans(plans, *, ramp_flow, rejected_narrow):
     out = Emitter()
     advances = []
     prev = None
@@ -314,6 +318,8 @@ def build_gcode(sections, *, ramp_flow: bool = True) -> tuple[str, dict]:
             out.goto(x=plan.seam_x, y=plan.seam_y, speed=SPEED_TRAVEL, comment="approach seam")
         out.goto(z=plan.c, speed=SPEED_ADVANCE, comment="V3 belt advance")
         if prev is not None:
+            if (prev.seam_x, prev.seam_y) != (plan.seam_x, plan.seam_y):
+                out.goto(x=plan.seam_x, y=plan.seam_y, speed=SPEED_TRAVEL, comment="underside seam adjustment")
             out.goto(e=q5(RETRACT_MM), speed=RETRACT_SPEED)
         if plan.kind == "sparse" and plan.gyroid_polylines:
             from gyroid import PERIOD_SCALE
