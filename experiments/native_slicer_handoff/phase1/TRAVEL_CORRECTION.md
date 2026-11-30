@@ -1,0 +1,1514 @@
+# Interior travel correction
+
+Experimental. Not approved for production or print. Not a print authorization.
+
+## Output
+
+- File: `experiments/native_slicer_handoff/phase1/ApexCore_Single_Insole_InteriorTravel_t2950.gcode`
+- sha256: `3d4083db9c1ee8ed6c25484b0ab16189ed73aff752f454eb945fd75a74b8873d`
+- Printed source: `ApexCore_Single_Insole_Gyroid_Test.gcode` sha256 `59885df7853a3995e254f243434e7d2b012e1a86b6773693e53b0651e23bd508`
+- STL: `ApexCore_Single_Insole.stl` sha256 `8eabb8d5e04835d4ee9ee291d4d4c88ada71ab92ea1e8be7fe9c6dd875318649`
+- The rejected wall-follower file `phase1/insole_travel_contained.gcode` was not used and was not copied.
+
+## Router
+
+`experiments/native_slicer_handoff/engine/interior_route.py` (`TravelRegion.route`, `route_interior`).
+
+The region is the inward offset of that layer's STL cross-section by 1.5 outer-wall widths. The printed outer-wall `;WIDTH:` median is 0.99 mm, so the offset is 1.485 mm. A section thinner than that uses `max(0.25, max clearance - 0.25)`. A straight travel is kept only when the whole segment stays strictly inside that region. Otherwise the route is the shorter walk on that one offset polygon, plus an entry and an exit of at most 2.0 mm that stay inside the STL and move inward. There is no 0.4 mm end margin and no midpoint-only test. A gap between offset islands has no route. The outer perimeter is not a corridor.
+
+`rewrite_travels.py` applies that router to the printed insole. The native slicer calls the same `route_interior` from `travel_route.order_chains` on the layer STL loop (`section.machine_loops[0]`), not on G-code wall loops. `avoid_walls.py` and `contain_travels.py` are deleted.
+
+## Unchanged versus 59885df7
+
+Compared the printed file with the corrected file, line by line:
+
+- All 216307 positive-extrusion lines are byte-identical and stay in the same order. That is the gyroid, the walls, and the wall overlap. Every `;WIDTH:` on an extrusion matches, and every `F` word on an extrusion matches.
+- `M104 S225`, `M109 S225`, `M104 S0`, and `M140 S0` match.
+- All `;Z:` and `;HEIGHT:` lines match (1041 lines). Layer height is unchanged.
+- The belt seam matches: `G1 E-0.5 F1800`, the bare `G1 Z`, the `underside seam adjustment` at Y 0.090, and `G1 E0.50 F1800` (1382 lines).
+- 23177 non-seam travel lines were removed. 21622 replacements are `G1 X Y F` with a `;interior` comment and no `E` or `Z`. 1368 travels were already inside the inset and were kept byte for byte. No travel retract and no Z hop was added.
+
+4854 travel chains: 2047 replaced, 1368 kept straight, 1439 unresolved.
+
+## Fresh slice
+
+`plan_section` rejects a section that is not an axis-aligned rectangle. This insole's belt section is one closed non-rectangular loop, so a fresh native slice does not emit extrusion, gyroid, temperatures, speeds, layer height, or wall overlap for it. Those were not redesigned. The testable file is the travel-corrected printed G-code. The same router is what the native slicer calls when it does slice a section, using that section's STL loop.
+
+## Unresolved travels
+
+1439 chains have no compliant route. Their original lines are unchanged. They were not replaced with a wall walk.
+
+- 1255 cannot reach the inset within 2.0 mm
+- 169 end on different offset islands
+- 12 have no inset on that section
+- 2 have an end outside the STL
+- 1 can reach only the farther island, which would cross the gap
+
+`line` is the line in the corrected file. The printed-file line is the same move in 59885df7.
+
+## Builder grader run
+
+Read-only copy of the PR #60 grader at commit `43d7b6a4a60c593dba6d7e37ca6ed4ef021a81a1`, run on this file. This is the builder's run, not the independent grade, and not print authorization.
+
+- status: FAIL
+- frame: PASS (0 failed layers)
+- wall width 0.99 mm, offset 1.485 mm
+- total travel: 100637.73 mm
+- exterior travel (outside the STL): 10382.28 mm
+- travel outside the permitted inset: 50905.15 mm
+- max excursion: 1.832 mm
+- max distance outside the STL: 0.381 mm
+- travel within 0.05 mm of the protected surface: 2418.38 mm
+- within 0.25 mm: 27785.26 mm
+- within 0.50 mm: 41749.85 mm
+- within 1.00 mm: 45302.41 mm
+- endpoint-access length: 569.51 mm
+- locked-seam length: 238.30 mm (XY 12.56 mm, Z 225.74 mm), kept separate from access
+- interior: 44518.12 mm
+- violation count: 44600
+
+A second builder pass split the prohibited length. 889.7 mm is on the new `;interior` lines: the short entry and exit. The grader credits access only at the end of a positive extrusion, so an exit that arrives at the start of the next extrusion is counted. 49943.2 mm is on the travels listed below, which were left unchanged.
+
+## Rule compliance
+
+Did not change the outer surface, seams, layer-change placement, or surface quality. Did not change extrusion, gyroid, wall overlap, layer height, temperatures, or speeds. Did not add travel retracts. Kept the locked belt seam. Deleted `avoid_walls.py` and `contain_travels.py` rather than patching them. Did not edit the gate, the grader, Orca, the server, or PR #60. Did not print or deploy. Did not use the outer perimeter as a travel corridor.
+
+- layer 1 Z 0.651 line 45 (130.601, 0.094) -> (124.726, 1.615) printed-file line 43
+- layer 1 Z 0.651 line 49 (125.046, 1.580) -> (127.693, 1.408) printed-file line 47
+- layer 97 Z 63.102 line 18395 (139.324, 0.090) -> (115.649, 1.355) printed-file line 18101
+- layer 97 Z 63.102 line 18639 (154.369, 1.357) -> (139.324, 0.860) printed-file line 18345
+- layer 97 Z 63.102 line 18789 (139.324, 0.860) -> (139.324, 0.090) printed-file line 18495
+- layer 98 Z 63.753 line 19004 (139.379, 0.090) -> (114.466, 1.357) printed-file line 18710
+- layer 98 Z 63.753 line 19258 (154.786, 1.357) -> (139.379, 0.860) printed-file line 18964
+- layer 98 Z 63.753 line 19398 (139.379, 0.860) -> (139.379, 0.090) printed-file line 19104
+- layer 99 Z 64.403 line 19599 (139.426, 0.090) -> (112.862, 1.357) printed-file line 19305
+- layer 99 Z 64.403 line 19641 (119.262, 1.486) -> (149.982, 1.488) printed-file line 19347
+- layer 99 Z 64.403 line 19675 (155.102, 1.361) -> (125.861, 1.490) printed-file line 19381
+- layer 99 Z 64.403 line 19721 (137.934, 1.490) -> (143.460, 1.490) printed-file line 19421
+- layer 99 Z 64.403 line 19727 (143.327, 1.772) -> (146.560, 1.635) printed-file line 19427
+- layer 99 Z 64.403 line 19731 (146.733, 1.490) -> (139.426, 0.860) printed-file line 19431
+- layer 99 Z 64.403 line 19885 (139.426, 0.860) -> (139.426, 0.090) printed-file line 19585
+- layer 100 Z 65.054 line 20106 (139.475, 0.090) -> (110.622, 1.355) printed-file line 19806
+- layer 100 Z 65.054 line 20156 (118.302, 1.359) -> (150.942, 1.484) printed-file line 19856
+- layer 100 Z 65.054 line 20186 (155.422, 1.365) -> (125.397, 1.490) printed-file line 19886
+- layer 100 Z 65.054 line 20235 (138.279, 1.490) -> (142.996, 1.490) printed-file line 19930
+- layer 100 Z 65.054 line 20243 (142.728, 1.852) -> (146.924, 1.667) printed-file line 19938
+- layer 100 Z 65.054 line 20247 (147.078, 1.490) -> (139.475, 0.860) printed-file line 19942
+- layer 100 Z 65.054 line 20385 (139.475, 0.860) -> (139.475, 0.090) printed-file line 20080
+- layer 101 Z 65.704 line 20592 (139.526, 0.090) -> (108.066, 1.355) printed-file line 20287
+- layer 101 Z 65.704 line 20650 (117.026, 1.488) -> (151.906, 1.482) printed-file line 20345
+- layer 101 Z 65.704 line 20678 (156.066, 1.363) -> (120.911, 1.697) printed-file line 20373
+- layer 101 Z 65.704 line 20684 (121.049, 1.490) -> (125.034, 1.490) printed-file line 20379
+- layer 101 Z 65.704 line 20744 (142.210, 1.934) -> (147.308, 1.703) printed-file line 20433
+- layer 101 Z 65.704 line 20750 (147.449, 1.490) -> (139.526, 0.860) printed-file line 20439
+- layer 101 Z 65.704 line 20876 (139.526, 0.860) -> (139.526, 0.090) printed-file line 20565
+- layer 102 Z 66.355 line 21075 (139.575, 0.090) -> (105.838, 1.362) printed-file line 20764
+- layer 102 Z 66.355 line 21137 (115.438, 1.484) -> (152.558, 1.485) printed-file line 20826
+- layer 102 Z 66.355 line 21165 (156.718, 1.359) -> (121.401, 1.791) printed-file line 20854
+- layer 102 Z 66.355 line 21171 (121.537, 1.490) -> (124.687, 1.490) printed-file line 20860
+- layer 102 Z 66.355 line 21236 (141.576, 2.023) -> (147.839, 1.729) printed-file line 20920
+- layer 102 Z 66.355 line 21240 (147.935, 1.490) -> (139.575, 0.860) printed-file line 20924
+- layer 102 Z 66.355 line 21372 (139.575, 0.860) -> (139.575, 0.090) printed-file line 21056
+- layer 103 Z 67.005 line 21579 (139.617, 0.090) -> (105.854, 1.404) printed-file line 21263
+- layer 103 Z 67.005 line 21631 (113.854, 1.485) -> (153.214, 1.485) printed-file line 21315
+- layer 103 Z 67.005 line 21657 (157.054, 1.362) -> (124.199, 1.490) printed-file line 21341
+- layer 103 Z 67.005 line 21723 (139.971, 1.490) -> (150.601, 1.490) printed-file line 21403
+- layer 103 Z 67.005 line 21731 (150.145, 1.657) -> (148.994, 1.718) printed-file line 21411
+- layer 103 Z 67.005 line 21737 (148.773, 1.490) -> (139.617, 0.860) printed-file line 21417
+- layer 103 Z 67.005 line 21861 (139.617, 0.860) -> (139.617, 0.090) printed-file line 21541
+- layer 104 Z 67.656 line 22054 (139.664, 0.090) -> (105.867, 1.458) printed-file line 21734
+- layer 104 Z 67.656 line 22094 (111.947, 1.488) -> (153.867, 1.483) printed-file line 21774
+- layer 104 Z 67.656 line 22118 (157.387, 1.363) -> (139.664, 0.860) printed-file line 21798
+- layer 104 Z 67.656 line 22250 (139.664, 0.860) -> (139.664, 0.090) printed-file line 21930
+- layer 105 Z 68.307 line 22457 (139.709, 0.090) -> (105.880, 1.524) printed-file line 22137
+- layer 105 Z 68.307 line 22479 (109.080, 1.489) -> (154.520, 1.479) printed-file line 22159
+- layer 105 Z 68.307 line 22501 (157.720, 1.362) -> (139.709, 0.860) printed-file line 22181
+- layer 105 Z 68.307 line 22635 (139.709, 0.860) -> (139.709, 0.090) printed-file line 22315
+- layer 106 Z 68.957 line 22846 (139.752, 0.090) -> (105.903, 1.586) printed-file line 22526
+- layer 106 Z 68.957 line 22854 (106.863, 1.355) -> (154.863, 1.485) printed-file line 22534
+- layer 106 Z 68.957 line 22876 (158.063, 1.361) -> (139.752, 0.860) printed-file line 22556
+- layer 106 Z 68.957 line 23030 (139.752, 0.860) -> (139.752, 0.090) printed-file line 22710
+- layer 107 Z 69.608 line 23249 (139.784, 0.090) -> (155.532, 1.479) printed-file line 22929
+- layer 107 Z 69.608 line 23269 (158.412, 1.363) -> (108.335, 1.490) printed-file line 22949
+- layer 107 Z 69.608 line 23275 (108.035, 1.490) -> (117.158, 1.490) printed-file line 22955
+- layer 107 Z 69.608 line 23309 (143.229, 1.490) -> (152.392, 1.490) printed-file line 22983
+- layer 107 Z 69.608 line 23315 (152.028, 1.490) -> (139.784, 0.860) printed-file line 22989
+- layer 107 Z 69.608 line 23445 (139.784, 0.860) -> (139.784, 0.090) printed-file line 23119
+- layer 108 Z 70.258 line 23636 (139.825, 0.090) -> (156.212, 1.477) printed-file line 23310
+- layer 108 Z 70.258 line 23654 (158.772, 1.365) -> (107.339, 1.647) printed-file line 23328
+- layer 108 Z 70.258 line 23658 (107.088, 1.490) -> (109.770, 1.490) printed-file line 23332
+- layer 108 Z 70.258 line 23662 (109.814, 1.733) -> (116.677, 1.962) printed-file line 23336
+- layer 108 Z 70.258 line 23672 (115.892, 1.490) -> (118.574, 1.490) printed-file line 23346
+- layer 108 Z 70.258 line 23801 (145.396, 2.214) -> (151.640, 1.824) printed-file line 23468
+- layer 108 Z 70.258 line 23811 (151.090, 1.490) -> (139.825, 0.860) printed-file line 23478
+- layer 108 Z 70.258 line 23933 (139.825, 0.860) -> (139.825, 0.090) printed-file line 23600
+- layer 109 Z 70.909 line 24120 (139.879, 0.090) -> (156.591, 1.487) printed-file line 23787
+- layer 109 Z 70.909 line 24138 (159.151, 1.365) -> (106.932, 1.699) printed-file line 23805
+- layer 109 Z 70.909 line 24144 (106.715, 1.490) -> (110.361, 1.490) printed-file line 23811
+- layer 109 Z 70.909 line 24152 (110.580, 1.833) -> (116.090, 2.020) printed-file line 23819
+- layer 109 Z 70.909 line 24290 (146.152, 2.235) -> (151.175, 1.919) printed-file line 23949
+- layer 109 Z 70.909 line 24300 (150.714, 1.490) -> (154.361, 1.490) printed-file line 23959
+- layer 109 Z 70.909 line 24304 (154.462, 1.668) -> (139.879, 0.860) printed-file line 23963
+- layer 109 Z 70.909 line 24428 (139.879, 0.860) -> (139.879, 0.090) printed-file line 24087
+- layer 110 Z 71.559 line 24609 (139.930, 0.090) -> (157.308, 1.474) printed-file line 24268
+- layer 110 Z 71.559 line 24625 (159.548, 1.364) -> (110.768, 1.490) printed-file line 24284
+- layer 110 Z 71.559 line 24633 (111.142, 1.935) -> (115.684, 2.083) printed-file line 24292
+- layer 110 Z 71.559 line 24786 (150.368, 1.490) -> (154.768, 1.490) printed-file line 24436
+- layer 110 Z 71.559 line 24792 (154.913, 1.677) -> (139.930, 0.860) printed-file line 24442
+- layer 110 Z 71.559 line 24926 (139.930, 0.860) -> (139.930, 0.090) printed-file line 24576
+- layer 111 Z 72.210 line 25119 (139.981, 0.090) -> (157.679, 1.476) printed-file line 24769
+- layer 111 Z 72.210 line 25135 (159.919, 1.364) -> (111.114, 1.490) printed-file line 24785
+- layer 111 Z 72.210 line 25320 (149.961, 1.490) -> (155.113, 1.490) printed-file line 24959
+- layer 111 Z 72.210 line 25326 (155.326, 1.693) -> (139.981, 0.860) printed-file line 24965
+- layer 111 Z 72.210 line 25448 (139.981, 0.860) -> (139.981, 0.090) printed-file line 25087
+- layer 112 Z 72.860 line 25635 (140.040, 0.090) -> (158.011, 1.480) printed-file line 25274
+- layer 112 Z 72.860 line 25651 (160.251, 1.365) -> (111.487, 1.490) printed-file line 25290
+- layer 112 Z 72.860 line 25853 (149.371, 1.490) -> (155.489, 1.490) printed-file line 25484
+- layer 112 Z 72.860 line 25859 (155.820, 1.693) -> (140.040, 0.860) printed-file line 25490
+- layer 112 Z 72.860 line 25995 (140.040, 0.860) -> (140.040, 0.090) printed-file line 25626
+- layer 113 Z 73.511 line 26200 (140.080, 0.090) -> (158.334, 1.485) printed-file line 25831
+- layer 113 Z 73.511 line 26216 (160.574, 1.364) -> (112.437, 1.490) printed-file line 25847
+- layer 113 Z 73.511 line 26258 (147.948, 1.490) -> (156.437, 1.490) printed-file line 25881
+- layer 113 Z 73.511 line 26264 (156.728, 1.490) -> (133.234, 3.110) printed-file line 25887
+- layer 113 Z 73.511 line 26415 (140.080, 0.860) -> (140.080, 0.090) printed-file line 26037
+- layer 114 Z 74.161 line 26620 (140.110, 0.090) -> (106.489, 1.773) printed-file line 26242
+- layer 114 Z 74.161 line 26624 (106.809, 1.373) -> (158.969, 1.473) printed-file line 26246
+- layer 114 Z 74.161 line 26638 (160.889, 1.364) -> (140.110, 0.860) printed-file line 26260
+- layer 114 Z 74.161 line 26778 (140.110, 0.860) -> (140.110, 0.090) printed-file line 26400
+- layer 115 Z 74.812 line 26985 (140.135, 0.090) -> (106.501, 1.885) printed-file line 26607
+- layer 115 Z 74.812 line 26989 (106.821, 1.451) -> (159.301, 1.474) printed-file line 26611
+- layer 115 Z 74.812 line 27003 (161.221, 1.364) -> (140.135, 0.860) printed-file line 26625
+- layer 115 Z 74.812 line 27133 (140.135, 0.860) -> (140.135, 0.090) printed-file line 26755
+- layer 116 Z 75.462 line 27338 (140.158, 0.090) -> (106.527, 1.978) printed-file line 26960
+- layer 116 Z 75.462 line 27342 (106.847, 1.559) -> (159.647, 1.480) printed-file line 26964
+- layer 116 Z 75.462 line 27356 (161.567, 1.368) -> (125.799, 3.165) printed-file line 26978
+- layer 116 Z 75.462 line 27533 (140.158, 0.860) -> (140.158, 0.090) printed-file line 27154
+- layer 117 Z 76.113 line 27756 (140.186, 0.090) -> (106.561, 2.091) printed-file line 27377
+- layer 117 Z 76.113 line 27760 (106.881, 1.667) -> (160.001, 1.481) printed-file line 27381
+- layer 117 Z 76.113 line 27774 (161.921, 1.367) -> (109.173, 1.490) printed-file line 27395
+- layer 117 Z 76.113 line 28196 (140.186, 0.860) -> (140.186, 0.090) printed-file line 27805
+- layer 118 Z 76.764 line 28439 (140.218, 0.090) -> (106.609, 2.183) printed-file line 28048
+- layer 118 Z 76.764 line 28445 (107.249, 1.413) -> (160.369, 1.481) printed-file line 28054
+- layer 118 Z 76.764 line 28459 (162.289, 1.365) -> (108.337, 1.490) printed-file line 28068
+- layer 118 Z 76.764 line 28911 (140.218, 0.860) -> (140.218, 0.090) printed-file line 28508
+- layer 119 Z 77.414 line 29144 (140.249, 0.090) -> (106.648, 2.299) printed-file line 28741
+- layer 119 Z 77.414 line 29150 (107.288, 1.525) -> (160.728, 1.482) printed-file line 28747
+- layer 119 Z 77.414 line 29164 (162.648, 1.362) -> (107.849, 1.490) printed-file line 28761
+- layer 119 Z 77.414 line 29604 (140.249, 0.860) -> (140.249, 0.090) printed-file line 29189
+- layer 120 Z 78.065 line 29823 (140.285, 0.090) -> (106.691, 2.411) printed-file line 29408
+- layer 120 Z 78.065 line 29831 (107.651, 1.367) -> (161.091, 1.477) printed-file line 29416
+- layer 120 Z 78.065 line 29845 (163.011, 1.359) -> (110.864, 2.984) printed-file line 29430
+- layer 120 Z 78.065 line 30323 (140.285, 0.860) -> (140.285, 0.090) printed-file line 29896
+- layer 121 Z 78.715 line 30580 (140.320, 0.090) -> (106.737, 2.538) printed-file line 30153
+- layer 121 Z 78.715 line 30588 (107.697, 1.473) -> (161.457, 1.475) printed-file line 30161
+- layer 121 Z 78.715 line 30602 (163.377, 1.356) -> (111.038, 3.120) printed-file line 30175
+- layer 121 Z 78.715 line 30904 (156.662, 1.490) -> (159.934, 1.490) printed-file line 30467
+- layer 121 Z 78.715 line 30910 (159.668, 1.706) -> (140.320, 0.860) printed-file line 30473
+- layer 121 Z 78.715 line 31096 (140.320, 0.860) -> (140.320, 0.090) printed-file line 30659
+- layer 122 Z 79.366 line 31353 (140.351, 0.090) -> (106.792, 2.661) printed-file line 30916
+- layer 122 Z 79.366 line 31363 (108.072, 1.363) -> (161.832, 1.474) printed-file line 30926
+- layer 122 Z 79.366 line 31377 (163.752, 1.355) -> (115.485, 1.490) printed-file line 30940
+- layer 122 Z 79.366 line 31499 (148.623, 1.490) -> (159.483, 1.490) printed-file line 31054
+- layer 122 Z 79.366 line 31919 (140.351, 0.860) -> (140.351, 0.090) printed-file line 31472
+- layer 123 Z 80.016 line 32170 (140.379, 0.090) -> (106.845, 2.792) printed-file line 31723
+- layer 123 Z 80.016 line 32180 (108.125, 1.456) -> (162.205, 1.473) printed-file line 31733
+- layer 123 Z 80.016 line 32194 (164.125, 1.356) -> (110.992, 3.391) printed-file line 31747
+- layer 123 Z 80.016 line 32541 (140.379, 0.860) -> (140.379, 0.090) printed-file line 32093
+- layer 124 Z 80.667 line 32808 (140.410, 0.090) -> (106.898, 2.935) printed-file line 32360
+- layer 124 Z 80.667 line 32820 (108.498, 1.389) -> (162.578, 1.472) printed-file line 32372
+- layer 124 Z 80.667 line 32834 (164.498, 1.357) -> (110.506, 3.525) printed-file line 32386
+- layer 124 Z 80.667 line 33165 (140.410, 0.860) -> (140.410, 0.090) printed-file line 32716
+- layer 125 Z 81.317 line 33430 (140.441, 0.090) -> (106.638, 3.518) printed-file line 32981
+- layer 125 Z 81.317 line 33444 (108.558, 1.477) -> (162.958, 1.469) printed-file line 32995
+- layer 125 Z 81.317 line 33458 (164.878, 1.358) -> (109.701, 3.648) printed-file line 33009
+- layer 125 Z 81.317 line 33817 (140.441, 0.860) -> (140.441, 0.090) printed-file line 33367
+- layer 126 Z 81.968 line 34084 (140.469, 0.090) -> (106.697, 3.677) printed-file line 33634
+- layer 126 Z 81.968 line 34100 (108.937, 1.423) -> (163.017, 1.487) printed-file line 33650
+- layer 126 Z 81.968 line 34116 (165.257, 1.358) -> (108.984, 3.772) printed-file line 33666
+- layer 126 Z 81.968 line 34527 (140.469, 0.860) -> (140.469, 0.090) printed-file line 34076
+- layer 127 Z 82.618 line 34806 (140.496, 0.090) -> (106.763, 3.840) printed-file line 34355
+- layer 127 Z 82.618 line 34822 (109.003, 1.514) -> (163.403, 1.485) printed-file line 34371
+- layer 127 Z 82.618 line 34838 (165.643, 1.361) -> (108.504, 3.895) printed-file line 34387
+- layer 127 Z 82.618 line 35487 (140.496, 0.860) -> (140.496, 0.090) printed-file line 35019
+- layer 128 Z 83.269 line 35762 (140.522, 0.090) -> (106.819, 4.021) printed-file line 35294
+- layer 128 Z 83.269 line 35780 (109.379, 1.477) -> (163.779, 1.483) printed-file line 35312
+- layer 128 Z 83.269 line 35796 (166.019, 1.364) -> (110.298, 1.490) printed-file line 35328
+- layer 128 Z 83.269 line 36420 (140.522, 0.860) -> (140.522, 0.090) printed-file line 35934
+- layer 129 Z 83.919 line 36705 (140.549, 0.090) -> (106.886, 4.205) printed-file line 36219
+- layer 129 Z 83.919 line 36723 (109.446, 1.577) -> (164.166, 1.482) printed-file line 36237
+- layer 129 Z 83.919 line 36739 (166.406, 1.369) -> (110.720, 1.490) printed-file line 36253
+- layer 129 Z 83.919 line 37349 (140.549, 0.860) -> (140.549, 0.090) printed-file line 36845
+- layer 130 Z 84.570 line 37614 (140.570, 0.090) -> (106.945, 4.403) printed-file line 37110
+- layer 130 Z 84.570 line 37634 (109.825, 1.553) -> (164.545, 1.483) printed-file line 37130
+- layer 130 Z 84.570 line 37652 (167.105, 1.364) -> (172.865, 1.360) printed-file line 37148
+- layer 130 Z 84.570 line 37656 (173.185, 1.376) -> (111.069, 1.490) printed-file line 37152
+- layer 130 Z 84.570 line 38278 (140.570, 0.860) -> (140.570, 0.090) printed-file line 37756
+- layer 131 Z 85.221 line 38537 (140.580, 0.090) -> (107.009, 4.604) printed-file line 38015
+- layer 131 Z 85.221 line 38559 (110.209, 1.543) -> (164.929, 1.485) printed-file line 38037
+- layer 131 Z 85.221 line 38581 (168.129, 1.357) -> (171.969, 1.355) printed-file line 38059
+- layer 131 Z 85.221 line 38591 (173.249, 1.422) -> (111.432, 1.490) printed-file line 38069
+- layer 131 Z 85.221 line 39285 (140.580, 0.860) -> (140.580, 0.090) printed-file line 38745
+- layer 132 Z 85.871 line 39566 (140.594, 0.090) -> (107.078, 4.813) printed-file line 39026
+- layer 132 Z 85.871 line 39590 (110.598, 1.537) -> (165.318, 1.358) printed-file line 39050
+- layer 132 Z 85.871 line 39642 (173.318, 1.517) -> (112.098, 1.490) printed-file line 39102
+- layer 132 Z 85.871 line 40272 (140.594, 0.860) -> (140.594, 0.090) printed-file line 39714
+- layer 133 Z 86.522 line 40553 (140.609, 0.090) -> (107.142, 5.034) printed-file line 39995
+- layer 133 Z 86.522 line 40577 (110.662, 1.668) -> (166.022, 1.480) printed-file line 40019
+- layer 133 Z 86.522 line 40625 (173.382, 1.661) -> (151.746, 3.542) printed-file line 40067
+- layer 133 Z 86.522 line 41172 (140.609, 0.860) -> (140.609, 0.090) printed-file line 40607
+- layer 134 Z 87.172 line 41467 (140.627, 0.090) -> (107.213, 5.266) printed-file line 40902
+- layer 134 Z 87.172 line 41495 (111.373, 1.568) -> (166.413, 1.356) printed-file line 40930
+- layer 134 Z 87.172 line 41539 (173.133, 1.560) -> (152.179, 3.556) printed-file line 40974
+- layer 134 Z 87.172 line 42104 (140.627, 0.860) -> (140.627, 0.090) printed-file line 41532
+- layer 135 Z 87.823 line 42387 (140.646, 0.090) -> (107.282, 5.509) printed-file line 41815
+- layer 135 Z 87.823 line 42417 (111.762, 1.588) -> (167.442, 1.482) printed-file line 41845
+- layer 135 Z 87.823 line 42455 (173.202, 1.715) -> (152.833, 3.528) printed-file line 41883
+- layer 135 Z 87.823 line 43059 (140.646, 0.860) -> (140.646, 0.090) printed-file line 42481
+- layer 136 Z 88.473 line 43364 (140.666, 0.090) -> (107.353, 5.755) printed-file line 42786
+- layer 136 Z 88.473 line 43396 (112.153, 1.627) -> (168.793, 1.488) printed-file line 42818
+- layer 136 Z 88.473 line 43426 (173.273, 1.877) -> (118.145, 1.490) printed-file line 42848
+- layer 136 Z 88.473 line 44187 (140.666, 0.860) -> (140.666, 0.090) printed-file line 43592
+- layer 137 Z 89.124 line 44504 (140.686, 0.090) -> (107.426, 6.014) printed-file line 43909
+- layer 137 Z 89.124 line 44540 (112.866, 1.554) -> (173.026, 1.638) printed-file line 43945
+- layer 137 Z 89.124 line 44544 (173.346, 2.043) -> (111.601, 6.065) printed-file line 43949
+- layer 137 Z 89.124 line 45091 (164.238, 1.490) -> (172.617, 1.792) printed-file line 44479
+- layer 137 Z 89.124 line 45099 (172.849, 1.629) -> (140.686, 0.860) printed-file line 44487
+- layer 137 Z 89.124 line 45345 (140.686, 0.860) -> (140.686, 0.090) printed-file line 44733
+- layer 138 Z 89.774 line 45664 (140.701, 0.090) -> (107.818, 5.851) printed-file line 45052
+- layer 138 Z 89.774 line 45700 (113.258, 1.599) -> (172.778, 1.416) printed-file line 45088
+- layer 138 Z 89.774 line 45704 (173.098, 1.952) -> (111.427, 6.313) printed-file line 45092
+- layer 138 Z 89.774 line 46228 (164.591, 1.490) -> (140.701, 0.860) printed-file line 45600
+- layer 138 Z 89.774 line 46474 (140.701, 0.860) -> (140.701, 0.090) printed-file line 45846
+- layer 139 Z 90.425 line 46797 (140.717, 0.090) -> (107.901, 6.134) printed-file line 46169
+- layer 139 Z 90.425 line 46837 (113.981, 1.536) -> (172.861, 1.653) printed-file line 46209
+- layer 139 Z 90.425 line 46841 (173.181, 2.143) -> (111.221, 6.561) printed-file line 46213
+- layer 139 Z 90.425 line 47380 (164.945, 1.490) -> (169.124, 1.490) printed-file line 46735
+- layer 139 Z 90.425 line 47384 (168.967, 1.675) -> (140.717, 0.860) printed-file line 46739
+- layer 139 Z 90.425 line 47614 (140.717, 0.860) -> (140.717, 0.090) printed-file line 46969
+- layer 140 Z 91.075 line 47917 (140.730, 0.090) -> (107.989, 6.420) printed-file line 47272
+- layer 140 Z 91.075 line 47959 (114.389, 1.588) -> (172.629, 1.468) printed-file line 47314
+- layer 140 Z 91.075 line 47965 (173.269, 2.346) -> (110.980, 6.810) printed-file line 47320
+- layer 140 Z 91.075 line 48537 (165.391, 1.490) -> (168.780, 1.490) printed-file line 47874
+- layer 140 Z 91.075 line 48543 (168.485, 1.742) -> (140.730, 0.860) printed-file line 47880
+- layer 140 Z 91.075 line 48799 (140.730, 0.860) -> (140.730, 0.090) printed-file line 48136
+- layer 141 Z 91.726 line 49128 (140.744, 0.090) -> (108.066, 6.728) printed-file line 48465
+- layer 141 Z 91.726 line 49174 (115.106, 1.522) -> (172.706, 1.703) printed-file line 48511
+- layer 141 Z 91.726 line 49178 (173.026, 2.260) -> (110.662, 7.071) printed-file line 48515
+- layer 141 Z 91.726 line 49847 (157.921, 2.943) -> (166.121, 1.872) printed-file line 49169
+- layer 141 Z 91.726 line 49853 (166.090, 1.490) -> (168.359, 1.490) printed-file line 49175
+- layer 141 Z 91.726 line 49863 (167.698, 1.805) -> (108.437, 6.443) printed-file line 49185
+- layer 141 Z 91.726 line 50102 (140.744, 0.860) -> (140.744, 0.090) printed-file line 49423
+- layer 142 Z 92.376 line 50403 (140.754, 0.090) -> (108.155, 7.032) printed-file line 49724
+- layer 142 Z 92.376 line 50453 (115.835, 1.447) -> (172.475, 1.540) printed-file line 49774
+- layer 142 Z 92.376 line 50459 (173.115, 2.476) -> (112.949, 3.139) printed-file line 49780
+- layer 142 Z 92.376 line 51126 (140.754, 0.860) -> (140.754, 0.090) printed-file line 50446
+- layer 143 Z 93.027 line 51443 (140.765, 0.090) -> (108.232, 7.392) printed-file line 50763
+- layer 143 Z 93.027 line 51495 (116.232, 1.497) -> (172.232, 1.389) printed-file line 50815
+- layer 143 Z 93.027 line 51501 (172.872, 2.250) -> (112.871, 3.579) printed-file line 50821
+- layer 143 Z 93.027 line 52150 (140.765, 0.860) -> (140.765, 0.090) printed-file line 51469
+- layer 144 Z 93.678 line 52477 (140.776, 0.090) -> (108.321, 7.738) printed-file line 51796
+- layer 144 Z 93.678 line 52533 (116.961, 1.400) -> (172.321, 1.630) printed-file line 51852
+- layer 144 Z 93.678 line 52539 (172.961, 2.626) -> (112.905, 3.965) printed-file line 51858
+- layer 144 Z 93.678 line 53234 (140.776, 0.860) -> (140.776, 0.090) printed-file line 52552
+- layer 145 Z 94.328 line 53575 (140.783, 0.090) -> (108.423, 8.067) printed-file line 52893
+- layer 145 Z 94.328 line 53633 (117.383, 1.418) -> (172.103, 1.505) printed-file line 52951
+- layer 145 Z 94.328 line 53641 (173.063, 2.885) -> (112.943, 4.364) printed-file line 52959
+- layer 145 Z 94.328 line 54426 (140.783, 0.860) -> (140.783, 0.090) printed-file line 53743
+- layer 146 Z 94.979 line 54789 (140.787, 0.090) -> (108.512, 8.416) printed-file line 54106
+- layer 146 Z 94.979 line 55977 (140.787, 0.860) -> (140.787, 0.090) printed-file line 55252
+- layer 147 Z 95.629 line 56342 (140.791, 0.090) -> (108.599, 8.777) printed-file line 55617
+- layer 147 Z 95.629 line 57413 (140.791, 0.860) -> (140.791, 0.090) printed-file line 56659
+- layer 148 Z 96.280 line 57788 (140.797, 0.090) -> (108.690, 9.273) printed-file line 57034
+- layer 148 Z 96.280 line 58825 (140.797, 0.860) -> (140.797, 0.090) printed-file line 58040
+- layer 149 Z 96.930 line 59188 (140.800, 0.090) -> (108.808, 9.619) printed-file line 58403
+- layer 149 Z 96.930 line 60223 (140.800, 0.860) -> (140.800, 0.090) printed-file line 59403
+- layer 150 Z 97.581 line 60558 (140.801, 0.090) -> (108.938, 9.962) printed-file line 59738
+- layer 150 Z 97.581 line 61698 (140.801, 0.860) -> (140.801, 0.090) printed-file line 60840
+- layer 151 Z 98.231 line 62063 (140.802, 0.090) -> (109.057, 10.322) printed-file line 61205
+- layer 151 Z 98.231 line 63157 (140.802, 0.860) -> (140.802, 0.090) printed-file line 62269
+- layer 152 Z 98.882 line 63533 (140.802, 0.090) -> (109.185, 10.681) printed-file line 62645
+- layer 152 Z 98.882 line 64499 (140.802, 0.860) -> (140.802, 0.090) printed-file line 63583
+- layer 153 Z 99.532 line 64883 (140.802, 0.090) -> (109.317, 11.050) printed-file line 63967
+- layer 153 Z 99.532 line 65872 (140.801, 0.860) -> (140.801, 0.090) printed-file line 64921
+- layer 154 Z 100.183 line 66260 (140.801, 0.090) -> (109.472, 11.406) printed-file line 65309
+- layer 154 Z 100.183 line 67279 (140.800, 0.860) -> (140.800, 0.090) printed-file line 66295
+- layer 155 Z 100.833 line 67668 (140.799, 0.090) -> (109.627, 11.765) printed-file line 66684
+- layer 155 Z 100.833 line 68842 (140.799, 0.860) -> (140.799, 0.090) printed-file line 67820
+- layer 156 Z 101.484 line 69235 (140.798, 0.090) -> (109.790, 12.123) printed-file line 68213
+- layer 156 Z 101.484 line 70502 (140.798, 0.860) -> (140.798, 0.090) printed-file line 69437
+- layer 157 Z 102.135 line 70907 (140.793, 0.090) -> (109.956, 12.481) printed-file line 69842
+- layer 157 Z 102.135 line 72111 (140.793, 0.860) -> (140.793, 0.090) printed-file line 71004
+- layer 158 Z 102.785 line 72506 (140.789, 0.090) -> (110.103, 12.855) printed-file line 71399
+- layer 158 Z 102.785 line 73734 (140.789, 0.860) -> (140.789, 0.090) printed-file line 72589
+- layer 159 Z 103.436 line 74143 (140.784, 0.090) -> (110.281, 13.213) printed-file line 72998
+- layer 159 Z 103.436 line 75457 (140.784, 0.860) -> (140.784, 0.090) printed-file line 74270
+- layer 160 Z 104.086 line 75890 (140.779, 0.090) -> (110.460, 13.568) printed-file line 74703
+- layer 160 Z 104.086 line 77311 (140.779, 0.860) -> (140.779, 0.090) printed-file line 76083
+- layer 161 Z 104.737 line 77714 (140.774, 0.090) -> (110.638, 13.924) printed-file line 76486
+- layer 161 Z 104.737 line 78973 (140.774, 0.860) -> (140.774, 0.090) printed-file line 77768
+- layer 162 Z 105.387 line 79410 (140.768, 0.090) -> (110.816, 14.273) printed-file line 78205
+- layer 162 Z 105.387 line 80564 (140.768, 0.860) -> (140.768, 0.090) printed-file line 79377
+- layer 163 Z 106.038 line 80965 (140.761, 0.090) -> (110.986, 14.614) printed-file line 79778
+- layer 163 Z 106.038 line 82154 (140.761, 0.860) -> (140.761, 0.090) printed-file line 80912
+- layer 164 Z 106.688 line 82575 (140.753, 0.090) -> (111.131, 14.968) printed-file line 81333
+- layer 164 Z 106.688 line 83883 (140.753, 0.860) -> (140.753, 0.090) printed-file line 82589
+- layer 165 Z 107.339 line 84334 (140.746, 0.090) -> (108.788, 16.693) printed-file line 83040
+- layer 165 Z 107.339 line 84338 (109.108, 16.691) -> (111.264, 15.325) printed-file line 83044
+- layer 165 Z 107.339 line 85993 (140.746, 0.860) -> (140.746, 0.090) printed-file line 84704
+- layer 166 Z 107.989 line 86434 (140.737, 0.090) -> (108.875, 17.123) printed-file line 85145
+- layer 166 Z 107.989 line 86438 (109.195, 16.935) -> (111.394, 15.678) printed-file line 85149
+- layer 166 Z 107.989 line 87921 (140.737, 0.860) -> (140.737, 0.090) printed-file line 86616
+- layer 167 Z 108.640 line 88346 (140.729, 0.090) -> (108.957, 17.556) printed-file line 87041
+- layer 167 Z 108.640 line 88350 (109.277, 17.356) -> (111.519, 16.020) printed-file line 87045
+- layer 167 Z 108.640 line 89851 (140.729, 0.860) -> (140.729, 0.090) printed-file line 88537
+- layer 168 Z 109.290 line 90312 (140.720, 0.090) -> (109.029, 17.980) printed-file line 88998
+- layer 168 Z 109.290 line 90316 (109.349, 17.775) -> (111.614, 16.359) printed-file line 89002
+- layer 168 Z 109.290 line 91866 (140.720, 0.860) -> (140.720, 0.090) printed-file line 90544
+- layer 169 Z 109.941 line 92343 (140.710, 0.090) -> (109.099, 18.408) printed-file line 91021
+- layer 169 Z 109.941 line 92347 (109.419, 18.194) -> (111.654, 16.755) printed-file line 91025
+- layer 169 Z 109.941 line 93991 (140.710, 0.860) -> (140.710, 0.090) printed-file line 92661
+- layer 170 Z 110.592 line 94470 (140.700, 0.090) -> (109.170, 18.837) printed-file line 93140
+- layer 170 Z 110.592 line 94476 (109.810, 18.656) -> (172.445, 7.842) chain of 82 moves, printed-file line 93146
+- layer 170 Z 110.592 line 94561 (172.765, 8.169) -> (111.692, 17.140) chain of 93 moves, printed-file line 93231
+- layer 170 Z 110.592 line 96380 (140.700, 0.860) -> (140.700, 0.090) printed-file line 94941
+- layer 171 Z 111.242 line 96861 (140.689, 0.090) -> (109.254, 19.253) printed-file line 95422
+- layer 171 Z 111.242 line 96865 (109.574, 19.029) -> (172.366, 8.021) chain of 102 moves, printed-file line 95426
+- layer 171 Z 111.242 line 96970 (172.686, 8.352) -> (111.723, 17.513) chain of 100 moves, printed-file line 95531
+- layer 171 Z 111.242 line 98565 (140.689, 0.860) -> (140.689, 0.090) printed-file line 97044
+- layer 172 Z 111.893 line 99050 (140.678, 0.090) -> (109.362, 19.648) printed-file line 97529
+- layer 172 Z 111.893 line 99054 (109.682, 19.419) -> (172.293, 8.191) chain of 112 moves, printed-file line 97533
+- layer 172 Z 111.893 line 99169 (172.613, 8.536) -> (111.728, 17.901) chain of 99 moves, printed-file line 97648
+- layer 172 Z 111.893 line 100806 (140.678, 0.860) -> (140.678, 0.090) printed-file line 99267
+- layer 173 Z 112.543 line 101311 (140.667, 0.090) -> (109.481, 20.028) printed-file line 99772
+- layer 173 Z 112.543 line 101315 (109.801, 19.790) -> (172.213, 8.361) chain of 98 moves, printed-file line 99776
+- layer 173 Z 112.543 line 101416 (172.533, 8.707) -> (111.723, 18.295) chain of 130 moves, printed-file line 99877
+- layer 173 Z 112.543 line 103171 (140.667, 0.860) -> (140.667, 0.090) printed-file line 101594
+- layer 174 Z 113.194 line 103650 (140.656, 0.090) -> (109.583, 20.417) printed-file line 102073
+- layer 174 Z 113.194 line 103654 (109.903, 20.262) -> (172.127, 8.522) chain of 88 moves, printed-file line 102077
+- layer 174 Z 113.194 line 103745 (172.447, 8.876) -> (111.724, 18.639) chain of 140 moves, printed-file line 102168
+- layer 174 Z 113.194 line 105683 (140.656, 0.860) -> (140.656, 0.090) printed-file line 104049
+- layer 175 Z 113.844 line 106180 (140.645, 0.090) -> (109.651, 20.831) printed-file line 104546
+- layer 175 Z 113.844 line 106184 (109.971, 20.743) -> (172.043, 8.677) chain of 81 moves, printed-file line 104550
+- layer 175 Z 113.844 line 106268 (172.363, 9.042) -> (111.714, 18.814) chain of 133 moves, printed-file line 104634
+- layer 175 Z 113.844 line 108333 (140.645, 0.860) -> (140.645, 0.090) printed-file line 106752
+- layer 176 Z 114.495 line 108810 (140.633, 0.090) -> (109.706, 21.243) printed-file line 107229
+- layer 176 Z 114.495 line 108814 (110.026, 21.182) -> (171.963, 8.842) chain of 85 moves, printed-file line 107233
+- layer 176 Z 114.495 line 108902 (172.283, 9.216) -> (111.663, 19.213) chain of 145 moves, printed-file line 107321
+- layer 176 Z 114.495 line 110847 (140.633, 0.860) -> (140.633, 0.090) printed-file line 109371
+- layer 177 Z 115.145 line 111338 (140.622, 0.090) -> (109.748, 21.655) printed-file line 109862
+- layer 177 Z 115.145 line 111342 (110.068, 21.609) -> (171.876, 9.009) chain of 90 moves, printed-file line 109866
+- layer 177 Z 115.145 line 111435 (172.196, 9.375) -> (111.620, 20.151) chain of 106 moves, printed-file line 109959
+- layer 177 Z 115.145 line 113351 (140.622, 0.860) -> (140.622, 0.090) printed-file line 111951
+- layer 178 Z 115.796 line 113860 (140.611, 0.090) -> (171.795, 9.175) chain of 54 moves, printed-file line 112460
+- layer 178 Z 115.796 line 113917 (172.115, 9.546) -> (111.263, 20.711) chain of 144 moves, printed-file line 112517
+- layer 178 Z 115.796 line 115962 (140.611, 0.860) -> (140.611, 0.090) printed-file line 114652
+- layer 179 Z 116.446 line 116459 (140.599, 0.090) -> (171.717, 9.343) chain of 54 moves, printed-file line 115149
+- layer 179 Z 116.446 line 116516 (172.037, 9.718) -> (111.218, 21.126) chain of 140 moves, printed-file line 115206
+- layer 179 Z 116.446 line 118723 (140.599, 0.860) -> (140.599, 0.090) printed-file line 117453
+- layer 180 Z 117.097 line 119238 (140.587, 0.090) -> (171.621, 9.495) chain of 55 moves, printed-file line 117968
+- layer 180 Z 117.097 line 119296 (171.941, 9.852) -> (111.146, 21.581) chain of 142 moves, printed-file line 118026
+- layer 180 Z 117.097 line 121295 (140.587, 0.860) -> (140.587, 0.090) printed-file line 120087
+- layer 181 Z 117.747 line 121812 (140.574, 0.090) -> (171.547, 9.668) chain of 58 moves, printed-file line 120604
+- layer 181 Z 117.747 line 121873 (171.867, 10.031) -> (111.086, 22.013) chain of 148 moves, printed-file line 120665
+- layer 181 Z 117.747 line 123823 (140.574, 0.860) -> (140.574, 0.090) printed-file line 122660
+- layer 182 Z 118.398 line 124330 (140.561, 0.090) -> (171.460, 9.840) chain of 58 moves, printed-file line 123167
+- layer 182 Z 118.398 line 124391 (171.780, 10.179) -> (111.025, 22.454) chain of 142 moves, printed-file line 123228
+- layer 182 Z 118.398 line 126312 (140.561, 0.860) -> (140.561, 0.090) printed-file line 125213
+- layer 183 Z 119.048 line 126815 (140.549, 0.090) -> (171.378, 10.000) chain of 55 moves, printed-file line 125716
+- layer 183 Z 119.048 line 126873 (171.698, 10.337) -> (110.967, 22.957) chain of 143 moves, printed-file line 125774
+- layer 183 Z 119.048 line 128851 (140.549, 0.860) -> (140.549, 0.090) printed-file line 127793
+- layer 184 Z 119.699 line 129354 (140.536, 0.090) -> (171.302, 10.172) chain of 55 moves, printed-file line 128296
+- layer 184 Z 119.699 line 129412 (171.622, 10.505) -> (110.944, 23.387) chain of 138 moves, printed-file line 128354
+- layer 184 Z 119.699 line 131584 (140.536, 0.860) -> (140.536, 0.090) printed-file line 130494
+- layer 185 Z 120.350 line 132077 (140.523, 0.090) -> (109.607, 25.398) printed-file line 130987
+- layer 185 Z 120.350 line 132081 (109.927, 25.245) -> (171.212, 10.327) chain of 95 moves, printed-file line 130991
+- layer 185 Z 120.350 line 132179 (171.532, 10.647) -> (110.917, 23.836) chain of 145 moves, printed-file line 131089
+- layer 185 Z 120.350 line 134320 (140.523, 0.860) -> (140.523, 0.090) printed-file line 133268
+- layer 186 Z 121.000 line 134815 (140.510, 0.090) -> (109.603, 25.844) printed-file line 133763
+- layer 186 Z 121.000 line 134819 (109.923, 25.690) -> (171.130, 10.476) chain of 99 moves, printed-file line 133767
+- layer 186 Z 121.000 line 134921 (171.450, 10.800) -> (110.898, 24.320) chain of 151 moves, printed-file line 133869
+- layer 186 Z 121.000 line 137048 (140.510, 0.860) -> (140.510, 0.090) printed-file line 136050
+- layer 187 Z 121.651 line 137575 (140.498, 0.090) -> (109.599, 26.294) printed-file line 136577
+- layer 187 Z 121.651 line 137579 (109.919, 26.140) -> (171.056, 10.635) chain of 87 moves, printed-file line 136581
+- layer 187 Z 121.651 line 137669 (171.376, 10.963) -> (111.264, 24.304) chain of 139 moves, printed-file line 136671
+- layer 187 Z 121.651 line 139783 (140.498, 0.860) -> (140.498, 0.090) printed-file line 138838
+- layer 188 Z 122.301 line 140302 (140.484, 0.090) -> (109.611, 26.747) printed-file line 139357
+- layer 188 Z 122.301 line 140306 (109.931, 26.583) -> (170.981, 10.791) chain of 85 moves, printed-file line 139361
+- layer 188 Z 122.301 line 140394 (171.301, 11.124) -> (111.331, 24.714) chain of 131 moves, printed-file line 139449
+- layer 188 Z 122.301 line 142554 (140.484, 0.860) -> (140.484, 0.090) printed-file line 141581
+- layer 189 Z 122.952 line 143047 (140.470, 0.090) -> (109.641, 27.152) printed-file line 142074
+- layer 189 Z 122.952 line 143051 (109.961, 27.005) -> (170.906, 10.953) chain of 96 moves, printed-file line 142078
+- layer 189 Z 122.952 line 143150 (171.226, 11.284) -> (111.400, 25.124) chain of 147 moves, printed-file line 142177
+- layer 189 Z 122.952 line 145525 (140.470, 0.860) -> (140.470, 0.090) printed-file line 144537
+- layer 190 Z 123.602 line 146046 (140.457, 0.090) -> (109.663, 27.583) printed-file line 145058
+- layer 190 Z 123.602 line 146050 (109.983, 27.409) -> (170.822, 11.122) chain of 92 moves, printed-file line 145062
+- layer 190 Z 123.602 line 146145 (171.142, 11.428) -> (111.488, 25.510) chain of 140 moves, printed-file line 145157
+- layer 190 Z 123.602 line 148272 (140.457, 0.860) -> (140.457, 0.090) printed-file line 147257
+- layer 191 Z 124.253 line 148775 (140.445, 0.090) -> (109.681, 28.069) printed-file line 147760
+- layer 191 Z 124.253 line 148779 (110.001, 27.809) -> (170.753, 11.284) chain of 88 moves, printed-file line 147764
+- layer 191 Z 124.253 line 148870 (171.073, 11.595) -> (111.588, 25.886) chain of 130 moves, printed-file line 147855
+- layer 191 Z 124.253 line 150940 (140.445, 0.860) -> (140.445, 0.090) printed-file line 149903
+- layer 192 Z 124.903 line 151441 (140.435, 0.090) -> (109.732, 28.494) printed-file line 150404
+- layer 192 Z 124.903 line 151445 (110.052, 28.210) -> (170.682, 11.438) chain of 87 moves, printed-file line 150408
+- layer 192 Z 124.903 line 151535 (171.002, 11.747) -> (111.685, 26.263) chain of 129 moves, printed-file line 150498
+- layer 192 Z 124.903 line 153578 (140.435, 0.860) -> (140.435, 0.090) printed-file line 152522
+- layer 193 Z 125.554 line 154061 (140.425, 0.090) -> (109.786, 28.916) printed-file line 153005
+- layer 193 Z 125.554 line 154065 (110.106, 28.603) -> (170.608, 11.587) chain of 92 moves, printed-file line 153009
+- layer 193 Z 125.554 line 154160 (170.928, 11.896) -> (111.787, 26.614) chain of 134 moves, printed-file line 153104
+- layer 193 Z 125.554 line 156277 (140.425, 0.860) -> (140.425, 0.090) printed-file line 155235
+- layer 194 Z 126.204 line 156758 (140.417, 0.090) -> (109.840, 29.346) printed-file line 155716
+- layer 194 Z 126.204 line 156762 (110.160, 29.010) -> (170.533, 11.727) chain of 96 moves, printed-file line 155720
+- layer 194 Z 126.204 line 156861 (170.853, 12.041) -> (111.884, 26.972) chain of 138 moves, printed-file line 155819
+- layer 194 Z 126.204 line 159263 (140.417, 0.860) -> (140.417, 0.090) printed-file line 158226
+- layer 195 Z 126.855 line 159770 (140.409, 0.090) -> (170.467, 11.881) chain of 57 moves, printed-file line 158733
+- layer 195 Z 126.855 line 159830 (170.787, 12.205) -> (111.959, 27.358) chain of 133 moves, printed-file line 158793
+- layer 195 Z 126.855 line 161988 (140.409, 0.860) -> (140.409, 0.090) printed-file line 160991
+- layer 196 Z 127.505 line 162487 (140.403, 0.090) -> (170.388, 12.039) chain of 56 moves, printed-file line 161490
+- layer 196 Z 127.505 line 162546 (170.708, 12.340) -> (112.055, 27.725) chain of 140 moves, printed-file line 161549
+- layer 196 Z 127.505 line 164627 (140.403, 0.860) -> (140.403, 0.090) printed-file line 163606
+- layer 197 Z 128.156 line 165128 (140.398, 0.090) -> (110.020, 30.609) printed-file line 164107
+- layer 197 Z 128.156 line 165132 (110.340, 30.145) -> (170.331, 12.210) chain of 124 moves, printed-file line 164111
+- layer 197 Z 128.156 line 165259 (170.651, 12.517) -> (112.162, 28.064) chain of 148 moves, printed-file line 164238
+- layer 197 Z 128.156 line 167405 (140.398, 0.860) -> (140.398, 0.090) printed-file line 166346
+- layer 198 Z 128.807 line 167928 (140.394, 0.090) -> (170.258, 12.366) chain of 58 moves, printed-file line 166869
+- layer 198 Z 128.807 line 167989 (170.578, 12.659) -> (112.304, 28.329) chain of 149 moves, printed-file line 166930
+- layer 198 Z 128.807 line 170262 (140.394, 0.860) -> (140.394, 0.090) printed-file line 169282
+- layer 199 Z 129.457 line 170751 (140.390, 0.090) -> (170.196, 12.518) chain of 60 moves, printed-file line 169771
+- layer 199 Z 129.457 line 170814 (170.516, 12.821) -> (112.388, 28.685) chain of 139 moves, printed-file line 169834
+- layer 199 Z 129.457 line 173022 (140.390, 0.860) -> (140.390, 0.090) printed-file line 171942
+- layer 200 Z 130.108 line 173531 (140.385, 0.090) -> (110.520, 31.369) printed-file line 172451
+- layer 200 Z 130.108 line 173535 (110.840, 31.384) -> (170.126, 12.664) chain of 94 moves, printed-file line 172455
+- layer 200 Z 130.108 line 173632 (170.446, 12.953) -> (112.465, 29.061) chain of 137 moves, printed-file line 172552
+- layer 200 Z 130.108 line 175669 (140.385, 0.860) -> (140.385, 0.090) printed-file line 174480
+- layer 201 Z 130.758 line 176174 (140.382, 0.090) -> (110.579, 31.766) printed-file line 174985
+- layer 201 Z 130.758 line 176178 (110.899, 31.746) -> (170.061, 12.805) chain of 102 moves, printed-file line 174989
+- layer 201 Z 130.758 line 176283 (170.381, 13.095) -> (112.548, 29.429) chain of 142 moves, printed-file line 175094
+- layer 201 Z 130.758 line 178261 (140.382, 0.860) -> (140.382, 0.090) printed-file line 177058
+- layer 202 Z 131.409 line 178772 (140.378, 0.090) -> (110.650, 32.156) printed-file line 177569
+- layer 202 Z 131.409 line 178776 (110.970, 32.115) -> (169.999, 12.944) chain of 99 moves, printed-file line 177573
+- layer 202 Z 131.409 line 178878 (170.319, 13.240) -> (112.656, 29.717) chain of 140 moves, printed-file line 177675
+- layer 202 Z 131.409 line 180971 (140.378, 0.860) -> (140.378, 0.090) printed-file line 179648
+- layer 203 Z 132.059 line 181458 (140.374, 0.090) -> (110.703, 32.551) printed-file line 180135
+- layer 203 Z 132.059 line 181462 (111.023, 32.495) -> (169.938, 13.103) chain of 98 moves, printed-file line 180139
+- layer 203 Z 132.059 line 181563 (170.258, 13.389) -> (112.747, 30.028) chain of 138 moves, printed-file line 180240
+- layer 203 Z 132.059 line 183870 (140.374, 0.860) -> (140.374, 0.090) printed-file line 182449
+- layer 204 Z 132.710 line 184375 (140.372, 0.090) -> (110.774, 32.919) printed-file line 182954
+- layer 204 Z 132.710 line 184379 (111.094, 32.860) -> (169.885, 13.261) chain of 106 moves, printed-file line 182958
+- layer 204 Z 132.710 line 184488 (170.205, 13.552) -> (112.803, 30.396) chain of 146 moves, printed-file line 183067
+- layer 204 Z 132.710 line 186786 (140.372, 0.860) -> (140.372, 0.090) printed-file line 185368
+- layer 205 Z 133.360 line 187321 (140.369, 0.090) -> (110.839, 33.292) printed-file line 185903
+- layer 205 Z 133.360 line 187325 (111.159, 33.206) -> (169.835, 13.417) chain of 102 moves, printed-file line 185907
+- layer 205 Z 133.360 line 187430 (170.155, 13.718) -> (112.880, 30.736) chain of 144 moves, printed-file line 186012
+- layer 205 Z 133.360 line 189624 (140.369, 0.860) -> (140.369, 0.090) printed-file line 188182
+- layer 206 Z 134.011 line 190147 (140.366, 0.090) -> (110.894, 33.683) printed-file line 188705
+- layer 206 Z 134.011 line 190151 (111.214, 33.573) -> (169.775, 13.567) chain of 107 moves, printed-file line 188709
+- layer 206 Z 134.011 line 190261 (170.095, 13.853) -> (112.984, 31.012) chain of 150 moves, printed-file line 188819
+- layer 206 Z 134.011 line 192455 (140.366, 0.860) -> (140.366, 0.090) printed-file line 190995
+- layer 207 Z 134.661 line 192986 (140.363, 0.090) -> (110.944, 34.088) printed-file line 191526
+- layer 207 Z 134.661 line 192990 (111.264, 33.930) -> (169.726, 13.715) chain of 104 moves, printed-file line 191530
+- layer 207 Z 134.661 line 193097 (170.046, 14.013) -> (113.097, 31.246) chain of 146 moves, printed-file line 191637
+- layer 207 Z 134.661 line 195339 (140.363, 0.860) -> (140.363, 0.090) printed-file line 193859
+- layer 208 Z 135.312 line 195866 (140.360, 0.090) -> (110.989, 34.468) printed-file line 194386
+- layer 208 Z 135.312 line 195870 (111.309, 34.269) -> (169.684, 13.861) chain of 106 moves, printed-file line 194390
+- layer 208 Z 135.312 line 195979 (170.004, 14.177) -> (113.145, 31.594) chain of 147 moves, printed-file line 194499
+- layer 208 Z 135.312 line 198487 (140.360, 0.860) -> (140.360, 0.090) printed-file line 196978
+- layer 209 Z 135.962 line 199030 (140.358, 0.090) -> (111.048, 34.821) printed-file line 197521
+- layer 209 Z 135.962 line 199034 (111.368, 34.607) -> (169.644, 14.013) chain of 108 moves, printed-file line 197525
+- layer 209 Z 135.962 line 199145 (169.964, 14.349) -> (113.189, 31.959) chain of 150 moves, printed-file line 197636
+- layer 209 Z 135.962 line 201302 (140.358, 0.860) -> (140.358, 0.090) printed-file line 199823
+- layer 210 Z 136.613 line 201819 (140.357, 0.090) -> (111.100, 35.188) printed-file line 200340
+- layer 210 Z 136.613 line 201823 (111.420, 34.941) -> (169.597, 14.166) chain of 100 moves, printed-file line 200344
+- layer 210 Z 136.613 line 201926 (169.917, 14.499) -> (113.260, 32.276) chain of 142 moves, printed-file line 200447
+- layer 210 Z 136.613 line 204031 (140.357, 0.860) -> (140.357, 0.090) printed-file line 202566
+- layer 211 Z 137.264 line 204552 (140.354, 0.090) -> (111.147, 35.557) printed-file line 203087
+- layer 211 Z 137.264 line 204556 (111.467, 35.287) -> (169.551, 14.316) chain of 102 moves, printed-file line 203091
+- layer 211 Z 137.264 line 204661 (169.871, 14.654) -> (113.366, 32.481) chain of 146 moves, printed-file line 203196
+- layer 211 Z 137.264 line 206796 (140.354, 0.860) -> (140.354, 0.090) printed-file line 205418
+- layer 212 Z 137.914 line 207323 (140.352, 0.090) -> (111.202, 35.914) printed-file line 205945
+- layer 212 Z 137.914 line 207327 (111.522, 35.662) -> (169.501, 14.459) chain of 102 moves, printed-file line 205949
+- layer 212 Z 137.914 line 207432 (169.821, 14.797) -> (113.428, 32.765) chain of 145 moves, printed-file line 206054
+- layer 212 Z 137.914 line 209638 (140.352, 0.860) -> (140.352, 0.090) printed-file line 208292
+- layer 213 Z 138.565 line 210151 (140.350, 0.090) -> (111.252, 36.257) printed-file line 208805
+- layer 213 Z 138.565 line 210155 (111.572, 36.005) -> (169.454, 14.617) chain of 90 moves, printed-file line 208809
+- layer 213 Z 138.565 line 210248 (169.774, 14.944) -> (113.462, 33.112) chain of 129 moves, printed-file line 208902
+- layer 213 Z 138.565 line 212707 (140.350, 0.860) -> (140.350, 0.090) printed-file line 211339
+- layer 214 Z 139.215 line 213210 (140.348, 0.090) -> (111.309, 36.578) printed-file line 211842
+- layer 214 Z 139.215 line 213214 (111.629, 36.313) -> (169.422, 14.790) chain of 103 moves, printed-file line 211846
+- layer 214 Z 139.215 line 213320 (169.742, 15.121) -> (113.538, 33.383) chain of 148 moves, printed-file line 211952
+- layer 214 Z 139.215 line 215648 (140.348, 0.860) -> (140.348, 0.090) printed-file line 214248
+- layer 215 Z 139.866 line 216177 (140.346, 0.090) -> (111.351, 36.926) printed-file line 214777
+- layer 215 Z 139.866 line 216181 (111.671, 36.611) -> (169.395, 14.962) chain of 99 moves, printed-file line 214781
+- layer 215 Z 139.866 line 216283 (169.715, 15.301) -> (113.653, 33.533) chain of 142 moves, printed-file line 214883
+- layer 215 Z 139.866 line 218577 (140.346, 0.860) -> (140.346, 0.090) printed-file line 217143
+- layer 216 Z 140.516 line 219116 (140.342, 0.090) -> (111.391, 37.281) printed-file line 217682
+- layer 216 Z 140.516 line 219120 (111.711, 36.933) -> (169.337, 15.097) chain of 104 moves, printed-file line 217686
+- layer 216 Z 140.516 line 219227 (169.657, 15.409) -> (113.700, 33.811) chain of 151 moves, printed-file line 217793
+- layer 216 Z 140.516 line 221502 (140.342, 0.860) -> (140.342, 0.090) printed-file line 220047
+- layer 217 Z 141.167 line 222025 (140.340, 0.090) -> (111.428, 37.622) printed-file line 220570
+- layer 217 Z 141.167 line 222029 (111.748, 37.245) -> (169.290, 15.228) chain of 95 moves, printed-file line 220574
+- layer 217 Z 141.167 line 222127 (169.610, 15.544) -> (113.723, 34.143) chain of 138 moves, printed-file line 220672
+- layer 217 Z 141.167 line 224509 (140.340, 0.860) -> (140.340, 0.090) printed-file line 223031
+- layer 218 Z 141.817 line 225006 (140.337, 0.090) -> (111.479, 37.909) printed-file line 223528
+- layer 218 Z 141.817 line 225010 (111.799, 37.528) -> (169.257, 15.374) chain of 108 moves, printed-file line 223532
+- layer 218 Z 141.817 line 225121 (169.577, 15.699) -> (113.764, 34.427) chain of 160 moves, printed-file line 223643
+- layer 218 Z 141.817 line 227494 (140.337, 0.860) -> (140.337, 0.090) printed-file line 226054
+- layer 219 Z 142.468 line 228053 (140.335, 0.090) -> (111.529, 38.205) printed-file line 226613
+- layer 219 Z 142.468 line 228059 (112.169, 37.727) -> (169.215, 15.507) chain of 98 moves, printed-file line 226619
+- layer 219 Z 142.468 line 228160 (169.535, 15.827) -> (113.834, 34.624) chain of 146 moves, printed-file line 226720
+- layer 219 Z 142.468 line 230301 (140.335, 0.860) -> (140.335, 0.090) printed-file line 228892
+- layer 220 Z 143.118 line 230816 (140.332, 0.090) -> (111.560, 38.544) printed-file line 229407
+- layer 220 Z 143.118 line 230820 (111.880, 38.122) -> (169.177, 15.640) chain of 127 moves, printed-file line 229411
+- layer 220 Z 143.118 line 230950 (169.497, 15.958) -> (113.859, 34.894) chain of 152 moves, printed-file line 229541
+- layer 220 Z 143.118 line 233080 (140.332, 0.860) -> (140.332, 0.090) printed-file line 231721
+- layer 221 Z 143.769 line 233635 (140.330, 0.090) -> (111.591, 38.877) printed-file line 232276
+- layer 221 Z 143.769 line 233641 (112.231, 38.365) -> (169.119, 15.775) chain of 105 moves, printed-file line 232282
+- layer 221 Z 143.769 line 233749 (169.439, 16.050) -> (113.892, 35.156) chain of 148 moves, printed-file line 232390
+- layer 221 Z 143.769 line 235956 (140.330, 0.860) -> (140.330, 0.090) printed-file line 234641
+- layer 222 Z 144.419 line 236483 (140.327, 0.090) -> (111.622, 39.189) printed-file line 235168
+- layer 222 Z 144.419 line 236489 (112.262, 38.639) -> (169.090, 15.914) chain of 107 moves, printed-file line 235174
+- layer 222 Z 144.419 line 236599 (169.410, 16.213) -> (113.937, 35.366) chain of 156 moves, printed-file line 235284
+- layer 222 Z 144.419 line 239050 (140.327, 0.860) -> (140.327, 0.090) printed-file line 237759
+- layer 223 Z 145.070 line 239591 (140.325, 0.090) -> (111.662, 39.466) printed-file line 238300
+- layer 223 Z 145.070 line 239597 (112.302, 38.907) -> (169.061, 16.058) chain of 101 moves, printed-file line 238306
+- layer 223 Z 145.070 line 239701 (169.381, 16.370) -> (113.997, 35.532) chain of 153 moves, printed-file line 238410
+- layer 223 Z 145.070 line 242174 (140.325, 0.860) -> (140.325, 0.090) printed-file line 240951
+- layer 224 Z 145.721 line 242709 (140.322, 0.090) -> (111.681, 39.782) printed-file line 241486
+- layer 224 Z 145.721 line 242715 (112.321, 39.177) -> (169.040, 16.205) chain of 111 moves, printed-file line 241492
+- layer 224 Z 145.721 line 242829 (169.360, 16.536) -> (114.006, 35.807) chain of 165 moves, printed-file line 241606
+- layer 224 Z 145.721 line 245161 (140.322, 0.860) -> (140.322, 0.090) printed-file line 244018
+- layer 225 Z 146.371 line 245694 (140.318, 0.090) -> (111.708, 40.078) printed-file line 244551
+- layer 225 Z 146.371 line 245700 (112.348, 39.445) -> (169.012, 16.351) chain of 107 moves, printed-file line 244557
+- layer 225 Z 146.371 line 245810 (169.332, 16.679) -> (114.014, 36.082) chain of 159 moves, printed-file line 244667
+- layer 225 Z 146.371 line 248129 (140.318, 0.860) -> (140.318, 0.090) printed-file line 247066
+- layer 226 Z 147.022 line 248672 (140.317, 0.090) -> (111.732, 40.350) printed-file line 247609
+- layer 226 Z 147.022 line 248678 (112.372, 39.705) -> (168.987, 16.503) chain of 103 moves, printed-file line 247615
+- layer 226 Z 147.022 line 248784 (169.307, 16.833) -> (114.036, 36.294) chain of 151 moves, printed-file line 247721
+- layer 226 Z 147.022 line 251161 (140.317, 0.860) -> (140.317, 0.090) printed-file line 250169
+- layer 227 Z 147.672 line 251700 (140.314, 0.090) -> (111.765, 40.594) printed-file line 250708
+- layer 227 Z 147.672 line 251706 (112.405, 39.962) -> (168.952, 16.630) chain of 99 moves, printed-file line 250714
+- layer 227 Z 147.672 line 251808 (169.272, 16.956) -> (114.064, 36.486) chain of 152 moves, printed-file line 250816
+- layer 227 Z 147.672 line 254362 (140.314, 0.860) -> (140.314, 0.090) printed-file line 253495
+- layer 228 Z 148.323 line 254889 (140.311, 0.090) -> (111.787, 40.867) printed-file line 254022
+- layer 228 Z 148.323 line 254895 (112.427, 40.241) -> (168.917, 16.747) chain of 100 moves, printed-file line 254028
+- layer 228 Z 148.323 line 254998 (169.237, 17.073) -> (114.080, 36.690) chain of 151 moves, printed-file line 254131
+- layer 228 Z 148.323 line 257264 (140.311, 0.860) -> (140.311, 0.090) printed-file line 256436
+- layer 229 Z 148.973 line 257787 (140.306, 0.090) -> (111.805, 41.127) printed-file line 256959
+- layer 229 Z 148.973 line 257793 (112.445, 40.491) -> (168.888, 16.870) chain of 104 moves, printed-file line 256965
+- layer 229 Z 148.973 line 257900 (169.208, 17.201) -> (114.099, 36.885) chain of 148 moves, printed-file line 257072
+- layer 229 Z 148.973 line 260107 (140.306, 0.860) -> (140.306, 0.090) printed-file line 259313
+- layer 230 Z 149.624 line 260636 (140.303, 0.090) -> (111.831, 41.369) printed-file line 259842
+- layer 230 Z 149.624 line 260642 (112.471, 40.716) -> (168.860, 17.003) chain of 106 moves, printed-file line 259848
+- layer 230 Z 149.624 line 260751 (169.180, 17.338) -> (114.110, 37.082) chain of 152 moves, printed-file line 259957
+- layer 230 Z 149.624 line 262962 (140.303, 0.860) -> (140.303, 0.090) printed-file line 262206
+- layer 231 Z 150.274 line 263501 (140.299, 0.090) -> (111.850, 41.610) printed-file line 262745
+- layer 231 Z 150.274 line 263507 (112.490, 40.932) -> (168.837, 17.136) chain of 106 moves, printed-file line 262751
+- layer 231 Z 150.274 line 263616 (169.157, 17.481) -> (114.117, 37.285) chain of 149 moves, printed-file line 262860
+- layer 231 Z 150.274 line 265892 (140.299, 0.860) -> (140.299, 0.090) printed-file line 265167
+- layer 232 Z 150.925 line 266419 (140.295, 0.090) -> (111.868, 41.845) printed-file line 265694
+- layer 232 Z 150.925 line 266425 (112.508, 41.159) -> (168.816, 17.271) chain of 107 moves, printed-file line 265700
+- layer 232 Z 150.925 line 266535 (169.136, 17.627) -> (114.114, 37.515) chain of 153 moves, printed-file line 265810
+- layer 232 Z 150.925 line 269236 (140.295, 0.860) -> (140.295, 0.090) printed-file line 268613
+- layer 233 Z 151.575 line 269781 (140.290, 0.090) -> (111.891, 42.057) printed-file line 269158
+- layer 233 Z 151.575 line 269787 (112.531, 41.383) -> (168.793, 17.402) chain of 116 moves, printed-file line 269164
+- layer 233 Z 151.575 line 269906 (169.113, 17.769) -> (114.115, 37.718) chain of 160 moves, printed-file line 269283
+- layer 233 Z 151.575 line 272275 (140.290, 0.860) -> (140.290, 0.090) printed-file line 271708
+- layer 234 Z 152.226 line 272826 (140.285, 0.090) -> (111.914, 42.257) printed-file line 272259
+- layer 234 Z 152.226 line 272832 (112.554, 41.587) -> (168.777, 17.554) chain of 117 moves, printed-file line 272265
+- layer 234 Z 152.226 line 272952 (169.097, 17.921) -> (114.123, 37.882) chain of 156 moves, printed-file line 272385
+- layer 234 Z 152.226 line 275282 (140.285, 0.860) -> (140.285, 0.090) printed-file line 274758
+- layer 235 Z 152.876 line 275847 (140.281, 0.090) -> (111.925, 42.483) printed-file line 275323
+- layer 235 Z 152.876 line 275853 (112.565, 41.809) -> (168.747, 17.698) chain of 106 moves, printed-file line 275329
+- layer 235 Z 152.876 line 275962 (169.067, 18.034) -> (114.127, 38.062) chain of 149 moves, printed-file line 275438
+- layer 235 Z 152.876 line 278228 (140.281, 0.860) -> (140.281, 0.090) printed-file line 277755
+- layer 236 Z 153.527 line 278771 (140.276, 0.090) -> (111.932, 42.711) printed-file line 278298
+- layer 236 Z 153.527 line 278777 (112.572, 42.046) -> (168.724, 17.826) chain of 113 moves, printed-file line 278304
+- layer 236 Z 153.527 line 278893 (169.044, 18.167) -> (114.135, 38.224) chain of 155 moves, printed-file line 278420
+- layer 236 Z 153.527 line 281262 (140.276, 0.860) -> (140.276, 0.090) printed-file line 280837
+- layer 237 Z 154.178 line 281809 (140.271, 0.090) -> (111.937, 42.933) printed-file line 281384
+- layer 237 Z 154.178 line 281815 (112.577, 42.242) -> (168.701, 17.946) chain of 104 moves, printed-file line 281390
+- layer 237 Z 154.178 line 281922 (169.021, 18.291) -> (114.147, 38.358) chain of 143 moves, printed-file line 281497
+- layer 237 Z 154.178 line 284383 (140.271, 0.860) -> (140.271, 0.090) printed-file line 284064
+- layer 238 Z 154.828 line 284912 (140.265, 0.090) -> (111.946, 43.144) printed-file line 284593
+- layer 238 Z 154.828 line 284918 (112.586, 42.418) -> (168.679, 18.065) chain of 113 moves, printed-file line 284599
+- layer 238 Z 154.828 line 285034 (168.999, 18.412) -> (113.829, 39.292) chain of 152 moves, printed-file line 284715
+- layer 238 Z 154.828 line 287319 (140.265, 0.860) -> (140.265, 0.090) printed-file line 287137
+- layer 239 Z 155.479 line 287872 (140.261, 0.090) -> (111.945, 43.359) printed-file line 287690
+- layer 239 Z 155.479 line 287878 (112.585, 42.610) -> (168.661, 18.211) chain of 114 moves, printed-file line 287696
+- layer 239 Z 155.479 line 287995 (168.981, 18.554) -> (113.814, 39.491) chain of 153 moves, printed-file line 287813
+- layer 239 Z 155.479 line 290266 (140.261, 0.860) -> (140.261, 0.090) printed-file line 290208
+- layer 240 Z 156.129 line 290837 (140.255, 0.090) -> (111.962, 43.526) printed-file line 290779
+- layer 240 Z 156.129 line 290843 (112.602, 42.788) -> (168.646, 18.357) chain of 114 moves, printed-file line 290785
+- layer 240 Z 156.129 line 290960 (168.966, 18.703) -> (114.140, 38.834) chain of 152 moves, printed-file line 290902
+- layer 240 Z 156.129 line 293239 (140.255, 0.860) -> (140.255, 0.090) printed-file line 293305
+- layer 241 Z 156.780 line 293804 (140.250, 0.090) -> (111.977, 43.685) printed-file line 293870
+- layer 241 Z 156.780 line 293810 (112.617, 42.968) -> (168.638, 18.506) chain of 110 moves, printed-file line 293876
+- layer 241 Z 156.780 line 293923 (168.958, 18.862) -> (113.829, 39.753) chain of 150 moves, printed-file line 293989
+- layer 241 Z 156.780 line 296143 (140.250, 0.860) -> (140.250, 0.090) printed-file line 296233
+- layer 242 Z 157.430 line 296702 (140.244, 0.090) -> (111.976, 43.888) printed-file line 296792
+- layer 242 Z 157.430 line 296708 (112.616, 43.142) -> (168.607, 18.621) chain of 108 moves, printed-file line 296798
+- layer 242 Z 157.430 line 296819 (168.927, 18.955) -> (113.841, 39.835) chain of 148 moves, printed-file line 296909
+- layer 242 Z 157.430 line 299029 (140.244, 0.860) -> (140.244, 0.090) printed-file line 299187
+- layer 243 Z 158.081 line 299592 (140.239, 0.090) -> (111.974, 44.091) chain of 74 moves, printed-file line 299750
+- layer 243 Z 158.081 line 299671 (112.614, 43.299) -> (168.591, 18.746) chain of 118 moves, printed-file line 299829
+- layer 243 Z 158.081 line 299792 (168.911, 19.087) -> (113.835, 39.969) chain of 158 moves, printed-file line 299950
+- layer 243 Z 158.081 line 301944 (140.239, 0.860) -> (140.239, 0.090) printed-file line 302251
+- layer 244 Z 158.731 line 302509 (140.233, 0.090) -> (111.970, 44.291) chain of 76 moves, printed-file line 302816
+- layer 244 Z 158.731 line 302590 (112.610, 43.479) -> (168.575, 18.860) chain of 112 moves, printed-file line 302897
+- layer 244 Z 158.731 line 302705 (168.895, 19.216) -> (113.831, 40.099) chain of 151 moves, printed-file line 303012
+- layer 244 Z 158.731 line 304824 (140.233, 0.860) -> (140.233, 0.090) printed-file line 305264
+- layer 245 Z 159.382 line 305379 (140.228, 0.090) -> (111.650, 45.313) chain of 77 moves, printed-file line 305819
+- layer 245 Z 159.382 line 305461 (112.290, 44.078) -> (112.290, 43.517) printed-file line 305901
+- layer 245 Z 159.382 line 305465 (112.610, 43.617) -> (168.567, 18.981) chain of 127 moves, printed-file line 305905
+- layer 245 Z 159.382 line 305595 (168.887, 19.357) -> (113.836, 40.202) chain of 165 moves, printed-file line 306035
+- layer 245 Z 159.382 line 307802 (140.228, 0.860) -> (140.228, 0.090) printed-file line 308396
+- layer 246 Z 160.032 line 308387 (140.222, 0.090) -> (111.643, 45.513) chain of 79 moves, printed-file line 308981
+- layer 246 Z 160.032 line 308471 (112.283, 44.214) -> (112.283, 43.637) printed-file line 309065
+- layer 246 Z 160.032 line 308475 (112.603, 43.755) -> (168.557, 19.110) chain of 118 moves, printed-file line 309069
+- layer 246 Z 160.032 line 308596 (168.877, 19.493) -> (113.833, 40.275) chain of 157 moves, printed-file line 309190
+- layer 246 Z 160.032 line 310883 (140.222, 0.860) -> (140.222, 0.090) printed-file line 311618
+- layer 247 Z 160.683 line 311452 (140.216, 0.090) -> (111.653, 45.646) chain of 78 moves, printed-file line 312187
+- layer 247 Z 160.683 line 311535 (112.293, 44.361) -> (112.293, 43.806) printed-file line 312270
+- layer 247 Z 160.683 line 311539 (112.613, 43.889) -> (168.550, 19.245) chain of 111 moves, printed-file line 312274
+- layer 247 Z 160.683 line 311653 (168.870, 19.630) -> (113.822, 40.375) chain of 158 moves, printed-file line 312388
+- layer 247 Z 160.683 line 313786 (140.216, 0.860) -> (140.216, 0.090) printed-file line 314657
+- layer 248 Z 161.333 line 314365 (140.211, 0.090) -> (111.657, 45.796) chain of 70 moves, printed-file line 315236
+- layer 248 Z 161.333 line 314442 (112.617, 44.033) -> (168.542, 19.387) chain of 111 moves, printed-file line 315313
+- layer 248 Z 161.333 line 314556 (168.862, 19.773) -> (113.851, 40.344) chain of 153 moves, printed-file line 315427
+- layer 248 Z 161.333 line 316590 (140.211, 0.860) -> (140.211, 0.090) printed-file line 317667
+- layer 249 Z 161.984 line 317135 (140.205, 0.090) -> (111.660, 45.935) chain of 67 moves, printed-file line 318212
+- layer 249 Z 161.984 line 317207 (112.300, 44.623) -> (112.300, 44.067) printed-file line 318284
+- layer 249 Z 161.984 line 317211 (112.620, 44.144) -> (168.525, 19.521) chain of 106 moves, printed-file line 318288
+- layer 249 Z 161.984 line 317320 (168.845, 19.885) -> (113.867, 40.307) chain of 144 moves, printed-file line 318397
+- layer 249 Z 161.984 line 319300 (140.205, 0.860) -> (140.205, 0.090) printed-file line 320574
+- layer 250 Z 162.635 line 319827 (140.200, 0.090) -> (111.662, 46.069) chain of 75 moves, printed-file line 321101
+- layer 250 Z 162.635 line 319907 (112.302, 44.743) -> (112.302, 44.199) printed-file line 321181
+- layer 250 Z 162.635 line 319911 (112.622, 44.260) -> (168.514, 19.656) chain of 120 moves, printed-file line 321185
+- layer 250 Z 162.635 line 320034 (168.834, 20.023) -> (113.849, 40.384) chain of 162 moves, printed-file line 321308
+- layer 250 Z 162.635 line 322085 (140.200, 0.860) -> (140.200, 0.090) printed-file line 323625
+- layer 251 Z 163.285 line 322658 (140.194, 0.090) -> (111.668, 46.176) chain of 71 moves, printed-file line 324198
+- layer 251 Z 163.285 line 322734 (112.308, 44.828) -> (112.308, 44.236) printed-file line 324274
+- layer 251 Z 163.285 line 322738 (112.628, 44.306) -> (168.502, 19.778) chain of 122 moves, printed-file line 324278
+- layer 251 Z 163.285 line 322863 (168.822, 20.156) -> (113.848, 40.419) chain of 165 moves, printed-file line 324403
+- layer 251 Z 163.285 line 325115 (140.194, 0.860) -> (140.194, 0.090) printed-file line 326739
+- layer 252 Z 163.936 line 325690 (140.188, 0.090) -> (111.672, 46.280) chain of 69 moves, printed-file line 327314
+- layer 252 Z 163.936 line 325764 (112.312, 44.863) -> (112.312, 44.247) printed-file line 327388
+- layer 252 Z 163.936 line 325768 (112.632, 44.328) -> (168.495, 19.905) chain of 126 moves, printed-file line 327392
+- layer 252 Z 163.936 line 325897 (168.815, 20.297) -> (113.873, 40.314) chain of 169 moves, printed-file line 327521
+- layer 252 Z 163.936 line 327887 (140.188, 0.860) -> (140.188, 0.090) printed-file line 329452
+- layer 253 Z 164.586 line 328452 (140.182, 0.090) -> (111.665, 46.405) chain of 71 moves, printed-file line 330017
+- layer 253 Z 164.586 line 328528 (112.305, 44.927) -> (112.305, 44.302) printed-file line 330093
+- layer 253 Z 164.586 line 328532 (112.625, 44.394) -> (168.487, 20.036) chain of 121 moves, printed-file line 330097
+- layer 253 Z 164.586 line 328656 (168.807, 20.429) -> (113.863, 40.279) chain of 162 moves, printed-file line 330221
+- layer 253 Z 164.586 line 330629 (140.182, 0.860) -> (140.182, 0.090) printed-file line 332212
+- layer 254 Z 165.237 line 331202 (140.177, 0.090) -> (111.667, 46.491) chain of 72 moves, printed-file line 332785
+- layer 254 Z 165.237 line 331279 (112.307, 45.036) -> (112.307, 44.460) printed-file line 332862
+- layer 254 Z 165.237 line 331283 (112.627, 44.509) -> (168.478, 20.165) chain of 107 moves, printed-file line 332866
+- layer 254 Z 165.237 line 331393 (168.798, 20.558) -> (113.904, 40.095) chain of 150 moves, printed-file line 332976
+- layer 254 Z 165.237 line 333309 (140.177, 0.860) -> (140.177, 0.090) printed-file line 334914
+- layer 255 Z 165.887 line 333858 (140.170, 0.090) -> (111.662, 46.591) chain of 68 moves, printed-file line 335463
+- layer 255 Z 165.887 line 333931 (112.302, 45.086) -> (112.302, 44.414) printed-file line 335536
+- layer 255 Z 165.887 line 333935 (112.622, 44.521) -> (168.471, 20.296) chain of 117 moves, printed-file line 335540
+- layer 255 Z 165.887 line 334055 (168.791, 20.694) -> (113.932, 39.862) chain of 162 moves, printed-file line 335660
+- layer 255 Z 165.887 line 335998 (140.170, 0.860) -> (140.170, 0.090) printed-file line 337578
+- layer 256 Z 166.538 line 336569 (140.163, 0.090) -> (111.654, 46.694) chain of 66 moves, printed-file line 338149
+- layer 256 Z 166.538 line 336640 (112.294, 45.096) -> (112.294, 44.336) printed-file line 338220
+- layer 256 Z 166.538 line 336644 (112.614, 44.488) -> (168.450, 20.408) chain of 123 moves, printed-file line 338224
+- layer 256 Z 166.538 line 336770 (168.770, 20.788) -> (113.924, 39.767) chain of 164 moves, printed-file line 338350
+- layer 256 Z 166.538 line 338908 (140.163, 0.860) -> (140.163, 0.090) printed-file line 340609
+- layer 257 Z 167.188 line 339481 (140.157, 0.090) -> (111.640, 46.805) chain of 67 moves, printed-file line 341182
+- layer 257 Z 167.188 line 339553 (112.280, 45.084) -> (112.280, 44.256) printed-file line 341254
+- layer 257 Z 167.188 line 339557 (112.600, 44.451) -> (168.436, 20.519) chain of 124 moves, printed-file line 341258
+- layer 257 Z 167.188 line 339684 (168.756, 20.897) -> (113.981, 39.418) chain of 94 moves, printed-file line 341385
+- layer 257 Z 167.188 line 341507 (140.157, 0.860) -> (140.157, 0.090) printed-file line 343357
+- layer 258 Z 167.839 line 342088 (140.150, 0.090) -> (111.659, 46.747) chain of 63 moves, printed-file line 343938
+- layer 258 Z 167.839 line 342156 (112.299, 44.995) -> (112.299, 44.159) printed-file line 344006
+- layer 258 Z 167.839 line 342160 (112.619, 44.353) -> (168.422, 20.625) chain of 130 moves, printed-file line 344010
+- layer 258 Z 167.839 line 342293 (168.742, 21.009) -> (113.993, 39.083) chain of 91 moves, printed-file line 344143
+- layer 258 Z 167.839 line 344029 (140.150, 0.860) -> (140.150, 0.090) printed-file line 346056
+- layer 259 Z 168.489 line 344606 (140.144, 0.090) -> (111.666, 46.736) chain of 71 moves, printed-file line 346633
+- layer 259 Z 168.489 line 344682 (112.306, 44.978) -> (112.306, 44.150) printed-file line 346709
+- layer 259 Z 168.489 line 344686 (112.626, 44.306) -> (168.416, 20.736) chain of 117 moves, printed-file line 346713
+- layer 259 Z 168.489 line 344806 (168.736, 21.152) -> (114.048, 38.629) chain of 94 moves, printed-file line 346833
+- layer 259 Z 168.489 line 346464 (140.144, 0.860) -> (140.144, 0.090) printed-file line 348650
+- layer 260 Z 169.140 line 347031 (140.137, 0.090) -> (111.667, 46.727) chain of 64 moves, printed-file line 349217
+- layer 260 Z 169.140 line 347100 (112.307, 44.896) -> (112.307, 44.017) printed-file line 349286
+- layer 260 Z 169.140 line 347104 (112.627, 44.202) -> (168.408, 20.851) chain of 126 moves, printed-file line 349290
+- layer 260 Z 169.140 line 347233 (168.728, 21.273) -> (114.055, 38.252) chain of 91 moves, printed-file line 349419
+- layer 260 Z 169.140 line 348982 (140.137, 0.860) -> (140.137, 0.090) printed-file line 351389
+- layer 261 Z 169.790 line 349563 (140.131, 0.090) -> (111.667, 46.700) chain of 63 moves, printed-file line 351970
+- layer 261 Z 169.790 line 349629 (111.987, 45.777) -> (111.987, 45.229) printed-file line 352036
+- layer 261 Z 169.790 line 349633 (112.307, 44.759) -> (112.307, 43.792) printed-file line 352040
+- layer 261 Z 169.790 line 349637 (112.627, 43.993) -> (168.397, 20.964) chain of 110 moves, printed-file line 352044
+- layer 261 Z 169.790 line 349750 (168.717, 21.378) -> (114.077, 37.808) chain of 89 moves, printed-file line 352157
+- layer 261 Z 169.790 line 351486 (140.131, 0.860) -> (140.131, 0.090) printed-file line 353927
+- layer 262 Z 170.441 line 352025 (140.122, 0.090) -> (111.651, 46.737) chain of 68 moves, printed-file line 354466
+- layer 262 Z 170.441 line 352096 (111.971, 45.762) -> (111.971, 45.205) printed-file line 354537
+- layer 262 Z 170.441 line 352100 (112.291, 44.693) -> (112.291, 43.718) printed-file line 354541
+- layer 262 Z 170.441 line 352104 (112.611, 43.793) -> (168.378, 21.084) chain of 120 moves, printed-file line 354545
+- layer 262 Z 170.441 line 352227 (168.698, 21.466) -> (114.112, 37.187) chain of 92 moves, printed-file line 354668
+- layer 262 Z 170.441 line 353846 (140.122, 0.860) -> (140.122, 0.090) printed-file line 356346
+- layer 263 Z 171.092 line 354399 (140.115, 0.090) -> (111.637, 46.733) chain of 60 moves, printed-file line 356899
+- layer 263 Z 171.092 line 354462 (111.957, 45.736) -> (111.957, 45.184) printed-file line 356962
+- layer 263 Z 171.092 line 354470 (112.917, 43.089) -> (112.277, 43.599) printed-file line 356970
+- layer 263 Z 171.092 line 354474 (112.597, 43.830) -> (168.368, 21.206) chain of 116 moves, printed-file line 356974
+- layer 263 Z 171.092 line 354593 (168.688, 21.594) -> (114.476, 34.430) chain of 84 moves, printed-file line 357093
+- layer 263 Z 171.092 line 356137 (140.115, 0.860) -> (140.115, 0.090) printed-file line 358703
+- layer 264 Z 171.742 line 356682 (140.108, 0.090) -> (111.621, 46.708) chain of 63 moves, printed-file line 359248
+- layer 264 Z 171.742 line 356748 (111.941, 45.641) -> (111.941, 45.095) printed-file line 359314
+- layer 264 Z 171.742 line 356752 (112.261, 44.465) -> (112.261, 43.495) printed-file line 359318
+- layer 264 Z 171.742 line 356756 (112.581, 43.602) -> (112.581, 42.891) printed-file line 359322
+- layer 264 Z 171.742 line 356760 (112.901, 42.772) -> (168.356, 21.309) chain of 121 moves, printed-file line 359326
+- layer 264 Z 171.742 line 356884 (168.676, 21.711) -> (114.532, 33.437) chain of 85 moves, printed-file line 359450
+- layer 264 Z 171.742 line 358512 (140.108, 0.860) -> (140.108, 0.090) printed-file line 361167
+- layer 265 Z 172.393 line 359077 (140.100, 0.090) -> (111.636, 46.511) chain of 62 moves, printed-file line 361732
+- layer 265 Z 172.393 line 359142 (111.956, 45.404) -> (111.956, 44.825) printed-file line 361797
+- layer 265 Z 172.393 line 359146 (112.276, 44.172) -> (112.276, 43.146) printed-file line 361801
+- layer 265 Z 172.393 line 359150 (112.596, 43.331) -> (112.596, 42.612) printed-file line 361805
+- layer 265 Z 172.393 line 359154 (112.916, 42.487) -> (168.341, 21.411) chain of 117 moves, printed-file line 361809
+- layer 265 Z 172.393 line 359274 (168.661, 21.810) -> (114.621, 32.236) chain of 84 moves, printed-file line 361929
+- layer 265 Z 172.393 line 359483 (118.141, 1.463) -> (151.101, 3.028) printed-file line 362138
+- layer 265 Z 172.393 line 359606 (165.501, 10.156) -> (120.271, 1.490) chain of 29 moves, printed-file line 362260
+- layer 265 Z 172.393 line 360026 (140.603, 1.490) -> (146.669, 1.490) printed-file line 362676
+- layer 265 Z 172.393 line 360297 (164.869, 14.077) -> (116.880, 6.671) chain of 86 moves, printed-file line 362944
+- layer 265 Z 172.393 line 360982 (140.100, 0.860) -> (140.100, 0.090) printed-file line 363624
+- layer 266 Z 173.043 line 361557 (140.090, 0.090) -> (111.637, 46.336) chain of 61 moves, printed-file line 364199
+- layer 266 Z 173.043 line 361621 (111.957, 45.176) -> (111.957, 44.621) printed-file line 364263
+- layer 266 Z 173.043 line 361625 (112.277, 43.920) -> (112.277, 42.872) printed-file line 364267
+- layer 266 Z 173.043 line 361629 (112.597, 42.995) -> (112.597, 42.135) printed-file line 364271
+- layer 266 Z 173.043 line 361633 (112.917, 42.042) -> (168.326, 21.506) chain of 122 moves, printed-file line 364275
+- layer 266 Z 173.043 line 361758 (168.646, 21.910) -> (114.690, 31.163) chain of 81 moves, printed-file line 364400
+- layer 266 Z 173.043 line 361962 (117.890, 1.727) -> (151.490, 3.088) printed-file line 364604
+- layer 266 Z 173.043 line 362085 (167.170, 17.942) -> (121.074, 1.490) chain of 34 moves, printed-file line 364726
+- layer 266 Z 173.043 line 362148 (139.320, 1.490) -> (147.474, 1.490) printed-file line 364785
+- layer 266 Z 173.043 line 362267 (156.149, 5.182) -> (133.673, 3.303) chain of 39 moves, printed-file line 364901
+- layer 266 Z 173.043 line 362589 (125.789, 7.278) -> (159.451, 7.747) chain of 60 moves, printed-file line 365223
+- layer 266 Z 173.043 line 362742 (164.827, 14.077) -> (119.977, 14.520) chain of 90 moves, printed-file line 365376
+- layer 266 Z 173.043 line 363423 (140.090, 0.860) -> (140.090, 0.090) printed-file line 366118
+- layer 267 Z 173.694 line 363994 (140.083, 0.090) -> (111.644, 46.089) chain of 62 moves, printed-file line 366689
+- layer 267 Z 173.694 line 364059 (111.964, 44.891) -> (111.964, 44.297) printed-file line 366754
+- layer 267 Z 173.694 line 364063 (112.284, 43.584) -> (112.284, 42.520) printed-file line 366758
+- layer 267 Z 173.694 line 364067 (112.604, 42.608) -> (112.604, 41.753) printed-file line 366762
+- layer 267 Z 173.694 line 364071 (112.924, 41.637) -> (168.316, 21.603) chain of 130 moves, printed-file line 366766
+- layer 267 Z 173.694 line 364204 (168.636, 22.020) -> (114.766, 29.971) chain of 85 moves, printed-file line 366899
+- layer 267 Z 173.694 line 364414 (117.966, 1.400) -> (151.886, 3.151) printed-file line 367109
+- layer 267 Z 173.694 line 364627 (156.261, 5.208) -> (133.330, 3.264) chain of 37 moves, printed-file line 367321
+- layer 267 Z 173.694 line 364911 (125.052, 7.625) -> (159.458, 7.762) chain of 61 moves, printed-file line 367605
+- layer 267 Z 173.694 line 365053 (164.809, 14.136) -> (119.821, 14.370) chain of 91 moves, printed-file line 367747
+- layer 267 Z 173.694 line 365738 (140.083, 0.860) -> (140.083, 0.090) printed-file line 368494
+- layer 268 Z 174.344 line 366313 (140.074, 0.090) -> (111.650, 45.830) chain of 63 moves, printed-file line 369069
+- layer 268 Z 174.344 line 366379 (111.970, 44.570) -> (111.970, 43.987) printed-file line 369135
+- layer 268 Z 174.344 line 366383 (112.290, 43.388) -> (112.290, 41.926) printed-file line 369139
+- layer 268 Z 174.344 line 366387 (112.610, 42.268) -> (112.290, 42.657) printed-file line 369143
+- layer 268 Z 174.344 line 366391 (112.610, 41.541) -> (112.610, 40.814) printed-file line 369147
+- layer 268 Z 174.344 line 366395 (112.930, 40.998) -> (168.302, 21.691) chain of 122 moves, printed-file line 369151
+- layer 268 Z 174.344 line 366520 (168.622, 22.116) -> (114.863, 28.770) chain of 86 moves, printed-file line 369276
+- layer 268 Z 174.344 line 366731 (117.743, 1.582) -> (151.663, 3.008) printed-file line 369487
+- layer 268 Z 174.344 line 366938 (156.474, 5.318) -> (128.090, 5.300) chain of 46 moves, printed-file line 369693
+- layer 268 Z 174.344 line 367205 (124.705, 7.709) -> (159.397, 7.715) chain of 60 moves, printed-file line 369960
+- layer 268 Z 174.344 line 367344 (164.837, 14.249) -> (119.708, 14.233) chain of 86 moves, printed-file line 370099
+- layer 268 Z 174.344 line 368009 (140.074, 0.860) -> (140.074, 0.090) printed-file line 370776
+- layer 269 Z 174.995 line 368588 (140.064, 0.090) -> (111.675, 45.417) chain of 58 moves, printed-file line 371355
+- layer 269 Z 174.995 line 368649 (111.995, 44.143) -> (111.995, 43.512) printed-file line 371416
+- layer 269 Z 174.995 line 368653 (112.315, 42.936) -> (112.315, 41.410) printed-file line 371420
+- layer 269 Z 174.995 line 368657 (112.635, 41.684) -> (112.315, 42.173) printed-file line 371424
+- layer 269 Z 174.995 line 368661 (112.635, 40.874) -> (112.635, 40.064) printed-file line 371428
+- layer 269 Z 174.995 line 368665 (112.955, 40.288) -> (168.286, 21.779) chain of 114 moves, printed-file line 371432
+- layer 269 Z 174.995 line 368782 (168.606, 21.936) -> (114.926, 28.205) chain of 80 moves, printed-file line 371549
+- layer 269 Z 174.995 line 368987 (117.806, 1.359) -> (151.406, 2.854) printed-file line 371754
+- layer 269 Z 174.995 line 369202 (156.822, 5.549) -> (128.088, 5.128) chain of 40 moves, printed-file line 371968
+- layer 269 Z 174.995 line 369471 (124.527, 7.631) -> (159.219, 7.548) chain of 55 moves, printed-file line 372237
+- layer 269 Z 174.995 line 369611 (164.928, 14.459) -> (119.589, 14.110) chain of 82 moves, printed-file line 372377
+- layer 269 Z 174.995 line 369768 (117.842, 18.006) -> (166.504, 16.910) chain of 91 moves, printed-file line 372534
+- layer 269 Z 174.995 line 369864 (166.670, 16.750) -> (116.862, 20.760) chain of 121 moves, printed-file line 372630
+- layer 269 Z 174.995 line 369994 (116.119, 20.780) -> (140.064, 0.860) chain of 39 moves, printed-file line 372760
+- layer 269 Z 174.995 line 370484 (140.064, 0.860) -> (140.064, 0.090) printed-file line 373250
+- layer 270 Z 175.645 line 371057 (140.055, 0.090) -> (111.691, 45.039) chain of 60 moves, printed-file line 373823
+- layer 270 Z 175.645 line 371120 (112.011, 43.728) -> (112.011, 43.063) printed-file line 373886
+- layer 270 Z 175.645 line 371124 (112.331, 42.441) -> (112.331, 40.855) printed-file line 373890
+- layer 270 Z 175.645 line 371128 (112.651, 41.103) -> (112.651, 39.350) printed-file line 373894
+- layer 270 Z 175.645 line 371132 (112.971, 39.340) -> (112.651, 40.227) printed-file line 373898
+- layer 270 Z 175.645 line 371136 (112.971, 39.927) -> (168.268, 21.849) chain of 115 moves, printed-file line 373902
+- layer 270 Z 175.645 line 371254 (168.588, 22.013) -> (114.946, 27.485) chain of 81 moves, printed-file line 374020
+- layer 270 Z 175.645 line 371456 (117.506, 1.684) -> (151.746, 2.940) printed-file line 374222
+- layer 270 Z 175.645 line 371579 (167.106, 18.219) -> (118.026, 1.490) chain of 35 moves, printed-file line 374344
+- layer 270 Z 175.645 line 371679 (137.365, 1.490) -> (145.842, 1.607) printed-file line 374440
+- layer 270 Z 175.645 line 371685 (146.164, 1.490) -> (153.221, 1.490) printed-file line 374446
+- layer 270 Z 175.645 line 371834 (151.756, 2.793) -> (128.065, 4.991) chain of 39 moves, printed-file line 374592
+- layer 270 Z 175.645 line 372130 (124.475, 7.446) -> (158.745, 7.109) chain of 57 moves, printed-file line 374888
+- layer 270 Z 175.645 line 372284 (165.136, 14.860) -> (119.473, 13.991) chain of 87 moves, printed-file line 375042
+- layer 270 Z 175.645 line 372456 (117.562, 18.270) -> (166.182, 16.493) chain of 90 moves, printed-file line 375214
+- layer 270 Z 175.645 line 372555 (166.498, 16.029) -> (116.847, 20.308) chain of 121 moves, printed-file line 375313
+- layer 270 Z 175.645 line 372687 (115.955, 20.631) -> (140.055, 0.860) chain of 39 moves, printed-file line 375445
+- layer 270 Z 175.645 line 373173 (140.055, 0.860) -> (140.055, 0.090) printed-file line 375931
+- layer 271 Z 176.296 line 373742 (140.044, 0.090) -> (112.010, 42.662) chain of 57 moves, printed-file line 376500
+- layer 271 Z 176.296 line 373802 (112.330, 41.953) -> (112.330, 40.392) printed-file line 376560
+- layer 271 Z 176.296 line 373806 (112.650, 40.515) -> (112.650, 38.470) printed-file line 376564
+- layer 271 Z 176.296 line 373810 (112.970, 38.537) -> (112.650, 39.493) printed-file line 376568
+- layer 271 Z 176.296 line 373814 (112.970, 39.263) -> (168.255, 21.934) chain of 121 moves, printed-file line 376572
+- layer 271 Z 176.296 line 373938 (168.575, 22.117) -> (115.097, 26.195) chain of 81 moves, printed-file line 376696
+- layer 271 Z 176.296 line 374132 (117.337, 1.880) -> (142.617, 1.355) printed-file line 376890
+- layer 271 Z 176.296 line 374142 (143.897, 1.486) -> (151.577, 2.824) printed-file line 376900
+- layer 271 Z 176.296 line 374261 (165.337, 10.172) -> (119.368, 13.895) chain of 121 moves, printed-file line 377018
+- layer 271 Z 176.296 line 374680 (137.868, 1.490) -> (146.524, 1.602) printed-file line 377432
+- layer 271 Z 176.296 line 374686 (146.671, 1.490) -> (152.364, 1.490) printed-file line 377438
+- layer 271 Z 176.296 line 374914 (162.886, 2.781) -> (116.174, 7.572) chain of 43 moves, printed-file line 377664
+- layer 271 Z 176.296 line 375064 (115.758, 20.489) -> (140.044, 0.860) chain of 37 moves, printed-file line 377814
+- layer 271 Z 176.296 line 375560 (140.044, 0.860) -> (140.044, 0.090) printed-file line 378310
+- layer 272 Z 176.946 line 376149 (140.034, 0.090) -> (112.015, 42.197) chain of 57 moves, printed-file line 378899
+- layer 272 Z 176.946 line 376209 (112.335, 41.440) -> (112.335, 39.869) printed-file line 378959
+- layer 272 Z 176.946 line 376213 (112.655, 39.988) -> (112.655, 37.450) printed-file line 378963
+- layer 272 Z 176.946 line 376219 (113.295, 37.234) -> (112.655, 38.296) printed-file line 378969
+- layer 272 Z 176.946 line 376223 (112.975, 38.491) -> (168.236, 22.015) chain of 118 moves, printed-file line 378973
+- layer 272 Z 176.946 line 376344 (168.556, 22.194) -> (115.213, 24.612) chain of 80 moves, printed-file line 379094
+- layer 272 Z 176.946 line 376535 (117.453, 1.458) -> (141.133, 1.483) printed-file line 379285
+- layer 272 Z 176.946 line 376565 (145.613, 1.480) -> (150.733, 2.494) printed-file line 379315
+- layer 272 Z 176.946 line 376694 (167.053, 18.301) -> (119.246, 13.815) chain of 115 moves, printed-file line 379443
+- layer 272 Z 176.946 line 377080 (138.219, 1.490) -> (151.867, 1.490) printed-file line 379821
+- layer 272 Z 176.946 line 377284 (163.123, 3.437) -> (116.148, 7.233) chain of 45 moves, printed-file line 380023
+- layer 272 Z 176.946 line 377442 (115.497, 20.384) -> (140.034, 0.860) chain of 39 moves, printed-file line 380181
+- layer 272 Z 176.946 line 377918 (140.034, 0.860) -> (140.034, 0.090) printed-file line 380657
+- layer 273 Z 177.597 line 378479 (140.023, 0.090) -> (112.012, 41.782) chain of 57 moves, printed-file line 381218
+- layer 273 Z 177.597 line 378539 (112.332, 40.957) -> (112.332, 39.424) printed-file line 381278
+- layer 273 Z 177.597 line 378543 (112.652, 39.474) -> (112.652, 37.004) printed-file line 381282
+- layer 273 Z 177.597 line 378547 (112.972, 37.261) -> (112.652, 37.828) printed-file line 381286
+- layer 273 Z 177.597 line 378551 (112.972, 37.984) -> (112.972, 36.539) printed-file line 381290
+- layer 273 Z 177.597 line 378555 (113.292, 36.488) -> (168.216, 22.095) chain of 107 moves, printed-file line 381294
+- layer 273 Z 177.597 line 378665 (168.536, 22.262) -> (115.153, 23.874) chain of 77 moves, printed-file line 381404
+- layer 273 Z 177.597 line 378853 (117.393, 1.445) -> (140.113, 1.478) printed-file line 381592
+- layer 273 Z 177.597 line 378893 (146.193, 1.480) -> (150.993, 2.538) printed-file line 381632
+- layer 273 Z 177.597 line 379018 (165.393, 10.699) -> (116.148, 6.769) chain of 53 moves, printed-file line 381756
+- layer 273 Z 177.597 line 379454 (132.756, 2.721) -> (151.493, 1.490) printed-file line 382188
+- layer 273 Z 177.597 line 379660 (163.219, 3.804) -> (140.023, 0.860) printed-file line 382392
+- layer 273 Z 177.597 line 380068 (140.023, 0.860) -> (140.023, 0.090) printed-file line 382800
+- layer 274 Z 178.247 line 380605 (140.013, 0.090) -> (112.016, 41.287) chain of 58 moves, printed-file line 383337
+- layer 274 Z 178.247 line 380666 (112.336, 40.400) -> (112.336, 38.874) printed-file line 383398
+- layer 274 Z 178.247 line 380670 (112.656, 38.901) -> (112.656, 36.441) printed-file line 383402
+- layer 274 Z 178.247 line 380676 (113.296, 35.928) -> (112.656, 37.261) printed-file line 383408
+- layer 274 Z 178.247 line 380680 (112.976, 37.216) -> (168.200, 22.181) chain of 106 moves, printed-file line 383412
+- layer 274 Z 178.247 line 380789 (168.520, 22.357) -> (114.991, 24.056) chain of 76 moves, printed-file line 383521
+- layer 274 Z 178.247 line 380974 (117.231, 1.638) -> (138.991, 1.486) printed-file line 383706
+- layer 274 Z 178.247 line 381024 (146.671, 1.474) -> (150.831, 2.426) printed-file line 383756
+- layer 274 Z 178.247 line 381151 (165.551, 11.540) -> (118.873, 14.000) chain of 112 moves, printed-file line 383882
+- layer 274 Z 178.247 line 381522 (132.214, 2.799) -> (151.150, 1.490) printed-file line 384249
+- layer 274 Z 178.247 line 381730 (163.220, 3.935) -> (116.156, 6.301) chain of 45 moves, printed-file line 384455
+- layer 274 Z 178.247 line 381908 (115.362, 23.216) -> (140.013, 0.860) chain of 91 moves, printed-file line 384633
+- layer 274 Z 178.247 line 382428 (140.013, 0.860) -> (140.013, 0.090) printed-file line 385153
+- layer 275 Z 178.898 line 382989 (140.002, 0.090) -> (112.043, 40.622) chain of 57 moves, printed-file line 385714
+- layer 275 Z 178.898 line 383049 (112.363, 39.750) -> (112.363, 38.230) printed-file line 385774
+- layer 275 Z 178.898 line 383053 (112.683, 38.076) -> (112.683, 35.933) printed-file line 385778
+- layer 275 Z 178.898 line 383057 (113.003, 35.942) -> (112.683, 37.004) printed-file line 385782
+- layer 275 Z 178.898 line 383061 (113.003, 36.709) -> (113.003, 35.174) printed-file line 385786
+- layer 275 Z 178.898 line 383065 (113.323, 35.195) -> (168.182, 22.266) chain of 109 moves, printed-file line 385790
+- layer 275 Z 178.898 line 383177 (168.502, 22.437) -> (114.834, 24.229) chain of 78 moves, printed-file line 385902
+- layer 275 Z 178.898 line 383364 (117.074, 1.867) -> (138.194, 1.486) printed-file line 386089
+- layer 275 Z 178.898 line 383398 (143.314, 1.355) -> (143.954, 1.359) printed-file line 386123
+- layer 275 Z 178.898 line 383420 (147.154, 1.474) -> (150.994, 2.459) printed-file line 386145
+- layer 275 Z 178.898 line 383547 (166.994, 18.498) -> (124.310, 1.490) chain of 35 moves, printed-file line 386271
+- layer 275 Z 178.898 line 383639 (130.977, 1.490) -> (150.714, 1.490) printed-file line 386361
+- layer 275 Z 178.898 line 383769 (163.170, 3.945) -> (121.758, 9.228) chain of 115 moves, printed-file line 386487
+- layer 275 Z 178.898 line 384097 (131.449, 2.964) -> (154.426, 3.876) chain of 36 moves, printed-file line 386815
+- layer 275 Z 178.898 line 384260 (160.783, 9.316) -> (116.155, 5.921) chain of 91 moves, printed-file line 386978
+- layer 275 Z 178.898 line 384536 (115.310, 23.001) -> (140.002, 0.860) chain of 91 moves, printed-file line 387254
+- layer 275 Z 178.898 line 385048 (140.002, 0.860) -> (140.002, 0.090) printed-file line 387766
+- layer 276 Z 179.549 line 385603 (139.990, 0.090) -> (112.060, 40.037) chain of 54 moves, printed-file line 388321
+- layer 276 Z 179.549 line 385660 (112.380, 39.123) -> (112.380, 37.580) printed-file line 388378
+- layer 276 Z 179.549 line 385664 (112.700, 37.575) -> (112.700, 35.138) printed-file line 388382
+- layer 276 Z 179.549 line 385668 (113.020, 35.159) -> (112.700, 35.950) printed-file line 388386
+- layer 276 Z 179.549 line 385672 (113.020, 36.045) -> (113.020, 34.274) printed-file line 388390
+- layer 276 Z 179.549 line 385676 (113.340, 34.415) -> (168.164, 22.360) chain of 119 moves, printed-file line 388394
+- layer 276 Z 179.549 line 385798 (168.484, 22.526) -> (114.681, 24.333) chain of 75 moves, printed-file line 388516
+- layer 276 Z 179.549 line 385984 (117.241, 1.431) -> (137.721, 1.355) printed-file line 388702
+- layer 276 Z 179.549 line 386006 (140.921, 1.356) -> (145.401, 1.362) printed-file line 388724
+- layer 276 Z 179.549 line 386022 (147.641, 1.481) -> (151.161, 2.496) printed-file line 388740
+- layer 276 Z 179.549 line 386147 (165.561, 11.925) -> (116.142, 5.668) chain of 53 moves, printed-file line 388864
+- layer 276 Z 179.549 line 386355 (130.558, 3.196) -> (154.347, 3.818) chain of 42 moves, printed-file line 389072
+- layer 276 Z 179.549 line 386548 (160.829, 9.401) -> (121.898, 8.901) chain of 72 moves, printed-file line 389265
+- layer 276 Z 179.549 line 386755 (119.527, 12.337) -> (163.274, 12.516) chain of 83 moves, printed-file line 389472
+- layer 276 Z 179.549 line 386859 (165.410, 11.892) -> (116.780, 18.245) chain of 127 moves, printed-file line 389576
+- layer 276 Z 179.549 line 387021 (115.218, 22.913) -> (139.990, 0.860) chain of 92 moves, printed-file line 389738
+- layer 276 Z 179.549 line 387540 (139.990, 0.860) -> (139.990, 0.090) printed-file line 390257
+- layer 277 Z 180.199 line 388099 (139.979, 0.090) -> (112.077, 39.430) chain of 53 moves, printed-file line 390816
+- layer 277 Z 180.199 line 388155 (112.397, 38.503) -> (112.397, 37.025) printed-file line 390872
+- layer 277 Z 180.199 line 388159 (112.717, 36.854) -> (112.717, 34.778) printed-file line 390876
+- layer 277 Z 180.199 line 388163 (113.037, 34.500) -> (112.717, 35.816) printed-file line 390880
+- layer 277 Z 180.199 line 388167 (113.037, 35.397) -> (113.037, 33.602) printed-file line 390884
+- layer 277 Z 180.199 line 388171 (113.357, 33.746) -> (168.148, 22.456) chain of 106 moves, printed-file line 390888
+- layer 277 Z 180.199 line 388280 (168.468, 22.631) -> (114.535, 24.505) chain of 73 moves, printed-file line 390997
+- layer 277 Z 180.199 line 388464 (117.095, 1.629) -> (137.575, 1.471) printed-file line 391181
+- layer 277 Z 180.199 line 388480 (139.815, 1.358) -> (145.575, 1.359) printed-file line 391197
+- layer 277 Z 180.199 line 388494 (147.495, 1.465) -> (151.015, 2.417) printed-file line 391211
+- layer 277 Z 180.199 line 388623 (167.015, 18.856) -> (116.118, 5.513) chain of 58 moves, printed-file line 391339
+- layer 277 Z 180.199 line 388828 (129.915, 3.372) -> (154.181, 3.712) chain of 37 moves, printed-file line 391544
+- layer 277 Z 180.199 line 389002 (160.912, 9.552) -> (122.032, 8.614) chain of 61 moves, printed-file line 391718
+- layer 277 Z 180.199 line 389186 (119.448, 12.274) -> (163.151, 12.412) chain of 73 moves, printed-file line 391902
+- layer 277 Z 180.199 line 389284 (165.460, 12.300) -> (116.565, 18.525) chain of 121 moves, printed-file line 392000
+- layer 277 Z 180.199 line 389436 (115.092, 22.943) -> (139.979, 0.860) chain of 91 moves, printed-file line 392152
+- layer 277 Z 180.199 line 389946 (139.979, 0.860) -> (139.979, 0.090) printed-file line 392662
+- layer 278 Z 180.850 line 390505 (139.966, 0.090) -> (112.100, 38.782) chain of 54 moves, printed-file line 393221
+- layer 278 Z 180.850 line 390562 (112.420, 37.848) -> (112.420, 36.343) printed-file line 393278
+- layer 278 Z 180.850 line 390566 (112.740, 36.201) -> (112.740, 34.140) printed-file line 393282
+- layer 278 Z 180.850 line 390572 (113.380, 33.271) -> (112.740, 35.171) printed-file line 393288
+- layer 278 Z 180.850 line 390576 (113.060, 34.652) -> (113.060, 32.663) printed-file line 393292
+- layer 278 Z 180.850 line 390580 (113.380, 32.627) -> (168.116, 22.513) chain of 117 moves, printed-file line 393296
+- layer 278 Z 180.850 line 390700 (168.436, 22.659) -> (114.389, 25.445) chain of 128 moves, printed-file line 393416
+- layer 278 Z 180.850 line 390939 (116.949, 1.872) -> (137.109, 1.472) printed-file line 393655
+- layer 278 Z 180.850 line 390953 (139.029, 1.363) -> (146.069, 1.360) printed-file line 393669
+- layer 278 Z 180.850 line 390965 (147.669, 1.467) -> (150.549, 2.220) printed-file line 393681
+- layer 278 Z 180.850 line 391096 (165.589, 12.434) -> (116.079, 5.458) chain of 54 moves, printed-file line 393811
+- layer 278 Z 180.850 line 391297 (129.561, 3.425) -> (153.903, 3.539) chain of 38 moves, printed-file line 394012
+- layer 278 Z 180.850 line 391474 (161.054, 9.777) -> (122.185, 8.309) chain of 72 moves, printed-file line 394189
+- layer 278 Z 180.850 line 391671 (119.462, 12.082) -> (162.963, 12.214) chain of 85 moves, printed-file line 394386
+- layer 278 Z 180.850 line 391791 (166.089, 17.023) -> (116.371, 18.734) chain of 102 moves, printed-file line 394506
+- layer 278 Z 180.850 line 391924 (114.941, 23.096) -> (139.966, 0.860) chain of 85 moves, printed-file line 394639
+- layer 278 Z 180.850 line 392438 (139.966, 0.860) -> (139.966, 0.090) printed-file line 395153
+- layer 279 Z 181.500 line 392991 (139.954, 0.090) -> (112.112, 38.227) chain of 52 moves, printed-file line 395706
+- layer 279 Z 181.500 line 393046 (112.432, 37.102) -> (112.432, 36.063) printed-file line 395761
+- layer 279 Z 181.500 line 393050 (112.752, 35.617) -> (112.752, 33.654) printed-file line 395765
+- layer 279 Z 181.500 line 393054 (113.072, 34.041) -> (113.072, 32.106) printed-file line 395769
+- layer 279 Z 181.500 line 393058 (113.392, 32.071) -> (113.072, 33.073) printed-file line 395773
+- layer 279 Z 181.500 line 393062 (113.392, 32.707) -> (168.075, 22.555) chain of 102 moves, printed-file line 395777
+- layer 279 Z 181.500 line 393167 (168.395, 22.649) -> (114.251, 25.652) chain of 115 moves, printed-file line 395882
+- layer 279 Z 181.500 line 393397 (117.131, 1.462) -> (136.651, 1.473) printed-file line 396112
+- layer 279 Z 181.500 line 393409 (138.251, 1.371) -> (146.540, 1.368) printed-file line 396124
+- layer 279 Z 181.500 line 393421 (148.140, 1.482) -> (150.700, 2.274) printed-file line 396136
+- layer 279 Z 181.500 line 393552 (167.020, 19.182) -> (116.022, 5.507) chain of 58 moves, printed-file line 396266
+- layer 279 Z 181.500 line 393767 (129.436, 3.401) -> (153.443, 3.292) chain of 35 moves, printed-file line 396481
+- layer 279 Z 181.500 line 393957 (161.322, 10.151) -> (122.422, 7.952) chain of 63 moves, printed-file line 396671
+- layer 279 Z 181.500 line 394159 (119.528, 11.820) -> (162.651, 11.862) chain of 72 moves, printed-file line 396873
+- layer 279 Z 181.500 line 394278 (165.539, 16.203) -> (116.208, 18.928) chain of 84 moves, printed-file line 396992
+- layer 279 Z 181.500 line 394395 (114.744, 23.414) -> (139.954, 0.860) chain of 85 moves, printed-file line 397109
+- layer 279 Z 181.500 line 394889 (139.954, 0.860) -> (139.954, 0.090) printed-file line 397603
+- layer 280 Z 182.151 line 395422 (139.941, 0.090) -> (112.102, 37.817) chain of 54 moves, printed-file line 398136
+- layer 280 Z 182.151 line 395479 (112.422, 36.622) -> (112.422, 35.629) printed-file line 398193
+- layer 280 Z 182.151 line 395483 (112.742, 35.110) -> (112.742, 33.298) printed-file line 398197
+- layer 280 Z 182.151 line 395487 (113.062, 33.573) -> (113.062, 31.628) printed-file line 398201
+- layer 280 Z 182.151 line 395491 (113.382, 31.602) -> (113.062, 32.601) printed-file line 398205
+- layer 280 Z 182.151 line 395495 (113.382, 32.250) -> (168.055, 22.641) chain of 107 moves, printed-file line 398209
+- layer 280 Z 182.151 line 395605 (168.375, 22.745) -> (113.794, 24.939) chain of 73 moves, printed-file line 398319
+- layer 280 Z 182.151 line 395795 (116.994, 1.694) -> (136.194, 1.484) printed-file line 398509
+- layer 280 Z 182.151 line 395807 (137.794, 1.371) -> (146.690, 1.363) printed-file line 398521
+- layer 280 Z 182.151 line 395819 (148.290, 1.487) -> (150.850, 2.332) printed-file line 398533
+- layer 280 Z 182.151 line 395950 (166.850, 18.741) -> (114.099, 25.314) chain of 119 moves, printed-file line 398663
+- layer 280 Z 182.151 line 396507 (133.571, 1.490) -> (152.761, 2.969) printed-file line 399215
+- layer 280 Z 182.151 line 396764 (165.152, 15.697) -> (139.941, 0.860) chain of 61 moves, printed-file line 399469
+- layer 280 Z 182.151 line 397252 (139.941, 0.860) -> (139.941, 0.090) printed-file line 399957
+- layer 281 Z 182.801 line 397801 (139.928, 0.090) -> (112.454, 35.006) chain of 51 moves, printed-file line 400506
+- layer 281 Z 182.801 line 397855 (112.774, 34.439) -> (112.774, 32.530) printed-file line 400560
+- layer 281 Z 182.801 line 397859 (113.094, 32.226) -> (112.774, 33.485) printed-file line 400564
+- layer 281 Z 182.801 line 397863 (113.094, 33.018) -> (113.094, 31.433) printed-file line 400568
+- layer 281 Z 182.801 line 397867 (113.414, 31.496) -> (168.028, 22.714) chain of 112 moves, printed-file line 400572
+- layer 281 Z 182.801 line 397982 (168.348, 22.808) -> (113.661, 26.098) chain of 80 moves, printed-file line 400687
+- layer 281 Z 182.801 line 398183 (117.181, 1.394) -> (136.061, 1.467) printed-file line 400888
+- layer 281 Z 182.801 line 398193 (137.341, 1.370) -> (147.125, 1.375) printed-file line 400898
+- layer 281 Z 182.801 line 398201 (148.085, 1.454) -> (150.325, 2.144) printed-file line 400906
+- layer 281 Z 182.801 line 398332 (165.365, 12.112) -> (115.868, 19.352) chain of 126 moves, printed-file line 401036
+- layer 281 Z 182.801 line 398821 (133.174, 1.490) -> (151.956, 2.611) printed-file line 401511
+- layer 281 Z 182.801 line 399056 (164.861, 15.321) -> (139.928, 0.860) chain of 63 moves, printed-file line 401743
+- layer 281 Z 182.801 line 399540 (139.928, 0.860) -> (139.928, 0.090) printed-file line 402227
+- layer 282 Z 183.452 line 400067 (139.915, 0.090) -> (112.139, 36.691) chain of 49 moves, printed-file line 402754
+- layer 282 Z 183.452 line 400119 (112.459, 35.456) -> (112.459, 34.519) printed-file line 402806
+- layer 282 Z 183.452 line 400123 (112.779, 33.895) -> (112.779, 31.787) printed-file line 402810
+- layer 282 Z 183.452 line 400129 (113.419, 31.257) -> (112.779, 32.841) printed-file line 402816
+- layer 282 Z 183.452 line 400133 (113.099, 32.465) -> (168.007, 22.799) chain of 111 moves, printed-file line 402820
+- layer 282 Z 183.452 line 400247 (168.327, 22.898) -> (113.524, 26.008) chain of 75 moves, printed-file line 402934
+- layer 282 Z 183.452 line 400441 (117.044, 1.614) -> (135.604, 1.484) printed-file line 403128
+- layer 282 Z 183.452 line 400453 (137.204, 1.356) -> (147.026, 1.355) printed-file line 403140
+- layer 282 Z 183.452 line 400463 (148.306, 1.472) -> (150.546, 2.208) printed-file line 403150
+- layer 282 Z 183.452 line 400598 (166.866, 19.111) -> (115.687, 19.605) chain of 120 moves, printed-file line 403284
+- layer 282 Z 183.452 line 401060 (132.830, 1.490) -> (151.184, 2.305) printed-file line 403735
+- layer 282 Z 183.452 line 401283 (164.620, 15.042) -> (139.915, 0.860) chain of 65 moves, printed-file line 403955
+- layer 282 Z 183.452 line 401769 (139.915, 0.860) -> (139.915, 0.090) printed-file line 404441
+- layer 283 Z 184.102 line 402310 (139.903, 0.090) -> (112.471, 33.924) chain of 55 moves, printed-file line 404982
+- layer 283 Z 184.102 line 402368 (112.791, 33.400) -> (112.791, 31.619) printed-file line 405040
+- layer 283 Z 184.102 line 402372 (113.111, 31.804) -> (167.972, 22.846) chain of 103 moves, printed-file line 405044
+- layer 283 Z 184.102 line 402478 (168.292, 22.939) -> (113.393, 26.454) chain of 77 moves, printed-file line 405150
+- layer 283 Z 184.102 line 402672 (117.233, 1.387) -> (135.473, 1.476) printed-file line 405344
+- layer 283 Z 184.102 line 402682 (136.753, 1.372) -> (147.155, 1.356) printed-file line 405354
+- layer 283 Z 184.102 line 402692 (148.435, 1.365) -> (150.675, 2.267) printed-file line 405364
+- layer 283 Z 184.102 line 402823 (165.395, 12.715) -> (115.502, 19.891) chain of 120 moves, printed-file line 405494
+- layer 283 Z 184.102 line 403289 (132.440, 1.490) -> (150.434, 2.029) printed-file line 405949
+- layer 283 Z 184.102 line 403502 (164.419, 14.821) -> (139.903, 0.860) chain of 65 moves, printed-file line 406159
+- layer 283 Z 184.102 line 403984 (139.903, 0.860) -> (139.903, 0.090) printed-file line 406641
+- layer 284 Z 184.753 line 404513 (139.890, 0.090) -> (112.483, 32.793) chain of 52 moves, printed-file line 407170
+- layer 284 Z 184.753 line 404568 (112.803, 32.849) -> (112.803, 31.975) printed-file line 407225
+- layer 284 Z 184.753 line 404572 (113.123, 31.640) -> (167.942, 22.901) chain of 111 moves, printed-file line 407229
+- layer 284 Z 184.753 line 404686 (168.262, 23.005) -> (113.262, 26.613) chain of 77 moves, printed-file line 407343
+- layer 284 Z 184.753 line 404882 (117.102, 1.614) -> (135.342, 1.468) printed-file line 407539
+- layer 284 Z 184.753 line 404892 (136.622, 1.364) -> (147.256, 1.359) printed-file line 407549
+- layer 284 Z 184.753 line 404900 (148.216, 1.465) -> (150.456, 2.198) printed-file line 407557
+- layer 284 Z 184.753 line 405035 (166.776, 19.150) -> (115.314, 20.194) chain of 119 moves, printed-file line 407691
+- layer 284 Z 184.753 line 405519 (131.899, 1.490) -> (149.609, 1.804) printed-file line 408165
+- layer 284 Z 184.753 line 405738 (164.246, 14.644) -> (139.890, 0.860) chain of 62 moves, printed-file line 408381
+- layer 284 Z 184.753 line 406233 (139.890, 0.860) -> (139.890, 0.090) printed-file line 408876
+- layer 285 Z 185.403 line 406790 (139.877, 0.090) -> (112.198, 34.882) chain of 53 moves, printed-file line 409433
+- layer 285 Z 185.403 line 406846 (112.518, 33.764) -> (112.518, 32.174) printed-file line 409489
+- layer 285 Z 185.403 line 406850 (112.838, 32.222) -> (167.912, 22.957) chain of 103 moves, printed-file line 409493
+- layer 285 Z 185.403 line 406956 (168.232, 23.073) -> (113.149, 26.617) chain of 74 moves, printed-file line 409599
+- layer 285 Z 185.403 line 407151 (117.309, 1.386) -> (134.909, 1.483) printed-file line 409794
+- layer 285 Z 185.403 line 407161 (136.189, 1.377) -> (147.304, 1.364) printed-file line 409804
+- layer 285 Z 185.403 line 407169 (148.264, 1.475) -> (150.184, 2.124) printed-file line 409812
+- layer 285 Z 185.403 line 407304 (165.544, 13.855) -> (120.848, 1.490) chain of 32 moves, printed-file line 409946
+- layer 285 Z 185.403 line 407363 (130.838, 1.490) -> (156.049, 1.490) printed-file line 410003
+- layer 285 Z 185.403 line 407474 (156.070, 5.239) -> (126.199, 4.640) chain of 43 moves, printed-file line 410113
+- layer 285 Z 185.403 line 407708 (120.287, 10.091) -> (159.063, 8.012) chain of 61 moves, printed-file line 410347
+- layer 285 Z 185.403 line 407856 (164.088, 14.503) -> (117.840, 14.166) chain of 78 moves, printed-file line 410495
+- layer 285 Z 185.403 line 408031 (113.857, 20.579) -> (139.877, 0.860) chain of 37 moves, printed-file line 410670
+- layer 285 Z 185.403 line 408477 (139.877, 0.860) -> (139.877, 0.090) printed-file line 411116
+- layer 286 Z 186.054 line 408996 (139.865, 0.090) -> (112.209, 32.271) chain of 46 moves, printed-file line 411635
+- layer 286 Z 186.054 line 409045 (112.529, 32.504) -> (112.209, 33.588) printed-file line 411684
+- layer 286 Z 186.054 line 409049 (112.529, 33.262) -> (167.872, 23.001) chain of 110 moves, printed-file line 411688
+- layer 286 Z 186.054 line 409162 (168.192, 23.099) -> (113.042, 27.468) chain of 79 moves, printed-file line 411801
+- layer 286 Z 186.054 line 409366 (117.202, 1.596) -> (134.802, 1.472) printed-file line 412005
+- layer 286 Z 186.054 line 409376 (136.082, 1.367) -> (147.358, 1.372) printed-file line 412015
+- layer 286 Z 186.054 line 409384 (148.318, 1.486) -> (149.918, 2.051) printed-file line 412023
+- layer 286 Z 186.054 line 409605 (156.077, 5.290) -> (126.449, 4.478) chain of 50 moves, printed-file line 412243
+- layer 286 Z 186.054 line 409824 (120.341, 9.963) -> (158.964, 7.993) chain of 71 moves, printed-file line 412462
+- layer 286 Z 186.054 line 409978 (163.934, 14.379) -> (118.034, 13.696) chain of 83 moves, printed-file line 412616
+- layer 286 Z 186.054 line 410146 (113.742, 21.397) -> (139.865, 0.860) chain of 38 moves, printed-file line 412784
+- layer 286 Z 186.054 line 410607 (139.865, 0.860) -> (139.865, 0.090) printed-file line 413245
+- layer 287 Z 186.704 line 411144 (139.853, 0.090) -> (112.209, 32.668) chain of 47 moves, printed-file line 413782
+- layer 287 Z 186.704 line 411194 (112.529, 32.717) -> (167.832, 23.045) chain of 109 moves, printed-file line 413832
+- layer 287 Z 186.704 line 411306 (168.152, 23.138) -> (113.002, 27.338) chain of 78 moves, printed-file line 413944
+- layer 287 Z 186.704 line 411511 (117.482, 1.356) -> (134.762, 1.459) printed-file line 414149
+- layer 287 Z 186.704 line 411519 (135.722, 1.378) -> (147.425, 1.382) printed-file line 414157
+- layer 287 Z 186.704 line 411525 (148.065, 1.460) -> (149.985, 2.098) printed-file line 414163
+- layer 287 Z 186.704 line 411744 (156.127, 5.407) -> (126.728, 4.308) chain of 51 moves, printed-file line 414381
+- layer 287 Z 186.704 line 411966 (120.353, 9.893) -> (158.786, 7.893) chain of 74 moves, printed-file line 414603
+- layer 287 Z 186.704 line 412115 (163.787, 14.262) -> (118.170, 13.347) chain of 87 moves, printed-file line 414752
+- layer 287 Z 186.704 line 412289 (113.649, 21.972) -> (139.853, 0.860) chain of 37 moves, printed-file line 414926
+- layer 287 Z 186.704 line 412761 (139.853, 0.860) -> (139.853, 0.090) printed-file line 415398
+- layer 288 Z 187.355 line 413308 (139.841, 0.090) -> (112.185, 33.013) chain of 49 moves, printed-file line 415945
+- layer 288 Z 187.355 line 413360 (112.505, 32.675) -> (167.794, 23.094) chain of 108 moves, printed-file line 415997
+- layer 288 Z 187.355 line 413471 (168.114, 23.192) -> (112.985, 27.029) chain of 80 moves, printed-file line 416108
+- layer 288 Z 187.355 line 413686 (117.465, 1.431) -> (134.425, 1.374) printed-file line 416323
+- layer 288 Z 187.355 line 413696 (135.705, 1.363) -> (147.100, 1.355) printed-file line 416333
+- layer 288 Z 187.355 line 413704 (148.060, 1.467) -> (149.980, 2.117) printed-file line 416341
+- layer 288 Z 187.355 line 413917 (156.273, 5.614) -> (127.024, 4.136) chain of 48 moves, printed-file line 416553
+- layer 288 Z 187.355 line 414136 (120.298, 9.916) -> (158.486, 7.675) chain of 63 moves, printed-file line 416772
+- layer 288 Z 187.355 line 414280 (163.634, 14.139) -> (118.293, 13.016) chain of 82 moves, printed-file line 416916
+- layer 288 Z 187.355 line 414431 (116.432, 16.694) -> (165.854, 17.700) chain of 90 moves, printed-file line 417067
+- layer 288 Z 187.355 line 414526 (166.031, 17.503) -> (114.519, 21.537) chain of 120 moves, printed-file line 417162
+- layer 288 Z 187.355 line 414665 (113.558, 22.555) -> (139.841, 0.860) chain of 41 moves, printed-file line 417301
+- layer 288 Z 187.355 line 415131 (139.841, 0.860) -> (139.841, 0.090) printed-file line 417767
+- layer 289 Z 188.006 line 415666 (139.829, 0.090) -> (111.790, 32.885) chain of 42 moves, printed-file line 418302
+- layer 289 Z 188.006 line 415713 (112.430, 32.686) -> (111.790, 33.757) printed-file line 418349
+- layer 289 Z 188.006 line 415717 (112.110, 33.925) -> (167.751, 23.120) chain of 118 moves, printed-file line 418353
+- layer 289 Z 188.006 line 415838 (168.071, 23.219) -> (112.968, 26.762) chain of 76 moves, printed-file line 418474
+- layer 289 Z 188.006 line 416050 (131.848, 2.278) -> (134.408, 1.475) printed-file line 418685
+- layer 289 Z 188.006 line 416058 (135.368, 1.376) -> (147.027, 1.356) printed-file line 418693
+- layer 289 Z 188.006 line 416066 (147.987, 1.467) -> (149.907, 2.138) printed-file line 418701
+- layer 289 Z 188.006 line 416207 (166.547, 19.320) -> (118.212, 1.490) chain of 39 moves, printed-file line 418841
+- layer 289 Z 188.006 line 416277 (128.451, 1.490) -> (153.414, 1.490) printed-file line 418909
+- layer 289 Z 188.006 line 416380 (151.903, 2.807) -> (127.319, 3.974) chain of 42 moves, printed-file line 419005
+- layer 289 Z 188.006 line 416621 (120.127, 10.101) -> (157.950, 7.230) chain of 69 moves, printed-file line 419246
+- layer 289 Z 188.006 line 416789 (163.450, 13.974) -> (118.446, 12.649) chain of 82 moves, printed-file line 419414
+- layer 289 Z 188.006 line 416948 (116.374, 16.682) -> (165.676, 17.511) chain of 95 moves, printed-file line 419573
+- layer 289 Z 188.006 line 417048 (165.896, 17.150) -> (114.152, 22.372) chain of 129 moves, printed-file line 419673
+- layer 289 Z 188.006 line 417194 (113.443, 23.435) -> (139.829, 0.860) chain of 37 moves, printed-file line 419819
+- layer 289 Z 188.006 line 417666 (139.829, 0.860) -> (139.829, 0.090) printed-file line 420291
+- layer 290 Z 188.656 line 418217 (139.815, 0.090) -> (111.696, 33.021) chain of 43 moves, printed-file line 420842
+- layer 290 Z 188.656 line 418265 (112.336, 32.631) -> (111.696, 33.855) printed-file line 420890
+- layer 290 Z 188.656 line 418269 (112.016, 33.901) -> (167.700, 23.138) chain of 116 moves, printed-file line 420894
+- layer 290 Z 188.656 line 418388 (168.020, 23.223) -> (112.956, 26.465) chain of 77 moves, printed-file line 421013
+- layer 290 Z 188.656 line 418606 (117.756, 1.364) -> (134.396, 1.460) printed-file line 421231
+- layer 290 Z 188.656 line 418614 (135.356, 1.362) -> (146.946, 1.360) printed-file line 421239
+- layer 290 Z 188.656 line 418622 (147.906, 1.475) -> (150.146, 2.280) printed-file line 421247
+- layer 290 Z 188.656 line 418761 (166.466, 19.265) -> (115.549, 7.117) chain of 63 moves, printed-file line 421385
+- layer 290 Z 188.656 line 419149 (129.018, 1.490) -> (152.443, 1.490) printed-file line 421771
+- layer 290 Z 188.656 line 419398 (164.220, 10.291) -> (139.815, 0.860) chain of 33 moves, printed-file line 422015
+- layer 290 Z 188.656 line 419856 (139.815, 0.860) -> (139.815, 0.090) printed-file line 422473
+- layer 291 Z 189.307 line 420393 (139.801, 0.090) -> (111.580, 34.051) chain of 48 moves, printed-file line 423010
+- layer 291 Z 189.307 line 420444 (111.900, 34.077) -> (111.900, 32.605) printed-file line 423061
+- layer 291 Z 189.307 line 420448 (112.220, 32.556) -> (167.651, 23.166) chain of 114 moves, printed-file line 423065
+- layer 291 Z 189.307 line 420565 (167.971, 23.257) -> (112.942, 26.189) chain of 83 moves, printed-file line 423182
+- layer 291 Z 189.307 line 420787 (117.742, 1.482) -> (134.062, 1.482) printed-file line 423404
+- layer 291 Z 189.307 line 420795 (135.022, 1.379) -> (146.877, 1.369) printed-file line 423412
+- layer 291 Z 189.307 line 420803 (147.837, 1.484) -> (150.077, 2.305) printed-file line 423420
+- layer 291 Z 189.307 line 420944 (166.397, 19.233) -> (115.658, 6.799) chain of 66 moves, printed-file line 423560
+- layer 291 Z 189.307 line 421285 (129.374, 1.490) -> (151.922, 1.490) printed-file line 423899
+- layer 291 Z 189.307 line 421514 (164.239, 10.631) -> (139.801, 0.860) chain of 34 moves, printed-file line 424123
+- layer 291 Z 189.307 line 421987 (139.801, 0.860) -> (139.801, 0.090) printed-file line 424596
+- layer 292 Z 189.957 line 422542 (139.784, 0.090) -> (111.475, 34.894) chain of 48 moves, printed-file line 425151
+- layer 292 Z 189.957 line 422593 (111.795, 34.044) -> (111.795, 32.254) printed-file line 425202
+- layer 292 Z 189.957 line 422597 (112.115, 32.409) -> (167.604, 23.197) chain of 120 moves, printed-file line 425206
+- layer 292 Z 189.957 line 422720 (167.924, 23.289) -> (112.932, 25.906) chain of 85 moves, printed-file line 425329
+- layer 292 Z 189.957 line 422942 (117.732, 1.640) -> (134.052, 1.467) printed-file line 425551
+- layer 292 Z 189.957 line 422950 (135.012, 1.366) -> (146.813, 1.374) printed-file line 425559
+- layer 292 Z 189.957 line 422956 (147.453, 1.452) -> (149.693, 2.206) printed-file line 425565
+- layer 292 Z 189.957 line 423099 (166.333, 19.234) -> (115.778, 6.458) chain of 67 moves, printed-file line 425707
+- layer 292 Z 189.957 line 423441 (129.728, 1.490) -> (151.539, 1.490) printed-file line 426047
+- layer 292 Z 189.957 line 423643 (164.269, 11.051) -> (139.784, 0.860) chain of 33 moves, printed-file line 426245
+- layer 292 Z 189.957 line 424135 (139.784, 0.860) -> (139.784, 0.090) printed-file line 426737
+- layer 293 Z 190.608 line 424702 (139.757, 0.090) -> (111.404, 35.032) chain of 46 moves, printed-file line 427304
+- layer 293 Z 190.608 line 424751 (111.724, 33.866) -> (111.724, 31.852) printed-file line 427353
+- layer 293 Z 190.608 line 424755 (112.044, 31.834) -> (111.724, 32.859) printed-file line 427357
+- layer 293 Z 190.608 line 424759 (112.044, 32.487) -> (167.543, 23.205) chain of 121 moves, printed-file line 427361
+- layer 293 Z 190.608 line 424883 (167.863, 23.273) -> (167.863, 23.900) printed-file line 427485
+- layer 293 Z 190.608 line 424887 (168.183, 24.761) -> (112.922, 25.631) chain of 81 moves, printed-file line 427489
+- layer 293 Z 190.608 line 425107 (118.042, 1.474) -> (134.042, 1.454) printed-file line 427709
+- layer 293 Z 190.608 line 425115 (135.002, 1.361) -> (146.699, 1.371) printed-file line 427717
+- layer 293 Z 190.608 line 425121 (147.339, 1.451) -> (149.579, 2.210) printed-file line 427723
+- layer 293 Z 190.608 line 425266 (166.219, 19.085) -> (115.908, 6.153) chain of 62 moves, printed-file line 427867
+- layer 293 Z 190.608 line 425607 (130.168, 1.490) -> (151.195, 1.490) printed-file line 428206
+- layer 293 Z 190.608 line 425803 (164.295, 11.457) -> (139.757, 0.860) chain of 32 moves, printed-file line 428398
+- layer 293 Z 190.608 line 426292 (139.757, 0.860) -> (139.757, 0.090) printed-file line 428887
+- layer 294 Z 191.258 line 426839 (139.716, 0.090) -> (111.689, 31.429) chain of 45 moves, printed-file line 429434
+- layer 294 Z 191.258 line 426887 (112.009, 31.486) -> (111.689, 32.478) printed-file line 429482
+- layer 294 Z 191.258 line 426891 (112.009, 32.204) -> (167.479, 23.211) chain of 104 moves, printed-file line 429486
+- layer 294 Z 191.258 line 426998 (167.799, 23.282) -> (167.799, 23.912) printed-file line 429593
+- layer 294 Z 191.258 line 427002 (168.119, 24.747) -> (112.915, 25.339) chain of 81 moves, printed-file line 429597
+- layer 294 Z 191.258 line 427226 (118.355, 1.366) -> (134.035, 1.458) printed-file line 429821
+- layer 294 Z 191.258 line 427234 (134.995, 1.357) -> (146.452, 1.355) printed-file line 429829
+- layer 294 Z 191.258 line 427242 (147.412, 1.481) -> (149.332, 2.174) printed-file line 429837
+- layer 294 Z 191.258 line 427391 (166.292, 19.543) -> (116.045, 5.907) chain of 63 moves, printed-file line 429985
+- layer 294 Z 191.258 line 427799 (132.467, 1.844) -> (148.468, 1.753) printed-file line 430381
+- layer 294 Z 191.258 line 428055 (162.329, 6.216) -> (139.716, 0.860) printed-file line 430625
+- layer 294 Z 191.258 line 428485 (139.716, 0.860) -> (139.716, 0.090) printed-file line 431055
+- layer 295 Z 191.909 line 429012 (139.689, 0.090) -> (111.686, 30.989) chain of 43 moves, printed-file line 431582
+- layer 295 Z 191.909 line 429058 (112.006, 31.066) -> (111.686, 32.037) printed-file line 431628
+- layer 295 Z 191.909 line 429062 (112.006, 31.800) -> (167.421, 23.223) chain of 113 moves, printed-file line 431632
+- layer 295 Z 191.909 line 429178 (167.741, 23.301) -> (167.741, 23.932) printed-file line 431748
+- layer 295 Z 191.909 line 429182 (168.061, 24.762) -> (112.910, 25.084) chain of 82 moves, printed-file line 431752
+- layer 295 Z 191.909 line 429407 (118.350, 1.511) -> (134.030, 1.463) printed-file line 431977
+- layer 295 Z 191.909 line 429415 (134.990, 1.364) -> (146.224, 1.366) printed-file line 431985
+- layer 295 Z 191.909 line 429423 (147.184, 1.479) -> (149.104, 2.163) printed-file line 431993
+- layer 295 Z 191.909 line 429574 (166.064, 19.048) -> (116.181, 5.701) chain of 62 moves, printed-file line 432143
+- layer 295 Z 191.909 line 429737 (124.637, 5.602) -> (153.824, 4.406) chain of 53 moves, printed-file line 432306
+- layer 295 Z 191.909 line 429923 (159.835, 9.975) -> (121.460, 8.439) chain of 71 moves, printed-file line 432492
+- layer 295 Z 191.909 line 430101 (117.144, 14.547) -> (162.497, 13.370) chain of 83 moves, printed-file line 432670
+- layer 295 Z 191.909 line 430223 (164.693, 16.635) -> (115.004, 18.969) chain of 93 moves, printed-file line 432792
+- layer 295 Z 191.909 line 430345 (113.941, 21.627) -> (139.689, 0.860) chain of 75 moves, printed-file line 432914
+- layer 295 Z 191.909 line 430869 (139.689, 0.860) -> (139.689, 0.090) printed-file line 433438
+- layer 296 Z 192.559 line 431400 (139.669, 0.090) -> (111.698, 30.538) chain of 45 moves, printed-file line 433969
+- layer 296 Z 192.559 line 431448 (112.018, 30.598) -> (111.698, 31.575) printed-file line 434017
+- layer 296 Z 192.559 line 431452 (112.018, 31.309) -> (167.357, 23.222) chain of 115 moves, printed-file line 434021
+- layer 296 Z 192.559 line 431570 (167.677, 23.293) -> (167.677, 23.916) printed-file line 434139
+- layer 296 Z 192.559 line 431574 (167.997, 24.767) -> (112.902, 24.836) chain of 84 moves, printed-file line 434143
+- layer 296 Z 192.559 line 431803 (118.662, 1.428) -> (134.022, 1.478) printed-file line 434372
+- layer 296 Z 192.559 line 431811 (134.982, 1.371) -> (145.871, 1.373) printed-file line 434380
+- layer 296 Z 192.559 line 431819 (146.831, 1.471) -> (148.751, 2.111) printed-file line 434388
+- layer 296 Z 192.559 line 431972 (166.031, 19.167) -> (116.327, 5.522) chain of 62 moves, printed-file line 434540
+- layer 296 Z 192.559 line 432143 (128.546, 3.385) -> (153.534, 4.302) chain of 49 moves, printed-file line 434711
+- layer 296 Z 192.559 line 432317 (159.671, 9.923) -> (121.621, 8.296) chain of 71 moves, printed-file line 434885
+- layer 296 Z 192.559 line 432491 (117.461, 13.916) -> (162.258, 13.179) chain of 86 moves, printed-file line 435059
+- layer 296 Z 192.559 line 432616 (164.560, 16.561) -> (115.058, 18.696) chain of 100 moves, printed-file line 435184
+- layer 296 Z 192.559 line 432743 (113.763, 21.924) -> (139.669, 0.860) chain of 76 moves, printed-file line 435311
+- layer 296 Z 192.559 line 433274 (139.669, 0.860) -> (139.669, 0.090) printed-file line 435842
+- layer 297 Z 193.210 line 433819 (139.648, 0.090) -> (111.712, 30.198) chain of 44 moves, printed-file line 436387
+- layer 297 Z 193.210 line 433866 (112.032, 30.223) -> (111.712, 31.161) printed-file line 436434
+- layer 297 Z 193.210 line 433870 (112.032, 30.849) -> (167.288, 23.224) chain of 119 moves, printed-file line 436438
+- layer 297 Z 193.210 line 433992 (167.608, 23.296) -> (167.608, 23.909) printed-file line 436560
+- layer 297 Z 193.210 line 433996 (167.928, 24.738) -> (112.897, 24.573) chain of 84 moves, printed-file line 436564
+- layer 297 Z 193.210 line 434223 (118.977, 1.386) -> (134.337, 1.455) printed-file line 436791
+- layer 297 Z 193.210 line 434229 (134.977, 1.378) -> (145.518, 1.369) printed-file line 436797
+- layer 297 Z 193.210 line 434237 (146.478, 1.462) -> (148.078, 1.984) printed-file line 436805
+- layer 297 Z 193.210 line 434396 (165.998, 19.283) -> (116.500, 5.336) chain of 64 moves, printed-file line 436963
+- layer 297 Z 193.210 line 434583 (128.847, 3.279) -> (153.185, 4.192) chain of 45 moves, printed-file line 437150
+- layer 297 Z 193.210 line 434755 (159.490, 9.853) -> (121.845, 8.088) chain of 69 moves, printed-file line 437322
+- layer 297 Z 193.210 line 434933 (118.006, 12.972) -> (162.002, 12.976) chain of 82 moves, printed-file line 437500
+- layer 297 Z 193.210 line 435048 (164.422, 16.475) -> (115.067, 18.521) chain of 99 moves, printed-file line 437615
+- layer 297 Z 193.210 line 435172 (113.590, 22.212) -> (139.648, 0.860) chain of 76 moves, printed-file line 437739
+- layer 297 Z 193.210 line 435701 (139.648, 0.860) -> (139.648, 0.090) printed-file line 438268
+- layer 298 Z 193.860 line 436234 (139.627, 0.090) -> (111.722, 29.848) chain of 50 moves, printed-file line 438801
+- layer 298 Z 193.860 line 436287 (112.042, 29.853) -> (111.722, 30.739) printed-file line 438854
+- layer 298 Z 193.860 line 436291 (112.042, 30.403) -> (167.221, 23.230) chain of 113 moves, printed-file line 438858
+- layer 298 Z 193.860 line 436407 (167.541, 23.310) -> (167.541, 23.920) printed-file line 438974
+- layer 298 Z 193.860 line 436411 (167.861, 24.723) -> (112.894, 24.328) chain of 88 moves, printed-file line 438978
+- layer 298 Z 193.860 line 436651 (118.974, 1.534) -> (134.334, 1.457) printed-file line 439211
+- layer 298 Z 193.860 line 436657 (134.974, 1.384) -> (145.110, 1.362) printed-file line 439217
+- layer 298 Z 193.860 line 436665 (146.070, 1.455) -> (147.990, 2.057) printed-file line 439225
+- layer 298 Z 193.860 line 436828 (165.910, 19.272) -> (116.738, 5.065) chain of 65 moves, printed-file line 439387
+- layer 298 Z 193.860 line 437040 (129.041, 3.232) -> (152.818, 4.103) chain of 45 moves, printed-file line 439599
+- layer 298 Z 193.860 line 437224 (159.260, 9.735) -> (122.176, 7.798) chain of 70 moves, printed-file line 439783
+- layer 298 Z 193.860 line 437427 (118.704, 11.920) -> (161.732, 12.755) chain of 83 moves, printed-file line 439986
+- layer 298 Z 193.860 line 437547 (164.278, 16.391) -> (115.059, 18.409) chain of 98 moves, printed-file line 440106
+- layer 298 Z 193.860 line 437672 (113.400, 22.536) -> (139.627, 0.860) chain of 80 moves, printed-file line 440231
+- layer 298 Z 193.860 line 438213 (139.627, 0.860) -> (139.627, 0.090) printed-file line 440772
+- layer 299 Z 194.511 line 438754 (139.607, 0.090) -> (111.739, 29.450) chain of 51 moves, printed-file line 441313
+- layer 299 Z 194.511 line 438808 (112.059, 29.452) -> (111.739, 30.296) printed-file line 441367
+- layer 299 Z 194.511 line 438812 (112.059, 29.998) -> (167.138, 23.204) chain of 121 moves, printed-file line 441371
+- layer 299 Z 194.511 line 438936 (167.458, 23.275) -> (167.458, 23.906) printed-file line 441495
+- layer 299 Z 194.511 line 438940 (167.778, 24.694) -> (112.891, 24.059) chain of 92 moves, printed-file line 441499
+- layer 299 Z 194.511 line 439187 (119.291, 1.495) -> (134.331, 1.458) printed-file line 441738
+- layer 299 Z 194.511 line 439195 (135.291, 1.366) -> (144.865, 1.380) printed-file line 441746
+- layer 299 Z 194.511 line 439203 (145.825, 1.468) -> (148.385, 2.284) printed-file line 441754
+- layer 299 Z 194.511 line 439362 (165.025, 15.715) -> (115.029, 18.348) chain of 136 moves, printed-file line 441912
+- layer 299 Z 194.511 line 439862 (129.225, 3.190) -> (152.497, 4.044) chain of 45 moves, printed-file line 442409
+- layer 299 Z 194.511 line 440177 (164.118, 16.294) -> (139.607, 0.860) chain of 72 moves, printed-file line 442721
+- layer 299 Z 194.511 line 440714 (139.607, 0.860) -> (139.607, 0.090) printed-file line 443258
+- layer 300 Z 195.161 line 441261 (139.581, 0.090) -> (111.760, 28.990) chain of 50 moves, printed-file line 443805
+- layer 300 Z 195.161 line 441314 (112.080, 29.250) -> (167.060, 23.191) chain of 120 moves, printed-file line 443858
+- layer 300 Z 195.161 line 441437 (167.380, 23.273) -> (167.380, 23.884) printed-file line 443981
+- layer 300 Z 195.161 line 441441 (167.700, 24.677) -> (112.891, 23.820) chain of 90 moves, printed-file line 443985
+- layer 300 Z 195.161 line 441692 (119.611, 1.463) -> (134.331, 1.485) printed-file line 444226
+- layer 300 Z 195.161 line 441702 (135.611, 1.364) -> (144.267, 1.371) printed-file line 444236
+- layer 300 Z 195.161 line 441712 (145.547, 1.480) -> (148.427, 2.391) printed-file line 444246
+- layer 300 Z 195.161 line 441875 (165.707, 19.120) -> (114.974, 18.336) chain of 129 moves, printed-file line 444408
+- layer 300 Z 195.161 line 442299 (133.220, 1.490) -> (152.254, 4.033) printed-file line 444826
+- layer 300 Z 195.161 line 442502 (163.946, 16.181) -> (139.581, 0.860) chain of 67 moves, printed-file line 445026
+- layer 300 Z 195.161 line 443052 (139.581, 0.860) -> (139.581, 0.090) printed-file line 445576
+- layer 301 Z 195.812 line 443615 (139.555, 0.090) -> (111.459, 31.496) chain of 51 moves, printed-file line 446139
+- layer 301 Z 195.812 line 443669 (111.779, 30.179) -> (111.779, 28.613) printed-file line 446193
+- layer 301 Z 195.812 line 443673 (112.099, 28.829) -> (166.976, 23.168) chain of 125 moves, printed-file line 446197
+- layer 301 Z 195.812 line 443801 (167.296, 23.230) -> (167.296, 23.840) printed-file line 446325
+- layer 301 Z 195.812 line 443805 (167.616, 24.644) -> (112.896, 23.550) chain of 88 moves, printed-file line 446329
+- layer 301 Z 195.812 line 444059 (132.416, 2.226) -> (134.656, 1.482) printed-file line 446574
+- layer 301 Z 195.812 line 444069 (135.936, 1.364) -> (143.558, 1.369) printed-file line 446584
+- layer 301 Z 195.812 line 444079 (144.838, 1.470) -> (148.678, 2.606) printed-file line 446594
+- layer 301 Z 195.812 line 444242 (165.638, 19.176) -> (114.883, 18.410) chain of 130 moves, printed-file line 446756
+- layer 301 Z 195.812 line 444646 (132.877, 1.490) -> (145.854, 1.490) printed-file line 447153
+- layer 301 Z 195.812 line 444815 (163.745, 16.023) -> (139.555, 0.860) chain of 64 moves, printed-file line 447313
+- layer 301 Z 195.812 line 445354 (139.555, 0.860) -> (139.555, 0.090) printed-file line 447852
+- layer 302 Z 196.463 line 445909 (139.528, 0.090) -> (111.797, 28.460) chain of 53 moves, printed-file line 448407
+- layer 302 Z 196.463 line 445965 (112.117, 28.432) -> (166.887, 23.137) chain of 119 moves, printed-file line 448463
+- layer 302 Z 196.463 line 446087 (167.207, 23.208) -> (167.207, 23.808) printed-file line 448585
+- layer 302 Z 196.463 line 446091 (167.527, 24.595) -> (112.901, 23.325) chain of 99 moves, printed-file line 448589
+- layer 302 Z 196.463 line 446361 (120.261, 1.455) -> (134.981, 1.485) printed-file line 448849
+- layer 302 Z 196.463 line 446373 (136.581, 1.361) -> (142.661, 1.373) printed-file line 448861
+- layer 302 Z 196.463 line 446385 (144.261, 1.483) -> (148.421, 2.669) printed-file line 448873
+- layer 302 Z 196.463 line 446552 (165.701, 19.628) -> (114.721, 18.642) chain of 129 moves, printed-file line 449039
+- layer 302 Z 196.463 line 446957 (132.497, 1.490) -> (146.209, 1.490) printed-file line 449437
+- layer 302 Z 196.463 line 447128 (163.504, 15.804) -> (139.528, 0.860) chain of 75 moves, printed-file line 449599
+- layer 302 Z 196.463 line 447700 (139.528, 0.860) -> (139.528, 0.090) printed-file line 450171
+- layer 303 Z 197.113 line 448281 (139.496, 0.090) -> (111.494, 30.452) chain of 61 moves, printed-file line 450752
+- layer 303 Z 197.113 line 448345 (111.814, 29.131) -> (111.814, 28.152) printed-file line 450816
+- layer 303 Z 197.113 line 448349 (112.134, 28.111) -> (166.807, 23.127) chain of 113 moves, printed-file line 450820
+- layer 303 Z 197.113 line 448465 (167.127, 23.223) -> (167.127, 23.805) printed-file line 450936
+- layer 303 Z 197.113 line 448469 (167.447, 24.587) -> (112.909, 23.071) chain of 107 moves, printed-file line 450940
+- layer 303 Z 197.113 line 448757 (120.589, 1.467) -> (135.629, 1.481) printed-file line 451212
+- layer 303 Z 197.113 line 448775 (138.189, 1.356) -> (141.069, 1.357) printed-file line 451230
+- layer 303 Z 197.113 line 448791 (143.309, 1.470) -> (148.109, 2.713) printed-file line 451246
+- layer 303 Z 197.113 line 448960 (165.069, 17.630) -> (114.412, 19.176) chain of 132 moves, printed-file line 451414
+- layer 303 Z 197.113 line 449384 (131.985, 1.490) -> (146.564, 1.490) printed-file line 451835
+- layer 303 Z 197.113 line 449566 (163.169, 15.476) -> (139.496, 0.860) chain of 84 moves, printed-file line 452015
+- layer 303 Z 197.113 line 450157 (139.496, 0.860) -> (139.496, 0.090) printed-file line 452606
+- layer 304 Z 197.764 line 450750 (139.464, 0.090) -> (111.508, 29.996) chain of 53 moves, printed-file line 453199
+- layer 304 Z 197.764 line 450806 (111.828, 28.689) -> (111.828, 27.741) printed-file line 453255
+- layer 304 Z 197.764 line 450810 (112.148, 27.723) -> (166.704, 23.081) chain of 124 moves, printed-file line 453259
+- layer 304 Z 197.764 line 450937 (167.024, 23.142) -> (167.024, 23.740) printed-file line 453386
+- layer 304 Z 197.764 line 450941 (167.344, 24.529) -> (112.921, 22.833) chain of 100 moves, printed-file line 453390
+- layer 304 Z 197.764 line 451224 (120.921, 1.479) -> (136.601, 1.476) printed-file line 453655
+- layer 304 Z 197.764 line 451262 (142.361, 1.357) -> (148.121, 2.890) printed-file line 453693
+- layer 304 Z 197.764 line 451433 (165.401, 19.289) -> (121.021, 1.591) chain of 55 moves, printed-file line 453863
+- layer 304 Z 197.764 line 451517 (131.052, 1.490) -> (147.102, 1.490) printed-file line 453945
+- layer 304 Z 197.764 line 451639 (148.845, 3.011) -> (126.457, 5.173) chain of 45 moves, printed-file line 454061
+- layer 304 Z 197.764 line 451850 (120.325, 10.134) -> (158.071, 9.343) chain of 75 moves, printed-file line 454271
+- layer 304 Z 197.764 line 451976 (162.633, 14.887) -> (117.506, 13.701) chain of 93 moves, printed-file line 454397
+- layer 304 Z 197.764 line 452154 (113.331, 21.093) -> (139.464, 0.860) chain of 48 moves, printed-file line 454575
+- layer 304 Z 197.764 line 452725 (139.464, 0.860) -> (139.464, 0.090) printed-file line 455146
+- layer 305 Z 198.414 line 453332 (139.426, 0.090) -> (111.528, 29.477) chain of 53 moves, printed-file line 455753
+- layer 305 Z 198.414 line 453388 (111.848, 28.270) -> (111.848, 27.351) printed-file line 455809
+- layer 305 Z 198.414 line 453392 (112.168, 27.320) -> (166.607, 23.043) chain of 120 moves, printed-file line 455813
+- layer 305 Z 198.414 line 453515 (166.927, 23.139) -> (166.927, 23.709) printed-file line 455936
+- layer 305 Z 198.414 line 453519 (167.247, 24.484) -> (112.940, 22.633) chain of 101 moves, printed-file line 455940
+- layer 305 Z 198.414 line 453801 (121.260, 1.508) -> (137.900, 1.355) printed-file line 456208
+- layer 305 Z 198.414 line 453819 (140.460, 1.487) -> (148.140, 3.101) printed-file line 456226
+- layer 305 Z 198.414 line 454085 (149.345, 3.408) -> (126.907, 5.041) chain of 45 moves, printed-file line 456490
+- layer 305 Z 198.414 line 454279 (120.532, 10.010) -> (157.752, 9.167) chain of 73 moves, printed-file line 456684
+- layer 305 Z 198.414 line 454425 (160.637, 12.411) -> (117.721, 13.422) chain of 86 moves, printed-file line 456830
+- layer 305 Z 198.414 line 454570 (115.737, 16.474) -> (139.426, 0.860) chain of 86 moves, printed-file line 456975
+- layer 305 Z 198.414 line 455163 (139.426, 0.860) -> (139.426, 0.090) printed-file line 457568
+- layer 306 Z 199.065 line 455748 (139.387, 0.090) -> (111.547, 29.023) chain of 57 moves, printed-file line 458153
+- layer 306 Z 199.065 line 455808 (111.867, 27.849) -> (111.867, 26.939) printed-file line 458213
+- layer 306 Z 199.065 line 455812 (112.187, 26.920) -> (166.515, 23.020) chain of 116 moves, printed-file line 458217
+- layer 306 Z 199.065 line 455931 (166.835, 23.119) -> (166.835, 23.679) printed-file line 458336
+- layer 306 Z 199.065 line 455935 (167.155, 24.469) -> (112.995, 22.327) chain of 108 moves, printed-file line 458340
+- layer 306 Z 199.065 line 456223 (121.635, 1.533) -> (147.875, 3.206) printed-file line 458615
+- layer 306 Z 199.065 line 456489 (149.551, 3.710) -> (127.330, 4.929) chain of 40 moves, printed-file line 458879
+- layer 306 Z 199.065 line 456681 (120.782, 9.846) -> (157.422, 9.015) chain of 72 moves, printed-file line 459070
+- layer 306 Z 199.065 line 456824 (160.302, 12.160) -> (117.931, 13.171) chain of 85 moves, printed-file line 459213
+- layer 306 Z 199.065 line 456964 (115.705, 16.506) -> (139.387, 0.860) chain of 91 moves, printed-file line 459353
+- layer 306 Z 199.065 line 457564 (139.387, 0.860) -> (139.387, 0.090) printed-file line 459953
+- layer 307 Z 199.715 line 458157 (139.344, 0.090) -> (111.568, 28.578) chain of 54 moves, printed-file line 460546
+- layer 307 Z 199.715 line 458214 (111.888, 27.432) -> (111.888, 26.548) printed-file line 460603
+- layer 307 Z 199.715 line 458218 (112.208, 26.517) -> (166.390, 22.944) chain of 133 moves, printed-file line 460607
+- layer 307 Z 199.715 line 458354 (166.710, 23.004) -> (166.710, 23.583) printed-file line 460743
+- layer 307 Z 199.715 line 458358 (167.030, 24.357) -> (113.069, 21.996) chain of 100 moves, printed-file line 460747
+- layer 307 Z 199.715 line 458649 (122.029, 1.565) -> (147.949, 3.441) printed-file line 461020
+- layer 307 Z 199.715 line 458913 (149.646, 3.961) -> (127.705, 4.891) chain of 45 moves, printed-file line 461282
+- layer 307 Z 199.715 line 459146 (123.368, 7.702) -> (157.102, 8.901) chain of 70 moves, printed-file line 461514
+- layer 307 Z 199.715 line 459291 (160.059, 12.027) -> (118.164, 12.936) chain of 97 moves, printed-file line 461659
+- layer 307 Z 199.715 line 459437 (115.723, 16.455) -> (139.344, 0.860) chain of 89 moves, printed-file line 461805
+- layer 307 Z 199.715 line 460061 (139.344, 0.860) -> (139.344, 0.090) printed-file line 462429
+- layer 308 Z 200.366 line 460674 (139.298, 0.090) -> (111.592, 28.107) chain of 54 moves, printed-file line 463042
+- layer 308 Z 200.366 line 460731 (111.912, 27.012) -> (111.912, 26.137) printed-file line 463099
+- layer 308 Z 200.366 line 460735 (112.232, 26.121) -> (166.275, 22.877) chain of 127 moves, printed-file line 463103
+- layer 308 Z 200.366 line 460865 (166.595, 22.961) -> (166.595, 23.523) printed-file line 463233
+- layer 308 Z 200.366 line 460869 (166.915, 24.279) -> (113.131, 21.615) chain of 100 moves, printed-file line 463237
+- layer 308 Z 200.366 line 461156 (122.411, 1.619) -> (147.691, 3.592) printed-file line 463510
+- layer 308 Z 200.366 line 461329 (164.651, 18.551) -> (127.250, 1.490) chain of 48 moves, printed-file line 463682
+- layer 308 Z 200.366 line 461402 (137.091, 1.490) -> (144.835, 1.490) printed-file line 463753
+- layer 308 Z 200.366 line 461523 (149.686, 4.211) -> (127.974, 4.925) chain of 45 moves, printed-file line 463867
+- layer 308 Z 200.366 line 461778 (124.066, 7.355) -> (156.820, 8.846) chain of 69 moves, printed-file line 464121
+- layer 308 Z 200.366 line 461918 (159.831, 11.942) -> (118.420, 12.696) chain of 89 moves, printed-file line 464261
+- layer 308 Z 200.366 line 462066 (115.786, 16.350) -> (139.298, 0.860) chain of 88 moves, printed-file line 464409
+- layer 308 Z 200.366 line 462687 (139.298, 0.860) -> (139.298, 0.090) printed-file line 465030
+- layer 309 Z 201.016 line 463294 (139.252, 0.090) -> (111.616, 27.683) chain of 51 moves, printed-file line 465637
+- layer 309 Z 201.016 line 463348 (111.936, 26.581) -> (111.936, 25.677) printed-file line 465691
+- layer 309 Z 201.016 line 463352 (112.256, 25.730) -> (166.132, 22.764) chain of 118 moves, printed-file line 465695
+- layer 309 Z 201.016 line 463473 (166.452, 22.814) -> (166.452, 23.396) printed-file line 465816
+- layer 309 Z 201.016 line 463477 (166.772, 24.117) -> (113.172, 21.423) chain of 93 moves, printed-file line 465820
+- layer 309 Z 201.016 line 465133 (139.252, 0.860) -> (139.252, 0.090) printed-file line 467448
+- layer 310 Z 201.667 line 465706 (139.205, 0.090) -> (111.645, 27.318) chain of 52 moves, printed-file line 468021
+- layer 310 Z 201.667 line 465761 (111.965, 26.137) -> (111.965, 25.109) printed-file line 468076
+- layer 310 Z 201.667 line 465765 (112.285, 25.305) -> (165.992, 22.663) chain of 129 moves, printed-file line 468080
+- layer 310 Z 201.667 line 465897 (166.312, 22.704) -> (166.312, 23.287) printed-file line 468212
+- layer 310 Z 201.667 line 465901 (166.632, 23.979) -> (113.229, 21.176) chain of 96 moves, printed-file line 468216
+- layer 310 Z 201.667 line 467502 (139.205, 0.860) -> (139.205, 0.090) printed-file line 469724
+- layer 311 Z 202.317 line 468107 (139.161, 0.090) -> (111.708, 26.872) chain of 53 moves, printed-file line 470329
+- layer 311 Z 202.317 line 468163 (112.028, 25.742) -> (112.028, 24.824) printed-file line 470385
+- layer 311 Z 202.317 line 468167 (112.348, 24.959) -> (165.825, 22.508) chain of 127 moves, printed-file line 470389
+- layer 311 Z 202.317 line 468297 (166.145, 22.524) -> (166.145, 23.119) printed-file line 470519
+- layer 311 Z 202.317 line 468301 (166.465, 23.778) -> (113.287, 20.996) chain of 94 moves, printed-file line 470523
+- layer 311 Z 202.317 line 469883 (139.161, 0.860) -> (139.161, 0.090) printed-file line 472004
+- layer 312 Z 202.968 line 470466 (139.121, 0.090) -> (111.800, 26.342) chain of 55 moves, printed-file line 472587
+- layer 312 Z 202.968 line 470524 (112.120, 25.296) -> (112.120, 24.494) printed-file line 472645
+- layer 312 Z 202.968 line 470528 (112.440, 24.576) -> (165.653, 22.349) chain of 125 moves, printed-file line 472649
+- layer 312 Z 202.968 line 470656 (165.973, 22.354) -> (165.973, 22.957) printed-file line 472777
+- layer 312 Z 202.968 line 470660 (166.293, 23.570) -> (113.366, 20.753) chain of 97 moves, printed-file line 472781
+- layer 312 Z 202.968 line 472269 (139.121, 0.860) -> (139.121, 0.090) printed-file line 474285
+- layer 313 Z 203.618 line 472874 (139.082, 0.090) -> (111.866, 25.865) chain of 55 moves, printed-file line 474890
+- layer 313 Z 203.618 line 472932 (112.186, 24.950) -> (112.186, 24.207) printed-file line 474948
+- layer 313 Z 203.618 line 472936 (112.506, 24.263) -> (165.454, 22.137) chain of 115 moves, printed-file line 474952
+- layer 313 Z 203.618 line 473054 (165.774, 22.118) -> (165.774, 22.730) printed-file line 475070
+- layer 313 Z 203.618 line 473058 (166.094, 23.316) -> (113.451, 20.525) chain of 103 moves, printed-file line 475074
+- layer 313 Z 203.618 line 474751 (139.082, 0.860) -> (139.082, 0.090) printed-file line 476655
+- layer 314 Z 204.269 line 475360 (139.024, 0.090) -> (111.919, 25.558) chain of 52 moves, printed-file line 477264
+- layer 314 Z 204.269 line 475415 (112.239, 24.623) -> (112.239, 23.850) printed-file line 477319
+- layer 314 Z 204.269 line 475419 (112.559, 23.965) -> (165.257, 21.929) chain of 123 moves, printed-file line 477323
+- layer 314 Z 204.269 line 475545 (165.577, 21.923) -> (165.577, 22.519) printed-file line 477449
+- layer 314 Z 204.269 line 475549 (165.897, 23.074) -> (113.553, 20.310) chain of 97 moves, printed-file line 477453
+- layer 314 Z 204.269 line 477138 (139.024, 0.860) -> (139.024, 0.090) printed-file line 479045
+- layer 315 Z 204.920 line 477707 (138.969, 0.090) -> (111.986, 25.183) chain of 53 moves, printed-file line 479614
+- layer 315 Z 204.920 line 477763 (112.306, 24.304) -> (112.306, 23.527) printed-file line 479670
+- layer 315 Z 204.920 line 477767 (112.626, 23.670) -> (165.008, 21.654) chain of 113 moves, printed-file line 479674
+- layer 315 Z 204.920 line 477883 (165.328, 21.615) -> (165.328, 22.224) printed-file line 479790
+- layer 315 Z 204.920 line 477887 (165.648, 22.731) -> (113.676, 20.101) chain of 97 moves, printed-file line 479794
+- layer 315 Z 204.920 line 479502 (138.969, 0.860) -> (138.969, 0.090) printed-file line 481560
+- layer 316 Z 205.570 line 480071 (138.908, 0.090) -> (112.051, 24.929) chain of 53 moves, printed-file line 482129
+- layer 316 Z 205.570 line 480127 (112.371, 23.996) -> (112.371, 23.189) printed-file line 482185
+- layer 316 Z 205.570 line 480131 (112.691, 23.403) -> (164.787, 21.435) chain of 113 moves, printed-file line 482189
+- layer 316 Z 205.570 line 480247 (165.107, 21.410) -> (165.107, 21.997) printed-file line 482305
+- layer 316 Z 205.570 line 480251 (165.427, 22.490) -> (113.819, 19.846) chain of 100 moves, printed-file line 482309
+- layer 316 Z 205.570 line 481889 (138.908, 0.860) -> (138.908, 0.090) printed-file line 484080
+- layer 317 Z 206.221 line 482462 (138.849, 0.090) -> (112.147, 24.562) chain of 51 moves, printed-file line 484653
+- layer 317 Z 206.221 line 482516 (112.467, 23.708) -> (112.467, 22.965) printed-file line 484707
+- layer 317 Z 206.221 line 482520 (112.787, 23.095) -> (164.505, 21.141) chain of 112 moves, printed-file line 484711
+- layer 317 Z 206.221 line 482635 (164.825, 21.110) -> (164.825, 21.688) printed-file line 484826
+- layer 317 Z 206.221 line 482641 (165.465, 22.916) -> (113.957, 19.631) chain of 97 moves, printed-file line 484832
+- layer 317 Z 206.221 line 484263 (138.849, 0.860) -> (138.849, 0.090) printed-file line 486563
+- layer 318 Z 206.871 line 484836 (138.786, 0.090) -> (112.231, 24.315) chain of 48 moves, printed-file line 487136
+- layer 318 Z 206.871 line 484887 (112.551, 23.499) -> (112.551, 22.871) printed-file line 487187
+- layer 318 Z 206.871 line 484891 (112.871, 22.807) -> (164.175, 20.793) chain of 101 moves, printed-file line 487191
+- layer 318 Z 206.871 line 484995 (164.495, 20.719) -> (164.495, 21.303) printed-file line 487295
+- layer 318 Z 206.871 line 485001 (165.135, 22.449) -> (114.092, 19.499) chain of 95 moves, printed-file line 487301
+- layer 318 Z 206.871 line 486622 (138.786, 0.860) -> (138.786, 0.090) printed-file line 488884
+- layer 319 Z 207.522 line 487157 (138.718, 0.162) -> (112.357, 23.984) chain of 49 moves, printed-file line 489419
+- layer 319 Z 207.522 line 487209 (112.677, 23.197) -> (112.677, 22.632) printed-file line 489471
+- layer 319 Z 207.522 line 487213 (112.997, 22.522) -> (163.813, 20.432) chain of 106 moves, printed-file line 489475
+- layer 319 Z 207.522 line 487322 (164.133, 20.370) -> (164.133, 20.929) printed-file line 489584
+- layer 319 Z 207.522 line 487328 (164.773, 21.966) -> (114.291, 19.264) chain of 96 moves, printed-file line 489590
+- layer 319 Z 207.522 line 488805 (138.711, 0.932) -> (138.718, 0.162) printed-file line 491097
+- layer 320 Z 208.172 line 489354 (138.658, 0.401) -> (112.515, 23.598) chain of 45 moves, printed-file line 491646
+- layer 320 Z 208.172 line 489402 (112.835, 22.857) -> (112.835, 22.298) printed-file line 491694
+- layer 320 Z 208.172 line 489406 (113.155, 22.261) -> (163.454, 20.105) chain of 105 moves, printed-file line 491698
+- layer 320 Z 208.172 line 489514 (163.774, 20.036) -> (163.774, 20.581) printed-file line 491806
+- layer 320 Z 208.172 line 489520 (164.414, 21.585) -> (114.819, 18.378) chain of 81 moves, printed-file line 491812
+- layer 320 Z 208.172 line 490879 (138.647, 1.171) -> (138.658, 0.401) printed-file line 493110
+- layer 321 Z 208.823 line 491390 (138.602, 0.743) -> (112.672, 23.261) chain of 46 moves, printed-file line 493621
+- layer 321 Z 208.823 line 491441 (113.312, 21.987) -> (163.153, 19.887) chain of 108 moves, printed-file line 493672
+- layer 321 Z 208.823 line 491556 (164.113, 21.349) -> (115.037, 18.259) chain of 77 moves, printed-file line 493787
+- layer 321 Z 208.823 line 492935 (138.589, 1.513) -> (138.602, 0.743) printed-file line 495085
+- layer 322 Z 209.473 line 493456 (138.543, 1.154) -> (112.810, 23.040) chain of 37 moves, printed-file line 495606
+- layer 322 Z 209.473 line 493498 (113.450, 21.753) -> (162.826, 19.671) chain of 96 moves, printed-file line 495648
+- layer 322 Z 209.473 line 493601 (163.786, 21.080) -> (115.317, 18.055) chain of 70 moves, printed-file line 495751
+- layer 322 Z 209.473 line 495030 (138.527, 1.924) -> (138.543, 1.154) printed-file line 497141
+- layer 323 Z 210.124 line 495487 (138.478, 1.614) -> (113.023, 22.701) chain of 38 moves, printed-file line 497598
+- layer 323 Z 210.124 line 495530 (113.663, 21.508) -> (162.548, 19.543) chain of 89 moves, printed-file line 497641
+- layer 323 Z 210.124 line 495626 (163.508, 20.925) -> (115.589, 17.903) chain of 73 moves, printed-file line 497737
+- layer 323 Z 210.124 line 497045 (138.460, 2.384) -> (138.478, 1.614) printed-file line 499093
+- layer 324 Z 210.774 line 497508 (138.433, 2.114) -> (113.536, 21.755) chain of 34 moves, printed-file line 499556
+- layer 324 Z 210.774 line 497547 (114.176, 21.114) -> (162.196, 19.363) chain of 91 moves, printed-file line 499595
+- layer 324 Z 210.774 line 497645 (163.156, 20.656) -> (115.871, 17.814) chain of 64 moves, printed-file line 499693
+- layer 324 Z 210.774 line 498880 (138.414, 2.883) -> (138.433, 2.114) printed-file line 500892
+- layer 325 Z 211.425 line 499301 (138.396, 2.645) -> (113.801, 21.494) chain of 27 moves, printed-file line 501313
+- layer 325 Z 211.425 line 499333 (114.441, 20.826) -> (161.789, 19.123) chain of 91 moves, printed-file line 501345
+- layer 325 Z 211.425 line 499431 (162.749, 20.343) -> (116.214, 17.649) chain of 56 moves, printed-file line 501443
+- layer 325 Z 211.425 line 500543 (138.377, 3.415) -> (138.396, 2.645) printed-file line 502460
+- layer 326 Z 212.075 line 500962 (138.366, 3.201) -> (114.071, 21.288) printed-file line 502879
+- layer 326 Z 212.075 line 500968 (114.711, 20.644) -> (161.396, 18.909) chain of 86 moves, printed-file line 502885
+- layer 326 Z 212.075 line 501061 (162.356, 20.082) -> (116.559, 17.544) chain of 54 moves, printed-file line 502978
+- layer 326 Z 212.075 line 502080 (138.346, 3.971) -> (138.366, 3.201) printed-file line 503924
+- layer 327 Z 212.726 line 502479 (138.343, 3.779) -> (114.402, 21.003) printed-file line 504323
+- layer 327 Z 212.726 line 502485 (115.042, 20.447) -> (160.867, 18.597) chain of 83 moves, printed-file line 504329
+- layer 327 Z 212.726 line 502577 (162.147, 20.168) -> (116.930, 17.447) chain of 56 moves, printed-file line 504421
+- layer 327 Z 212.726 line 503590 (138.324, 4.549) -> (138.343, 3.779) printed-file line 505383
+- layer 328 Z 213.377 line 503989 (138.317, 4.375) -> (114.688, 20.892) printed-file line 505782
+- layer 328 Z 213.377 line 503995 (115.328, 20.311) -> (160.446, 18.429) chain of 80 moves, printed-file line 505788
+- layer 328 Z 213.377 line 504084 (161.726, 19.941) -> (117.401, 17.292) chain of 51 moves, printed-file line 505877
+- layer 328 Z 213.377 line 505101 (138.297, 5.145) -> (138.317, 4.375) printed-file line 506874
+- layer 329 Z 214.027 line 505488 (138.297, 4.989) -> (115.028, 20.719) printed-file line 507261
+- layer 329 Z 214.027 line 505494 (115.668, 20.151) -> (160.090, 18.353) chain of 83 moves, printed-file line 507267
+- layer 329 Z 214.027 line 505584 (161.050, 19.413) -> (117.939, 17.124) chain of 49 moves, printed-file line 507357
+- layer 329 Z 214.027 line 506556 (138.277, 5.758) -> (138.297, 4.989) printed-file line 508300
+- layer 330 Z 214.678 line 506941 (138.263, 5.616) -> (115.365, 20.619) printed-file line 508685
+- layer 330 Z 214.678 line 506947 (116.005, 19.955) -> (159.759, 18.333) chain of 78 moves, printed-file line 508691
+- layer 330 Z 214.678 line 507032 (160.719, 19.397) -> (118.600, 16.882) chain of 49 moves, printed-file line 508776
+- layer 330 Z 214.678 line 507907 (138.243, 6.385) -> (138.263, 5.616) printed-file line 509662
+- layer 331 Z 215.328 line 508276 (138.233, 6.255) -> (115.747, 20.489) printed-file line 510031
+- layer 331 Z 215.328 line 508284 (116.707, 19.729) -> (159.252, 18.172) chain of 75 moves, printed-file line 510039
+- layer 331 Z 215.328 line 508366 (160.212, 19.141) -> (119.398, 16.578) chain of 46 moves, printed-file line 510121
+- layer 331 Z 215.328 line 509120 (138.213, 7.025) -> (138.233, 6.255) printed-file line 510845
+- layer 332 Z 215.979 line 509481 (138.196, 6.906) -> (116.183, 20.380) printed-file line 511206
+- layer 332 Z 215.979 line 509489 (117.143, 19.468) -> (158.695, 18.012) chain of 81 moves, printed-file line 511214
+- layer 332 Z 215.979 line 509579 (159.975, 19.269) -> (120.237, 16.279) chain of 45 moves, printed-file line 511304
+- layer 332 Z 215.979 line 509857 (155.117, 14.581) -> (123.508, 13.509) chain of 35 moves, printed-file line 511540
+- layer 333 Z 216.629 line 510653 (138.158, 7.568) -> (116.701, 20.213) printed-file line 512315
+- layer 333 Z 216.629 line 510663 (117.981, 19.145) -> (157.969, 17.741) chain of 77 moves, printed-file line 512325
+- layer 333 Z 216.629 line 510749 (159.249, 18.877) -> (121.458, 15.761) chain of 41 moves, printed-file line 512411
+- layer 333 Z 216.629 line 510975 (154.418, 14.595) -> (134.527, 9.242) printed-file line 512617
+- layer 334 Z 217.280 line 511776 (138.149, 8.239) -> (117.313, 19.991) printed-file line 513404
+- layer 334 Z 217.280 line 511786 (118.593, 18.692) -> (157.231, 17.511) chain of 104 moves, printed-file line 513414
+- layer 334 Z 217.280 line 511901 (158.831, 18.900) -> (122.556, 15.433) chain of 40 moves, printed-file line 513529
+- layer 334 Z 217.280 line 512064 (151.356, 13.229) -> (149.116, 12.751) printed-file line 513676
+- layer 334 Z 217.280 line 512090 (152.956, 14.232) -> (141.695, 9.970) printed-file line 513702
+- layer 335 Z 217.930 line 512834 (138.121, 8.918) -> (118.013, 19.765) printed-file line 514407
+- layer 335 Z 217.930 line 512844 (119.293, 18.517) -> (156.380, 17.259) chain of 89 moves, printed-file line 514417
+- layer 335 Z 217.930 line 512944 (157.980, 18.538) -> (124.153, 14.916) chain of 37 moves, printed-file line 514517
+- layer 335 Z 217.930 line 513010 (128.633, 12.962) -> (126.073, 13.645) printed-file line 514583
+- layer 335 Z 217.930 line 513080 (151.353, 13.929) -> (129.316, 12.136) printed-file line 514645
+- layer 335 Z 217.930 line 513124 (148.192, 12.726) -> (138.103, 9.688) printed-file line 514681
+- layer 336 Z 218.581 line 513677 (138.087, 9.606) -> (118.812, 19.480) printed-file line 515232
+- layer 336 Z 218.581 line 513689 (120.412, 18.197) -> (155.367, 16.975) chain of 57 moves, printed-file line 515244
+- layer 336 Z 218.581 line 513757 (156.967, 18.113) -> (125.853, 14.477) chain of 35 moves, printed-file line 515312
+- layer 336 Z 218.581 line 513809 (128.413, 13.441) -> (128.093, 13.239) printed-file line 515364
+- layer 336 Z 218.581 line 513821 (129.693, 12.507) -> (146.013, 12.276) printed-file line 515376
+- layer 336 Z 218.581 line 513845 (149.533, 13.680) -> (129.991, 12.537) printed-file line 515400
+- layer 336 Z 218.581 line 513853 (130.200, 12.708) -> (144.691, 12.317) printed-file line 515408
+- layer 336 Z 218.581 line 513859 (144.975, 12.123) -> (138.070, 10.375) printed-file line 515414
+- layer 336 Z 218.581 line 514073 (138.070, 10.375) -> (138.087, 9.606) printed-file line 515628
+- layer 337 Z 219.231 line 514362 (138.047, 10.300) -> (119.891, 19.029) printed-file line 515917
+- layer 337 Z 219.231 line 514374 (121.491, 17.924) -> (153.979, 16.558) chain of 55 moves, printed-file line 515929
+- layer 337 Z 219.231 line 514444 (156.219, 18.006) -> (127.848, 14.058) chain of 31 moves, printed-file line 515999
+- layer 338 Z 219.882 line 515110 (138.005, 11.001) -> (120.791, 18.820) printed-file line 516658
+- layer 338 Z 219.882 line 515126 (123.031, 17.448) -> (152.523, 16.159) chain of 81 moves, printed-file line 516674
+- layer 338 Z 219.882 line 515224 (155.083, 17.699) -> (131.008, 13.471) chain of 25 moves, printed-file line 516772
+- layer 339 Z 220.532 line 515783 (137.950, 11.708) -> (156.701, 19.400) printed-file line 517325
+- layer 339 Z 220.532 line 515787 (157.021, 19.310) -> (121.845, 18.540) chain of 41 moves, printed-file line 517329
+- layer 339 Z 220.532 line 515845 (124.405, 17.182) -> (151.092, 16.000) chain of 75 moves, printed-file line 517387
+- layer 339 Z 220.532 line 515935 (153.332, 17.174) -> (134.678, 13.244) printed-file line 517477
+- layer 340 Z 221.183 line 516401 (137.930, 12.422) -> (123.336, 18.111) printed-file line 517938
+- layer 340 Z 221.183 line 516459 (151.940, 16.978) -> (137.915, 13.192) printed-file line 518048
+- layer 341 Z 221.834 line 516830 (137.867, 13.141) -> (120.979, 19.855) printed-file line 518417
+- layer 341 Z 221.834 line 516834 (121.299, 19.939) -> (154.259, 18.893) chain of 53 moves, printed-file line 518421
+- layer 341 Z 221.834 line 516890 (154.579, 18.735) -> (124.714, 17.860) chain of 32 moves, printed-file line 518477
+- layer 342 Z 222.484 line 517298 (137.896, 13.867) -> (122.262, 19.568) printed-file line 518884
+- layer 342 Z 222.484 line 517302 (122.582, 19.543) -> (152.982, 18.688) chain of 45 moves, printed-file line 518888
+- layer 342 Z 222.484 line 517350 (153.302, 18.540) -> (126.601, 17.441) chain of 30 moves, printed-file line 518936
+- layer 343 Z 223.135 line 517715 (137.914, 14.597) -> (123.610, 19.259) printed-file line 519278
+- layer 343 Z 223.135 line 517719 (123.930, 19.103) -> (151.770, 18.312) chain of 32 moves, printed-file line 519282
+- layer 343 Z 223.135 line 517754 (152.090, 18.441) -> (128.699, 17.152) chain of 28 moves, printed-file line 519317
+- layer 344 Z 223.785 line 518092 (138.065, 15.334) -> (125.352, 18.910) printed-file line 519643
+- layer 344 Z 223.785 line 518098 (125.992, 18.912) -> (150.312, 18.219) chain of 50 moves, printed-file line 519649
+- layer 344 Z 223.785 line 518151 (150.632, 18.342) -> (131.616, 16.810) chain of 23 moves, printed-file line 519702
+- layer 345 Z 224.436 line 518400 (138.256, 16.077) -> (127.355, 18.571) printed-file line 519947
