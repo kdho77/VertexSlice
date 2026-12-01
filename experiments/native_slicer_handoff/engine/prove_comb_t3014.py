@@ -24,10 +24,10 @@ from comb_travel import RIDE_MM, _axes, _blank, _per_layer, load  # noqa: E402
 
 ROOT = _ENGINE.parents[0]
 PHASE1 = ROOT / "phase1"
-DEFAULT_BASE = PHASE1 / "ApexLight_Single_Insole_base_t3018.gcode"
-DEFAULT_OUTPUT = PHASE1 / "ApexLight_Single_Insole_NewToolpath_t3023.gcode"
-REPORT = PHASE1 / "comb_travel_apexlight_t3023_report.json"
-PREVIEW = PHASE1 / "preview_apexlight_t3023"
+DEFAULT_BASE = PHASE1 / "ApexLight_Single_Insole_CoreFoam_InteriorTravel_t3025.gcode"
+DEFAULT_OUTPUT = PHASE1 / "ApexLight_Single_Insole_CoreToolpath_t3025.gcode"
+REPORT = PHASE1 / "comb_travel_apexlight_t3025_report.json"
+PREVIEW = PHASE1 / "preview_apexlight_t3025"
 PREVIEW_LAYERS = (288, 336, 338, 339)
 SEAM = "underside seam adjustment"
 

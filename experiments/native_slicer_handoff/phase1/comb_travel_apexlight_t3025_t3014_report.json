@@ -1,0 +1,391 @@
+{
+  "method": "heel route, 0.5 mm inside the outer edge, shorter way",
+  "heel_inset_mm": 0.5,
+  "routed_count": 25,
+  "routed": [
+    {
+      "layer": 0,
+      "x0": 130.601,
+      "y0": 0.094,
+      "x1": 124.994,
+      "y1": 1.943,
+      "from": "",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 16,
+      "lines": [
+        45,
+        46
+      ]
+    },
+    {
+      "layer": 0,
+      "x0": 125.175,
+      "y0": 1.86,
+      "x1": 127.693,
+      "y1": 1.408,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 8,
+      "lines": [
+        50
+      ]
+    },
+    {
+      "layer": 338,
+      "x0": 137.95,
+      "y0": 11.708,
+      "x1": 156.701,
+      "y1": 19.4,
+      "from": "Outer wall",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 60,
+      "lines": [
+        529253,
+        529254
+      ]
+    },
+    {
+      "layer": 338,
+      "x0": 157.021,
+      "y0": 19.31,
+      "x1": 121.845,
+      "y1": 18.54,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 111,
+      "lines": [
+        529258,
+        529259,
+        529260,
+        529261,
+        529262
+      ]
+    },
+    {
+      "layer": 340,
+      "x0": 137.867,
+      "y0": 13.141,
+      "x1": 120.979,
+      "y1": 19.855,
+      "from": "Outer wall",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 53,
+      "lines": [
+        530294,
+        530295
+      ]
+    },
+    {
+      "layer": 340,
+      "x0": 121.299,
+      "y0": 19.939,
+      "x1": 154.259,
+      "y1": 18.893,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 98,
+      "lines": [
+        530299,
+        530300,
+        530301,
+        530302
+      ]
+    },
+    {
+      "layer": 340,
+      "x0": 154.579,
+      "y0": 18.735,
+      "x1": 124.714,
+      "y1": 17.86,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 88,
+      "lines": [
+        530306,
+        530307,
+        530308,
+        530309
+      ]
+    },
+    {
+      "layer": 341,
+      "x0": 137.896,
+      "y0": 13.867,
+      "x1": 122.262,
+      "y1": 19.568,
+      "from": "Outer wall",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 48,
+      "lines": [
+        530700,
+        530701
+      ]
+    },
+    {
+      "layer": 341,
+      "x0": 122.582,
+      "y0": 19.543,
+      "x1": 152.982,
+      "y1": 18.688,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 89,
+      "lines": [
+        530705,
+        530706,
+        530707,
+        530708
+      ]
+    },
+    {
+      "layer": 341,
+      "x0": 153.302,
+      "y0": 18.54,
+      "x1": 126.601,
+      "y1": 17.441,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 77,
+      "lines": [
+        530712,
+        530713,
+        530714
+      ]
+    },
+    {
+      "layer": 342,
+      "x0": 137.914,
+      "y0": 14.597,
+      "x1": 123.61,
+      "y1": 19.259,
+      "from": "Outer wall",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 43,
+      "lines": [
+        531054,
+        531055
+      ]
+    },
+    {
+      "layer": 342,
+      "x0": 123.93,
+      "y0": 19.103,
+      "x1": 151.77,
+      "y1": 18.312,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 79,
+      "lines": [
+        531059,
+        531060,
+        531061
+      ]
+    },
+    {
+      "layer": 342,
+      "x0": 152.09,
+      "y0": 18.441,
+      "x1": 128.699,
+      "y1": 17.152,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 70,
+      "lines": [
+        531065,
+        531066
+      ]
+    },
+    {
+      "layer": 343,
+      "x0": 138.065,
+      "y0": 15.334,
+      "x1": 125.352,
+      "y1": 18.91,
+      "from": "Outer wall",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 37,
+      "lines": [
+        531380,
+        531381
+      ]
+    },
+    {
+      "layer": 343,
+      "x0": 125.992,
+      "y0": 18.912,
+      "x1": 150.312,
+      "y1": 18.219,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 70,
+      "lines": [
+        531387,
+        531388,
+        531389
+      ]
+    },
+    {
+      "layer": 343,
+      "x0": 150.632,
+      "y0": 18.342,
+      "x1": 131.616,
+      "y1": 16.81,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 54,
+      "lines": [
+        531393,
+        531394
+      ]
+    },
+    {
+      "layer": 344,
+      "x0": 138.256,
+      "y0": 16.077,
+      "x1": 127.355,
+      "y1": 18.571,
+      "from": "Outer wall",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 30,
+      "lines": [
+        531626
+      ]
+    },
+    {
+      "layer": 344,
+      "x0": 127.995,
+      "y0": 18.33,
+      "x1": 148.475,
+      "y1": 18.124,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 58,
+      "lines": [
+        531632,
+        531633
+      ]
+    },
+    {
+      "layer": 344,
+      "x0": 149.115,
+      "y0": 18.315,
+      "x1": 135.672,
+      "y1": 16.728,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 37,
+      "lines": [
+        531639
+      ]
+    },
+    {
+      "layer": 345,
+      "x0": 138.546,
+      "y0": 16.824,
+      "x1": 129.861,
+      "y1": 18.24,
+      "from": "Outer wall",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 22,
+      "lines": [
+        531788
+      ]
+    },
+    {
+      "layer": 345,
+      "x0": 131.141,
+      "y0": 18.186,
+      "x1": 146.181,
+      "y1": 18.06,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 42,
+      "lines": [
+        531798,
+        531799
+      ]
+    },
+    {
+      "layer": 345,
+      "x0": 147.141,
+      "y0": 18.259,
+      "x1": 138.546,
+      "y1": 16.824,
+      "from": "Gap infill",
+      "to": "Outer wall",
+      "inset_mm": 0.5,
+      "points": 22,
+      "lines": [
+        531807,
+        531808
+      ]
+    },
+    {
+      "layer": 346,
+      "x0": 138.947,
+      "y0": 17.577,
+      "x1": 133.582,
+      "y1": 17.935,
+      "from": "Outer wall",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 10,
+      "lines": [
+        531881,
+        531882
+      ]
+    },
+    {
+      "layer": 346,
+      "x0": 135.502,
+      "y0": 17.721,
+      "x1": 142.542,
+      "y1": 17.929,
+      "from": "Gap infill",
+      "to": "Gap infill",
+      "inset_mm": 0.5,
+      "points": 19,
+      "lines": [
+        531896
+      ]
+    },
+    {
+      "layer": 346,
+      "x0": 144.456,
+      "y0": 18.244,
+      "x1": 138.947,
+      "y1": 17.577,
+      "from": "Gap infill",
+      "to": "Outer wall",
+      "inset_mm": 0.5,
+      "points": 11,
+      "lines": [
+        531910
+      ]
+    }
+  ],
+  "missed": [],
+  "unmatched": [],
+  "t3003_unrouted_count": 25
+}

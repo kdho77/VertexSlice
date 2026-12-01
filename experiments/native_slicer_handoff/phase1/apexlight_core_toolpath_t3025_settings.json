@@ -1,0 +1,158 @@
+{
+  "material_overrides": [
+    {
+      "setting": "nozzle_temperature",
+      "apex_core": "225",
+      "apex_light_used": "260",
+      "applied": true,
+      "note": "foam material"
+    },
+    {
+      "setting": "bed_temperature",
+      "apex_core": "60",
+      "apex_light_used": "0",
+      "applied": false,
+      "note": "ApexCore bed unchanged; light uses 0 in Cura not applied to G2b machine"
+    },
+    {
+      "setting": "layer_height",
+      "apex_core": "0.46",
+      "apex_light_used": "0.46",
+      "applied": true,
+      "note": "same effective 0.46; belt step 0.65 is Orca geometry not a separate process height"
+    },
+    {
+      "setting": "filament_flow_ratio",
+      "apex_core": "1.03",
+      "apex_light_used": "0.72",
+      "applied": true,
+      "note": "global foaming extrusion factor"
+    },
+    {
+      "setting": "sparse_infill_density",
+      "apex_core": "default core",
+      "apex_light_used": "26%",
+      "applied": true,
+      "note": "VS_SPARSE_INFILL_DENSITY"
+    },
+    {
+      "setting": "fan_max_speed",
+      "apex_core": "50",
+      "apex_light_used": "35",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "additional_cooling_fan_speed",
+      "apex_core": "25",
+      "apex_light_used": "18",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "close_fan_the_first_x_layers",
+      "apex_core": "8",
+      "apex_light_used": "1",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "full_fan_speed_layer",
+      "apex_core": "8",
+      "apex_light_used": "7",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "outer_wall_speed",
+      "apex_core": "core locked",
+      "apex_light_used": "26",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "inner_wall_speed",
+      "apex_core": "core locked",
+      "apex_light_used": "42",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "sparse_infill_speed",
+      "apex_core": "core locked",
+      "apex_light_used": "26",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "initial_layer_speed",
+      "apex_core": "core locked",
+      "apex_light_used": "10",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "travel_speed",
+      "apex_core": "core locked",
+      "apex_light_used": "212",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "outer_wall_flow_ratio",
+      "apex_core": "G2b measured",
+      "apex_light_used": "1.4215",
+      "applied": true,
+      "note": "Orca-calibrated for foam"
+    },
+    {
+      "setting": "inner_wall_flow_ratio",
+      "apex_core": "G2b measured",
+      "apex_light_used": "1.3069",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "sparse_infill_flow_ratio",
+      "apex_core": "G2b measured",
+      "apex_light_used": "1.3873",
+      "applied": true,
+      "note": ""
+    },
+    {
+      "setting": "wall_generator",
+      "apex_core": "arachne",
+      "apex_light_used": "classic (live ApexLight)",
+      "applied": false,
+      "note": "keep ApexCore Arachne for continuous walls"
+    },
+    {
+      "setting": "filter_out_gap_fill",
+      "apex_core": "9999",
+      "apex_light_used": "1 (live light)",
+      "applied": false,
+      "note": "keep core gap-fill suppression"
+    },
+    {
+      "setting": "seam / travel / retraction / start-end gcode",
+      "apex_core": "ApexCore lock",
+      "apex_light_used": "ApexLight overrides",
+      "applied": false,
+      "note": "unchanged"
+    },
+    {
+      "setting": "apex_light finalize / forefoot hollow",
+      "apex_core": "n/a",
+      "apex_light_used": "production light",
+      "applied": false,
+      "note": "not material-driven; omitted"
+    },
+    {
+      "setting": "geometric toolpath source",
+      "apex_core": "Gyroid_Test.gcode (t2962)",
+      "apex_light_used": "run_apex_core foam slice",
+      "applied": false,
+      "note": "foam Orca slice diverges from t2962 (no gap beads); Gyroid lineage kept for MUST-MATCH toolpath"
+    }
+  ]
+}

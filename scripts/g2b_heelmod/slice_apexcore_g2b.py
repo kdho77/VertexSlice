@@ -142,6 +142,78 @@ def _apply_core_flows(process: dict, filament: dict) -> None:
     )
 
 
+def _scalar_setting(profile: dict, key: str) -> str:
+    cur = profile.get(key, "")
+    if isinstance(cur, list):
+        return "" if not cur else str(cur[0])
+    return str(cur)
+
+
+def _assert_foam_geometry_identity(process: dict, filament: dict, machine: dict) -> None:
+    """ApexCore toolpath identity only; foam may change temps, flows, and speeds."""
+    from slice_g2b_heelmod import APEXCORE_FOREFOOT_STITCH  # noqa: WPS433
+
+    checks = dict(APEXCORE_FOREFOOT_STITCH)
+    checks.update(
+        {
+            "wall_loops": "2",
+            "reduce_crossing_wall": "1",
+            "detect_narrow_internal_solid_infill": "1",
+            "ensure_vertical_shell_thickness": "none",
+            "top_shell_layers": "0",
+            "resolution": "0.01",
+            "print_direction": "toe_first",
+            "sparse_infill_pattern": "gyroid",
+            "infill_wall_overlap": "15%",
+            "minimum_sparse_infill_area": "5",
+        }
+    )
+    for key, expect in checks.items():
+        got = _scalar_setting(process, key)
+        if got != expect:
+            raise SystemExit(f"foam geometry identity failed: {key}={got!r} expected {expect!r}")
+    start = machine.get("machine_start_gcode", "")
+    if "SET_PRESSURE_ADVANCE ADVANCE=0.05" not in start:
+        raise SystemExit("machine_start_gcode lost SET_PRESSURE_ADVANCE ADVANCE=0.05")
+
+
+def _apply_foam_material_overrides(machine: dict, process: dict, filament: dict) -> None:
+    """ApexCore G2b geometry with ApexLight foaming filament numbers only."""
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from validation import apex_light as al  # noqa: WPS433
+
+    def _write_setting(profile: dict, key: str, value: str) -> None:
+        cur = profile.get(key)
+        profile[key] = [value] if isinstance(cur, list) else value
+
+    _write_setting(filament, "nozzle_temperature", str(al.NOZZLE_C))
+    _write_setting(filament, "nozzle_temperature_initial_layer", str(al.NOZZLE_C))
+    _write_setting(filament, "filament_flow_ratio", str(al.FLOW_RATIO))
+    _write_setting(filament, "fan_min_speed", "0")
+    _write_setting(filament, "fan_max_speed", str(al.FAN_MAX_PERCENT))
+    _write_setting(filament, "additional_cooling_fan_speed", str(al.AUX_FAN_PERCENT))
+    _write_setting(filament, "close_fan_the_first_x_layers", str(al.FAN_CLOSE_FIRST_LAYERS))
+    _write_setting(filament, "full_fan_speed_layer", str(al.FAN_FULL_SPEED_LAYER))
+    _write_setting(filament, "slow_down_for_layer_cooling", ["1"])
+    _write_setting(filament, "slow_down_layer_time", "4")
+    _write_setting(process, "slow_down_layer_time", "4")
+    _write_setting(process, "layer_height", f"{al.LAYER_HEIGHT_MM:.2f}")
+    _write_setting(process, "initial_layer_print_height", f"{al.LAYER_HEIGHT_MM:.2f}")
+    _write_setting(process, "outer_wall_speed", str(int(al.OUTER_WALL_MM_S)))
+    _write_setting(process, "inner_wall_speed", str(int(al.INNER_WALL_MM_S)))
+    _write_setting(process, "sparse_infill_speed", str(int(al.INFILL_MM_S)))
+    _write_setting(process, "internal_solid_infill_speed", str(int(al.INFILL_MM_S)))
+    _write_setting(process, "initial_layer_speed", str(int(al.FIRST_LAYER_MM_S)))
+    _write_setting(process, "travel_speed", str(int(al.TRAVEL_MM_S)))
+    _write_setting(process, "outer_wall_flow_ratio", al.PROCESS_OVERRIDES["outer_wall_flow_ratio"])
+    _write_setting(process, "inner_wall_flow_ratio", al.PROCESS_OVERRIDES["inner_wall_flow_ratio"])
+    _write_setting(process, "sparse_infill_flow_ratio", al.PROCESS_OVERRIDES["sparse_infill_flow_ratio"])
+    _write_setting(process, "first_layer_flow_ratio", al.PROCESS_OVERRIDES["first_layer_flow_ratio"])
+    pct = os.environ.get("VS_SPARSE_INFILL_DENSITY", "26").strip().rstrip("%")
+    _write_setting(process, "sparse_infill_density", f"{int(round(float(pct)))}%")
+
+
 def prepare(work: Path, material: str) -> tuple[dict, dict, dict, float]:
     machine = flatten("machine/Vertex Apex V2 1.0 nozzle.json", work)
     process = flatten("process/0.42mm TPU Insole Medium @Vertex Apex V2.json", work)
@@ -150,8 +222,9 @@ def prepare(work: Path, material: str) -> tuple[dict, dict, dict, float]:
         overlay_g2b(machine, process, filament)
         assert_g2b_identity(process, filament, machine)
         return machine, process, filament, Y_MACH_OFFSET_LIGHT
-    if material != "core":
-        raise SystemExit("material must be light or core")
+    if material not in ("core", "core_foam"):
+        raise SystemExit("material must be light, core, or core_foam")
+    foam = material == "core_foam" or os.environ.get("VS_CORE_FOAM_SLICE") == "1"
     filament = flatten("filament/ApexCore.json", work)
     saved = json.loads(json.dumps(filament))
     overlay_g2b(machine, process, filament)
@@ -170,10 +243,16 @@ def prepare(work: Path, material: str) -> tuple[dict, dict, dict, float]:
     _g2b_off(machine, "retract_when_changing_layer")
     _g2b_off(filament, "filament_retract_when_changing_layer")
     _g2b_off(filament, "filament_retraction_length")
-    _apply_core_flows(process, filament)
+    if foam:
+        _apply_foam_material_overrides(machine, process, filament)
+    else:
+        _apply_core_flows(process, filament)
     # Locked placement. An environment override would reprint a different file.
     y_offset = CORE_Y_OFFSET
-    _enforce_locked(machine, process, filament, y_offset)
+    if not foam:
+        _enforce_locked(machine, process, filament, y_offset)
+    else:
+        _assert_foam_geometry_identity(process, filament, machine)
     start = machine.get("machine_start_gcode", "")
     if "SET_PRESSURE_ADVANCE ADVANCE=0.05" not in start:
         raise SystemExit("ApexCore start gcode lost pressure advance")

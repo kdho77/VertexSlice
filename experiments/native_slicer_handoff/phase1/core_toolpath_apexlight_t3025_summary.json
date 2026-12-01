@@ -1,0 +1,19 @@
+{
+  "continuous_walls": {
+    "rerouted": 1247,
+    "wall_rotations": [],
+    "split_contours": []
+  },
+  "comb_t3003": {
+    "rerouted": 1302,
+    "kept": 3527,
+    "unrouted_count": 25,
+    "method": "innermost perimeter, shorter way, no detour cap"
+  },
+  "comb_t3014": {
+    "routed_count": 25,
+    "missed_count": 0
+  },
+  "output_sha256": "e29514ed50d8d785cc1ae6a35aa27f9443816b408052eacbd6049c219dec3bdc",
+  "output": "ApexLight_Single_Insole_CoreToolpath_t3025.gcode"
+}

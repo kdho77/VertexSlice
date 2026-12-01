@@ -1,0 +1,47 @@
+{
+  "routing": "wall_interior",
+  "prefer_clear_mm": 2.0,
+  "z_split": 113.2,
+  "require_closed_wall_loops": true,
+  "wall_loops": 690,
+  "wall_rotations": [],
+  "split_contours": [],
+  "travel_chains": 5197,
+  "locked": 343,
+  "kept": 3607,
+  "rerouted": 1247,
+  "unrouted": [],
+  "bands": {
+    "first": {
+      "chains": 1472,
+      "locked": 170,
+      "kept": 1197,
+      "rerouted": 105,
+      "unrouted": 0,
+      "travel_mm_before": 16992.346,
+      "travel_mm_after": 16981.789,
+      "cross_before": 72,
+      "cross_after": 0,
+      "ride_mm_before": 1218.425,
+      "ride_mm_after": 0.0,
+      "outside_mm_before": 212.433,
+      "outside_mm_after": 0.0
+    },
+    "second": {
+      "chains": 3725,
+      "locked": 173,
+      "kept": 2410,
+      "rerouted": 1142,
+      "unrouted": 0,
+      "travel_mm_before": 75671.423,
+      "travel_mm_after": 74924.192,
+      "cross_before": 1663,
+      "cross_after": 0,
+      "ride_mm_before": 14577.475,
+      "ride_mm_after": 0.0,
+      "outside_mm_before": 4316.165,
+      "outside_mm_after": 0.0
+    }
+  },
+  "layers_routed": 347
+}

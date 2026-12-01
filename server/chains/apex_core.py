@@ -53,6 +53,7 @@ def run_apex_core(
     work_dir: Path | None = None,
     timeout_s: int = 2400,
     process_overrides: dict | None = None,
+    foam_material: bool = False,
 ) -> tuple[Path, dict]:
     stl_path = Path(stl_path)
     owned = work_dir is None
@@ -79,6 +80,11 @@ def run_apex_core(
     if density is not None and str(density).strip() != "":
         # One key. slice_apexcore_g2b applies it after the locked-profile check.
         env["VS_SPARSE_INFILL_DENSITY"] = str(density)
+    if foam_material:
+        env["VS_CORE_FOAM_SLICE"] = "1"
+        env.setdefault("VS_SPARSE_INFILL_DENSITY", "26")
+    elif "VS_CORE_FOAM_SLICE" in env:
+        del env["VS_CORE_FOAM_SLICE"]
     t0 = time.perf_counter()
     # The slicer is the long stage. Later stages are pure Python.
     # Caller timeout is honored (the HTTP handler stays under the 270s proxy cutoff).
