@@ -1,19 +1,30 @@
-"""Second-half travels follow the live ApexLight comb boundary.
+"""Travel post-pass copied from the live ApexLight path.
 
-The production path turns on reduce_crossing_wall and
-avoid_crossing_wall_fallback (server/chains/apex_light.py). Avoid-crossing
-walls insets the slice by 1.5 times the perimeter spacing and walks that
-boundary the shorter way (AvoidCrossingPerimeters::get_boundary and
-get_shortest_direction). The combing fallback then routes inside that region
-(route_inside_expolygon) and keeps the original travel when no inside route
-stays in the safe area.
+Orca avoid-crossing-walls is on, with an unlimited detour:
 
-This pass uses that boundary walk. The gate measures the safe area as 1.5 mm
-inside the outer-wall loop, so the comb ring is that inset. A section thinner
-than this has no such ring; the travel is left unchanged and listed, which is
-the fallback's "keep the straight move" result without adding a retract or hop.
+- server/chains/apex_light.py:25 sets reduce_crossing_wall to "1".
+- validation/apex_light.py:118-119 sets the same flag and
+  max_travel_detour_distance to "0" (PrintConfig.cpp:891-896: zero disables
+  the detour cap).
+- AvoidCrossingPerimeters.cpp:1139 insets the slice by 1.5 * perimeter
+  spacing. :398 and :665 walk the shorter way around that boundary.
+  :2167 skips the detour cap when the value is 0, so the walk is kept
+  however long it is.
 
-Only XY travel lines change. Extrusion, retraction, Z, and seam lines are copied.
+The wall bead in this file is 1.0 mm (;WIDTH:1). Half of that is 0.5 mm, so
+1.5 * spacing measured from the slice outline is about 0.85 mm inside the
+outer-wall centerline. The walk uses that ring.
+
+Thin heel layers are the post-process heel route (tools/belt_pp/pp_d.py
+collapse_seam_travels, _HEEL_ACCEPT_INSET 0.5 at line 293, the 0.5 mm inset
+walk in _hg_wall_approach at line 2781). A section thinner than that keeps
+the deepest inset that still exists, which is the centerline, and stays in
+the part. The live emitter also retracts and lifts. This pass does not: a
+retract or a Z move would change a line that has to stay byte-identical.
+The walk is tagged ;heel route and the last leg ;heel route seam.
+
+A travel is rewritten only when it crosses the outer wall, leaves the part,
+or rides the bead for more than 2 mm. Every other line is copied.
 """
 
 from __future__ import annotations
@@ -27,19 +38,18 @@ from shapely.ops import unary_union
 
 _AXIS = re.compile(r"([XYZEF])(-?[\d.]+)")
 
-# Gate band is 1.5 mm inside the outer wall. The ring sits just past it so a
-# chord of the ring is still outside that band. Matches the 1.5 spacing factor
-# in get_boundary(), measured from the outer-wall loop the gate uses.
-COMB_INSET_MM = 1.55
-# Straight entry from an endpoint to the ring, same role as the comb connector.
-# Pieces stay under the gate's 1.0 mm band limit. Longer connectors are not
-# split: that would hide a travel that follows the wall.
-CONNECTOR_MAX_MM = 2.2
-CONNECTOR_STEP_MM = 0.9
+# 1.5 * perimeter spacing inside the slice, expressed from the outer-wall
+# centerline. Width is 1.0 mm, so the slice is 0.5 mm outside that line.
+ORCA_INSET_MM = 0.85
+# Heel route: stay at least this far inside the outer-wall centerline.
+HEEL_INSET_MM = 0.50
+# Half the 1.0 mm bead. Closer than this, for more than RIDE_MM, is a ride.
+BEAD_MM = 0.50
+RIDE_MM = 2.0
 RING_STEP_MM = 0.6
-SNAP_MM = 6.0
-LAYER_FROM = 173
-LAYER_TO = 346
+# An intersection this close to a travel end is the move arriving on the wall
+# from a gap-fill point just past the bead, not a crossing through the wall.
+END_MM = 0.75
 
 
 def _axes(cmd: str) -> dict:
@@ -51,9 +61,9 @@ def _polygons(geom):
         return []
     kind = geom.geom_type
     if kind == "Polygon":
-        return [geom] if geom.area > 0.5 else []
+        return [geom] if geom.area > 0.05 else []
     if kind == "MultiPolygon":
-        return [poly for poly in geom.geoms if poly.area > 0.5]
+        return [poly for poly in geom.geoms if poly.area > 0.05]
     if kind == "GeometryCollection":
         out = []
         for piece in geom.geoms:
@@ -71,24 +81,17 @@ def _chain(segments):
     return points
 
 
-def _segment_problem(start, end, outer, safe) -> str:
-    """Same predicate as travel_map_gate.py. Empty string means the segment passes.
-
-    Segments shorter than 0.5 mm are ignored by the gate. An outside piece is
-    still rejected here so a short hop cannot leave the part unseen.
-    """
-    line = LineString([start, end])
-    length = line.length
-    if length < 1e-9:
-        return ""
-    outside = line.difference(outer.buffer(0.05)).length
-    if outside > 0.05 and (length < 0.5 or outside > 0.2):
-        return "outside"
-    if length < 0.5:
-        return ""
-    if line.difference(safe).length > 1.0:
-        return "wallband"
-    return ""
+def _as_polygon(segments):
+    if len(segments) < 3:
+        return None
+    geom = Polygon(_chain(segments)).buffer(0)
+    if geom.is_empty:
+        return None
+    if geom.geom_type == "MultiPolygon":
+        geom = max(geom.geoms, key=lambda poly: poly.area)
+    if geom.geom_type != "Polygon" or geom.area < 0.5:
+        return None
+    return geom
 
 
 def _rings(poly: Polygon):
@@ -110,7 +113,7 @@ def _project(poly: Polygon, point):
 
 
 def _arc(ring, start_d: float, end_d: float, step: float):
-    """Points along the shorter direction of `ring` from start_d to end_d."""
+    """Points along the shorter direction. Unlimited detour: the long way is used when it is shorter, and a long shorter-way is still used."""
     length = float(ring.length)
     if length < 1e-6:
         return []
@@ -133,19 +136,16 @@ def _arc(ring, start_d: float, end_d: float, step: float):
     return points
 
 
-def _subdivide(start, end, step: float):
-    line = LineString([start, end])
-    length = float(line.length)
-    if length <= step:
-        return [start, end]
-    count = int(length / step)
-    if length - count * step < 1e-6:
-        count -= 1
+def _join(start, arc, end):
     points = [start]
-    for index in range(1, count + 1):
-        hit = line.interpolate(min(step * index, length))
-        points.append((float(hit.x), float(hit.y)))
-    points.append(end)
+    for point in arc:
+        if abs(point[0] - points[-1][0]) > 0.02 or abs(point[1] - points[-1][1]) > 0.02:
+            points.append(point)
+    if abs(end[0] - points[-1][0]) > 0.02 or abs(end[1] - points[-1][1]) > 0.02:
+        points.append(end)
+    else:
+        points[-1] = end
+    points[0] = start
     return points
 
 
@@ -170,33 +170,14 @@ def _hits(start, end, poly: Polygon):
     return unique
 
 
-def _join(start, arc, end):
-    points = [start]
-    for point in arc:
-        if abs(point[0] - points[-1][0]) > 0.02 or abs(point[1] - points[-1][1]) > 0.02:
-            points.append(point)
-    if abs(end[0] - points[-1][0]) > 0.02 or abs(end[1] - points[-1][1]) > 0.02:
-        points.append(end)
-    else:
-        points[-1] = end
-    points[0] = start
-    return points
-
-
-def _radial(origin, ring_point):
-    """Straight connector to the comb ring. Only a short entry is split."""
-    length = float(LineString([origin, ring_point]).length)
-    if length <= CONNECTOR_MAX_MM:
-        return _subdivide(origin, ring_point, CONNECTOR_STEP_MM)
-    return [origin, ring_point]
-
-
 def route_in_polygon(start, end, poly: Polygon):
-    """Shorter boundary walk used by route_inside_expolygon.
+    """Shorter boundary walk. No detour cap.
 
-    A line that already lies in the comb is kept. A line that leaves it is
-    replaced, between its boundary hits, by the shorter ring direction.
-    Endpoints outside the comb are joined to that ring by a straight connector.
+    A line already inside the ring is kept. An endpoint outside the ring is
+    joined to the closest point on it (the heel/comb snap), and the path
+    walks the shorter arc between those points. The straight chord's first
+    boundary hit is not used: on a thin edge that hit can sit far along the
+    wall, and the chord then rides the bead.
     """
     start = (float(start[0]), float(start[1]))
     end = (float(end[0]), float(end[1]))
@@ -206,98 +187,210 @@ def route_in_polygon(start, end, poly: Polygon):
     if poly.buffer(1e-4).covers(line):
         return [start, end]
 
-    hits = _hits(start, end, poly)
-    if len(hits) >= 2:
-        first = _project(poly, hits[0])
-        last = _project(poly, hits[-1])
-        if first is not None and last is not None and first[1] == last[1]:
-            arc = _arc(_rings(poly)[first[1]], first[2], last[2], RING_STEP_MM)
-            walked = _join(hits[0], arc, hits[-1])
-            entry = _radial(start, walked[0])
-            exit_pts = _radial(walked[-1], end)
-            return entry[:-1] + walked + exit_pts[1:]
-
     start_hit = _project(poly, start)
     end_hit = _project(poly, end)
     if start_hit is None or end_hit is None or start_hit[1] != end_hit[1]:
         return None
-    if start_hit[0] > SNAP_MM or end_hit[0] > SNAP_MM:
-        return None
     arc = _arc(_rings(poly)[start_hit[1]], start_hit[2], end_hit[2], RING_STEP_MM)
     path = _join(start_hit[3], arc, end_hit[3])
-    if start_hit[0] > 0.02:
-        entry = _radial(start, path[0])
-        path = entry[:-1] + path
-    else:
-        path[0] = start
-    if end_hit[0] > 0.02:
-        exit_pts = _radial(path[-1], end)
-        path = path + exit_pts[1:]
-    else:
-        path[-1] = end
-    path[0] = start
-    path[-1] = end
-    return path
+    return _join(start, path, end)
 
 
-def _comb(outer: Polygon):
-    """Inset used as the comb region. None when 1.55 mm collapses the section."""
-    return _polygons(outer.buffer(-COMB_INSET_MM, join_style=1, quad_segs=8))
+def _intersections(line: LineString, boundary) -> int:
+    """Boundary hits that are not the travel simply arriving or leaving."""
+    if line.length < 1e-9:
+        return 0
+    hit = line.intersection(boundary)
+    if hit.is_empty:
+        return 0
+    pieces = list(hit.geoms) if hasattr(hit, "geoms") else [hit]
+    start = Point(line.coords[0])
+    end = Point(line.coords[-1])
+    count = 0
+    for piece in pieces:
+        if piece.geom_type == "LineString":
+            if piece.length > END_MM:
+                count += 1
+        elif piece.geom_type == "Point":
+            if piece.distance(start) > END_MM and piece.distance(end) > END_MM:
+                count += 1
+    return count
 
 
-def _pick(islands, start, end):
-    best = None
+def _part_of(outer: Polygon, beads=()):
+    """Outer wall plus its bead, extended by any extrusion that sticks past it.
+
+    Gap fill on a thin heel sits just past the wall loop. That bead is part
+    of the layer. The open interior inside the wall is already included, so
+    a travel through infill is not outside.
+    """
+    part = outer.buffer(BEAD_MM, join_style=1, quad_segs=2)
+    extra = [bead for bead in beads if not part.covers(bead)]
+    if extra:
+        part = unary_union([part, *extra])
+    return part
+
+
+def _outside_length(line: LineString, part) -> float:
+    return float(line.difference(part.buffer(0.02)).length)
+
+
+def _ride_length(points, outer: Polygon) -> float:
+    """Length that follows the bead where a deeper interior was available.
+
+    The middle  of the path, more than 2 mm from either end, counts when it
+    is within half a bead of the outer wall and within 0.6 mm of a point
+    that is 0.55 mm inside. A thin heel with no such opening is not a ride.
+    """
+    if len(points) < 2:
+        return 0.0
+    line = LineString(points)
+    length = float(line.length)
+    if length <= RIDE_MM * 2:
+        return 0.0
+    deep = outer.buffer(-(BEAD_MM + 0.05), join_style=1, quad_segs=4)
+    if deep.is_empty:
+        return 0.0
+    core = LineString([line.interpolate(RIDE_MM), line.interpolate(length - RIDE_MM)])
+    band = outer.boundary.buffer(BEAD_MM).intersection(deep.buffer(0.6))
+    if band.is_empty:
+        return 0.0
+    return float(core.intersection(band).length)
+
+
+def measure_path(points, outer: Polygon, inner: Polygon | None = None, part=None) -> dict:
+    """Score the whole polyline. A vertex on the wall still counts."""
+    line = LineString(points) if len(points) >= 2 else LineString()
+    region = outer if part is None else part
+    return {
+        "outer_cross": _intersections(line, outer.boundary) if line.length else 0,
+        "inner_cross": _intersections(line, inner.boundary) if inner is not None and line.length else 0,
+        "outside_mm": _outside_length(line, region) if line.length else 0.0,
+        "ride_mm": _ride_length(points, outer),
+    }
+
+
+def _clean(metrics) -> bool:
+    return metrics["outer_cross"] == 0 and metrics["outside_mm"] <= 0.05 and metrics["ride_mm"] <= RIDE_MM
+
+
+def _better(new, old) -> bool:
+    """Improve crossings, outside length, or riding without making another worse."""
+    if new["outer_cross"] > old["outer_cross"]:
+        return False
+    if new["outside_mm"] > old["outside_mm"] + 0.05:
+        return False
+    if new["ride_mm"] > old["ride_mm"] + 0.05:
+        return False
+    return (new["outer_cross"], round(new["outside_mm"], 3), round(new["ride_mm"], 3)) < (
+        old["outer_cross"],
+        round(old["outside_mm"], 3),
+        round(old["ride_mm"], 3),
+    )
+
+
+def _rank_islands(islands, start, end):
+    ranked = []
     for island in islands:
         start_hit = _project(island, start)
         end_hit = _project(island, end)
-        if start_hit is None or end_hit is None:
+        if start_hit is None or end_hit is None or start_hit[1] != end_hit[1]:
             continue
-        if start_hit[0] > SNAP_MM or end_hit[0] > SNAP_MM:
-            continue
-        rank = start_hit[0] + end_hit[0]
-        if best is None or rank < best[0]:
-            best = (rank, island)
-    return None if best is None else best[1]
+        ranked.append((start_hit[0] + end_hit[0], island))
+    ranked.sort(key=lambda item: item[0])
+    return [island for _gap, island in ranked]
 
 
-def route_travel(start, end, outer: Polygon, safe, islands):
-    """Return a gate-clean polyline, or (None, reason)."""
-    island = _pick(islands, start, end)
-    if island is None:
-        return None, "no_comb_inset"
-    path = route_in_polygon(start, end, island)
-    if not path or len(path) < 2:
-        return None, "no_boundary_walk"
-    path[0] = (float(start[0]), float(start[1]))
-    path[-1] = (float(end[0]), float(end[1]))
-    for left, right in zip(path, path[1:]):
-        problem = _segment_problem(left, right, outer, safe)
-        if problem:
-            return None, problem
-    return path, ""
+def _on_boundary(point, outer: Polygon):
+    ring = outer.exterior
+    hit = ring.interpolate(ring.project(Point(point)))
+    return (float(hit.x), float(hit.y))
 
 
-def _fmt(x: float, y: float, feed: float) -> str:
-    return f"G1 X{x:.3f} Y{y:.3f} F{int(round(feed))} ;interior"
+def _snap_outside(path, outer: Polygon):
+    """A point just past the wall enters at the nearest boundary point.
+
+    The crossing is then that arrival, next to the endpoint, rather than a
+    chord that meets the wall further along.
+    """
+    if len(path) < 2:
+        return path
+    points = list(path)
+    if not outer.covers(Point(points[0])):
+        door = _on_boundary(points[0], outer)
+        if abs(door[0] - points[1][0]) > 0.05 or abs(door[1] - points[1][1]) > 0.05:
+            points.insert(1, door)
+    if not outer.covers(Point(points[-1])):
+        door = _on_boundary(points[-1], outer)
+        if abs(door[0] - points[-2][0]) > 0.05 or abs(door[1] - points[-2][1]) > 0.05:
+            points.insert(-1, door)
+    return points
 
 
-def rewrite_text(text: str) -> tuple[str, dict]:
-    lines = text.splitlines()
+def route_travel(start, end, outer: Polygon, part=None):
+    """Unlimited-detour boundary walk, then the heel inset, then the centerline.
+
+    Returns (path, kind) or (None, reason). kind is "orca" for the 0.85 mm
+    ring and "heel" for a shallower ring.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    original = measure_path([start, end], outer, part=part)
+    if _clean(original):
+        return [start, end], "clean"
+
+    best = None
+    for inset in (ORCA_INSET_MM, HEEL_INSET_MM, 0.40, 0.28, 0.16, 0.08):
+        islands = _polygons(outer.buffer(-inset, join_style=1, quad_segs=8))
+        kind = "orca" if inset >= ORCA_INSET_MM - 1e-6 else "heel"
+        for island in _rank_islands(islands, start, end)[:3]:
+            path = route_in_polygon(start, end, island)
+            if not path or len(path) < 2:
+                continue
+            path[0] = start
+            path[-1] = end
+            path = _snap_outside(path, outer)
+            metrics = measure_path(path, outer, part=part)
+            if not _better(metrics, original):
+                continue
+            if best is None or _better(metrics, best[0]):
+                best = (metrics, path, kind)
+            if _clean(metrics):
+                return path, kind
+    if best is None:
+        return None, "no_route"
+    return best[1], best[2]
+
+
+def _fmt(x: float, y: float, feed: float, comment: str) -> str:
+    line = f"G1 X{x:.3f} Y{y:.3f} F{int(round(feed))}"
+    if comment:
+        line += " ;" + comment
+    return line
+
+
+def _parse(lines):
     layers = []
     current = None
     x = y = None
     feature = ""
     feed = 12000.0
+    width = 0.5
     for lineno, raw in enumerate(lines):
         stripped = raw.strip()
         if stripped.startswith(";LAYER_CHANGE"):
-            current = {"outer": [], "travels": []}
+            current = {"outer": [], "inner": [], "beads": [], "travels": []}
             layers.append(current)
             feature = ""
             continue
         if not stripped.startswith("G0") and not stripped.startswith("G1"):
             if stripped.startswith(";TYPE:"):
                 feature = stripped.split(":", 1)[1].strip()
+            elif stripped.startswith(";WIDTH:"):
+                try:
+                    width = float(stripped.split(":", 1)[1])
+                except ValueError:
+                    pass
             continue
         code, _, comment = stripped.partition(";")
         axes = _axes(code)
@@ -310,8 +403,12 @@ def rewrite_text(text: str) -> tuple[str, dict]:
             continue
         has_xy = "X" in axes or "Y" in axes
         extruding = "E" in axes and axes["E"] > 0 and has_xy
-        if extruding and current is not None and feature == "Outer wall":
-            current["outer"].append(((x, y), (nx, ny)))
+        if extruding and current is not None:
+            current["beads"].append(LineString([(x, y), (nx, ny)]).buffer(max(width, 0.2) / 2.0, cap_style=1))
+            if feature == "Outer wall":
+                current["outer"].append(((x, y), (nx, ny)))
+            elif feature == "Inner wall":
+                current["inner"].append(((x, y), (nx, ny)))
         elif has_xy and "E" not in axes and "Z" not in axes and current is not None and (nx, ny) != (x, y):
             current["travels"].append(
                 {
@@ -323,35 +420,47 @@ def rewrite_text(text: str) -> tuple[str, dict]:
                 }
             )
         x, y = nx, ny
+    return layers
 
+
+def _layer_metrics(layer, outer, inner, part) -> dict:
+    totals = {"outer_cross": 0, "inner_cross": 0, "outside_mm": 0.0, "ride_travels": 0}
+    for travel in layer["travels"]:
+        if "underside seam adjustment" in travel["note"]:
+            continue
+        metrics = measure_path([travel["start"], travel["end"]], outer, inner, part)
+        totals["outer_cross"] += metrics["outer_cross"]
+        totals["inner_cross"] += metrics["inner_cross"]
+        totals["outside_mm"] += metrics["outside_mm"]
+        if metrics["ride_mm"] > RIDE_MM:
+            totals["ride_travels"] += 1
+    totals["outside_mm"] = round(totals["outside_mm"], 3)
+    return totals
+
+
+def rewrite_text(text: str) -> tuple[str, dict]:
+    lines = text.splitlines()
+    layers = _parse(lines)
     replace = {}
     unrouted = []
     rerouted = 0
-    kept_fail = 0
     per_layer = []
     for index, layer in enumerate(layers):
-        if index < LAYER_FROM or index > LAYER_TO or len(layer["outer"]) < 3:
+        outer = _as_polygon(layer["outer"])
+        if outer is None:
             continue
-        outer = Polygon(_chain(layer["outer"])).buffer(0)
-        if outer.is_empty or outer.geom_type not in ("Polygon", "MultiPolygon"):
-            continue
-        if outer.geom_type == "MultiPolygon":
-            outer = max(outer.geoms, key=lambda poly: poly.area)
-        safe = outer.buffer(-1.5)
-        islands = _comb(outer)
-        before = 0
-        after = 0
+        inner = _as_polygon(layer["inner"])
+        part = _part_of(outer, layer["beads"])
+        before = _layer_metrics(layer, outer, inner, part)
+        changed = False
         for travel in layer["travels"]:
             if "underside seam adjustment" in travel["note"]:
                 continue
-            problem = _segment_problem(travel["start"], travel["end"], outer, safe)
-            if not problem:
+            original = measure_path([travel["start"], travel["end"]], outer, part=part)
+            if _clean(original):
                 continue
-            before += 1
-            path, reason = route_travel(travel["start"], travel["end"], outer, safe, islands)
+            path, kind = route_travel(travel["start"], travel["end"], outer, part)
             if path is None:
-                after += 1
-                kept_fail += 1
                 unrouted.append(
                     {
                         "layer": index,
@@ -359,14 +468,41 @@ def rewrite_text(text: str) -> tuple[str, dict]:
                         "y0": round(travel["start"][1], 3),
                         "x1": round(travel["end"][0], 3),
                         "y1": round(travel["end"][1], 3),
-                        "why": reason,
-                        "gate": problem,
+                        "why": kind,
+                        "outer_cross": original["outer_cross"],
+                        "outside_mm": round(original["outside_mm"], 3),
+                        "ride_mm": round(original["ride_mm"], 3),
                     }
                 )
                 continue
-            replace[travel["line"]] = [_fmt(px, py, travel["feed"]) for px, py in path[1:]]
+            comment = "heel route" if kind == "heel" else ""
+            emitted = []
+            for point_index, (px, py) in enumerate(path[1:]):
+                this = comment
+                if kind == "heel" and point_index == len(path) - 2:
+                    this = "heel route seam"
+                emitted.append(_fmt(px, py, travel["feed"], this))
+            replace[travel["line"]] = emitted
             rerouted += 1
-        per_layer.append({"layer": index, "fail_before": before, "fail_after_internal": after})
+            changed = True
+            travel["end_path"] = path
+        after = before
+        if changed:
+            # Recompute from the travels, using the replacement path when present.
+            after = {"outer_cross": 0, "inner_cross": 0, "outside_mm": 0.0, "ride_travels": 0}
+            for travel in layer["travels"]:
+                if "underside seam adjustment" in travel["note"]:
+                    continue
+                points = travel.get("end_path") or [travel["start"], travel["end"]]
+                metrics = measure_path(points, outer, inner, part)
+                after["outer_cross"] += metrics["outer_cross"]
+                after["inner_cross"] += metrics["inner_cross"]
+                after["outside_mm"] += metrics["outside_mm"]
+                if metrics["ride_mm"] > RIDE_MM:
+                    after["ride_travels"] += 1
+            after["outside_mm"] = round(after["outside_mm"], 3)
+        if any(before[key] for key in ("outer_cross", "inner_cross", "outside_mm", "ride_travels")) or changed:
+            per_layer.append({"layer": index, "before": before, "after": after})
 
     out = []
     for lineno, raw in enumerate(lines):
@@ -376,10 +512,11 @@ def rewrite_text(text: str) -> tuple[str, dict]:
             out.append(raw)
     new_text = "\n".join(out) + ("\n" if text.endswith("\n") else "")
     report = {
-        "comb_inset_mm": COMB_INSET_MM,
-        "layers": [LAYER_FROM, LAYER_TO],
+        "method": "reduce_crossing_wall detour 0 + heel route inset 0.5",
+        "orca_inset_mm": ORCA_INSET_MM,
+        "heel_inset_mm": HEEL_INSET_MM,
         "rerouted": rerouted,
-        "left_unchanged": kept_fail,
+        "left_unchanged": len(unrouted),
         "unrouted": unrouted,
         "per_layer": per_layer,
     }

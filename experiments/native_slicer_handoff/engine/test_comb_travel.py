@@ -1,10 +1,10 @@
-"""Comb boundary walk. Not the full Phase 1 suite."""
+"""Avoid-crossing boundary walk and the thin-section heel inset."""
 
 import unittest
 
 from shapely.geometry import Polygon
 
-from comb_travel import _comb, _segment_problem, route_in_polygon, route_travel
+from comb_travel import _clean, measure_path, route_in_polygon, route_travel
 
 
 def _u():
@@ -12,20 +12,16 @@ def _u():
 
 
 class CombTravelTest(unittest.TestCase):
-    def test_bottom_travel_moves_to_the_inset_ring(self):
+    def test_bottom_travel_leaves_the_bead(self):
         outer = Polygon([(0, 0), (40, 0), (40, 20), (0, 20)])
-        safe = outer.buffer(-1.5)
-        islands = _comb(outer)
-        path, reason = route_travel((2, 0.2), (38, 0.2), outer, safe, islands)
-        self.assertEqual(reason, "")
-        self.assertIsNotNone(path)
+        path, kind = route_travel((2, 0.2), (38, 0.2), outer)
+        self.assertEqual(kind, "orca")
         self.assertEqual(path[0], (2.0, 0.2))
         self.assertEqual(path[-1], (38.0, 0.2))
         middle = [point for point in path if 10.0 < point[0] < 30.0]
         self.assertTrue(middle)
-        self.assertGreater(min(point[1] for point in middle), 1.5)
-        for left, right in zip(path, path[1:]):
-            self.assertEqual(_segment_problem(left, right, outer, safe), "")
+        self.assertGreater(min(point[1] for point in middle), 0.5)
+        self.assertTrue(_clean(measure_path(path, outer)))
 
     def test_u_walks_around_the_notch(self):
         shape = _u()
@@ -35,13 +31,20 @@ class CombTravelTest(unittest.TestCase):
         for point in path[1:-1]:
             self.assertFalse(10.05 < point[0] < 19.95 and point[1] > 8.05)
 
-    def test_thin_strip_has_no_inset(self):
+    def test_thin_strip_stays_inside(self):
+        # 2 mm tall: the 0.85 mm ring still exists. The path must not cross
+        # out or ride the bead the way the straight line along y=0.2 does.
         outer = Polygon([(0, 0), (30, 0), (30, 2.0), (0, 2.0)])
-        self.assertEqual(_comb(outer), [])
-        safe = outer.buffer(-1.5)
-        path, reason = route_travel((2, 0.2), (28, 0.2), outer, safe, [])
-        self.assertIsNone(path)
-        self.assertEqual(reason, "no_comb_inset")
+        path, kind = route_travel((2, 0.2), (28, 0.2), outer)
+        self.assertIsNotNone(path)
+        self.assertIn(kind, ("orca", "heel"))
+        self.assertTrue(_clean(measure_path(path, outer)))
+
+    def test_clean_travel_is_not_rewritten(self):
+        outer = Polygon([(0, 0), (40, 0), (40, 20), (0, 20)])
+        path, kind = route_travel((10, 10), (30, 10), outer)
+        self.assertEqual(kind, "clean")
+        self.assertEqual(path, [(10.0, 10.0), (30.0, 10.0)])
 
 
 if __name__ == "__main__":
