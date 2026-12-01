@@ -2,7 +2,7 @@
 
 import unittest
 
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Point, Polygon
 
 from comb_travel import _clean, measure_path, route_in_polygon, route_travel
 
@@ -45,6 +45,23 @@ class CombTravelTest(unittest.TestCase):
         path, kind = route_travel((10, 10), (30, 10), outer)
         self.assertEqual(kind, "clean")
         self.assertEqual(path, [(10.0, 10.0), (30.0, 10.0)])
+
+    def test_notch_chord_stays_inside(self):
+        shape = _u()
+        path, kind = route_travel((4, 16), (26, 16), shape)
+        self.assertIsNotNone(path)
+        self.assertIn(kind, ("orca", "heel"))
+        self.assertTrue(_clean(measure_path(path, shape)))
+        self.assertTrue(any(point[1] < 9.0 for point in path))
+        self.assertGreater(shape.buffer(0.15).intersection(LineString(path)).length, LineString(path).length - 0.2)
+        for point in path:
+            self.assertLess(Point(point).distance(shape), 0.15)
+
+    def test_point_outside_the_outer_wall_has_no_inside_path(self):
+        outer = Polygon([(0, 0), (40, 0), (40, 20), (0, 20)])
+        path, kind = route_travel((10, 10), (10, -2), outer)
+        self.assertIsNone(path)
+        self.assertIn("outer wall", kind)
 
 
 if __name__ == "__main__":
