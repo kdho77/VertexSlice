@@ -25,9 +25,9 @@ from comb_travel import RIDE_MM, _axes, _blank, _per_layer, load  # noqa: E402
 ROOT = _ENGINE.parents[0]
 PHASE1 = ROOT / "phase1"
 DEFAULT_BASE = PHASE1 / "ApexLight_Single_Insole_base_t3018.gcode"
-DEFAULT_OUTPUT = PHASE1 / "ApexLight_Single_Insole_InsideTravel_t3018.gcode"
-REPORT = PHASE1 / "comb_travel_apexlight_t3018_report.json"
-PREVIEW = PHASE1 / "preview_apexlight_t3018"
+DEFAULT_OUTPUT = PHASE1 / "ApexLight_Single_Insole_NewToolpath_t3023.gcode"
+REPORT = PHASE1 / "comb_travel_apexlight_t3023_report.json"
+PREVIEW = PHASE1 / "preview_apexlight_t3023"
 PREVIEW_LAYERS = (288, 336, 338, 339)
 SEAM = "underside seam adjustment"
 
@@ -212,8 +212,12 @@ def main(argv=None) -> int:
   base_h2 = _totals(base_per, half="second")
   out_h2 = _totals(out_per, half="second")
 
-  _, t3003_report = __import__("comb_travel").rewrite_text(args.base.read_text(encoding="utf-8"))
-  unrouted = t3003_report.get("unrouted", [])
+  sidecar = PHASE1 / "comb_travel_apexlight_t3023_t3003_report.json"
+  if sidecar.is_file():
+    unrouted = json.loads(sidecar.read_text(encoding="utf-8")).get("unrouted", [])
+  else:
+    _, t3003_report = __import__("comb_travel").rewrite_text(args.base.read_text(encoding="utf-8"))
+    unrouted = t3003_report.get("unrouted", [])
 
   PREVIEW.mkdir(parents=True, exist_ok=True)
   previews = []

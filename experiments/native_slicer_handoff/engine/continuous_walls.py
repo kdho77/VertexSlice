@@ -895,12 +895,37 @@ def _parse(lines):
     return chains, wall_loops, layer_seam
 
 
-def rewrite_text(text: str) -> tuple[str, dict]:
+def _pick_free_ring(walls: list, *, require_closed_wall_loops: bool):
+    inner = [w for w in walls if w["feature"] == "Inner wall"]
+    outer = [w for w in walls if w["feature"] == "Outer wall"]
+    pool = inner if inner else outer
+    if not pool:
+        return None
+    if require_closed_wall_loops or len(pool) == 1:
+        return pool[0]["pts"]
+    return max(pool, key=lambda w: len(w["pts"]))["pts"]
+
+
+def rewrite_text(
+    text: str,
+    *,
+    require_closed_wall_loops: bool = True,
+    z_split: float | None = None,
+) -> tuple[str, dict]:
     """Return G-code with interior travels, plus a count report.
 
     Extrusion lines are copied unchanged. A wall loop that does not already
     start at its underside seam aborts the rewrite instead of moving beads.
+    When ``require_closed_wall_loops`` is False, split wall extrusion chains are
+  left in the file; routing uses the longest inner (or outer) loop on the layer.
     """
+    split_z = Z_SPLIT if z_split is None else float(z_split)
+
+    def band(z) -> str:
+        if z is None:
+            return "first"
+        return "first" if z < split_z else "second"
+
     lines = text.splitlines()
     chains, wall_loops, layer_seam = _parse(lines)
     rotations = []
@@ -928,7 +953,7 @@ def rewrite_text(text: str) -> tuple[str, dict]:
             "refusing to emit until the extrusion order is rotated"
         )
     splits = _split_contours(wall_loops)
-    if splits:
+    if splits and require_closed_wall_loops:
         raise RuntimeError(f"{len(splits)} wall contours are split by a travel")
 
     by_layer = {}
@@ -940,8 +965,7 @@ def rewrite_text(text: str) -> tuple[str, dict]:
     routers = {}
     kept = rerouted = locked = 0
     for chain in chains:
-        band = _band(chain["z"])
-        bucket = bands[band]
+        bucket = bands[band(chain["z"])]
         bucket["chains"] += 1
         if chain["locked"] or chain["layer"] == 0:
             bucket["locked"] += 1
@@ -950,7 +974,7 @@ def rewrite_text(text: str) -> tuple[str, dict]:
         walls = by_layer.get(chain["layer"], [])
         inner = [w for w in walls if w["feature"] == "Inner wall"]
         outer = [w for w in walls if w["feature"] == "Outer wall"]
-        free = inner[0]["pts"] if inner else (outer[0]["pts"] if outer else None)
+        free = _pick_free_ring(walls, require_closed_wall_loops=require_closed_wall_loops)
         if free is None:
             unrouted.append(_unrouted(chain, "no_wall"))
             bucket["unrouted"] += 1
@@ -1016,7 +1040,8 @@ def rewrite_text(text: str) -> tuple[str, dict]:
     report = {
         "routing": "wall_interior",
         "prefer_clear_mm": PREFER_CLEAR_MM,
-        "z_split": Z_SPLIT,
+        "z_split": split_z,
+        "require_closed_wall_loops": require_closed_wall_loops,
         "wall_loops": len(wall_loops),
         "wall_rotations": rotations,
         "split_contours": splits,

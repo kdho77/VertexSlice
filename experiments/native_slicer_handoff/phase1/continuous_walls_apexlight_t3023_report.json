@@ -1,0 +1,200 @@
+{
+  "routing": "wall_interior",
+  "prefer_clear_mm": 2.0,
+  "z_split": 113.2,
+  "require_closed_wall_loops": false,
+  "wall_loops": 757,
+  "wall_rotations": [],
+  "split_contours": [
+    {
+      "layer": 7,
+      "feature": "Outer wall"
+    },
+    {
+      "layer": 278,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 279,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 280,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 281,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 288,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 289,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 290,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 291,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 297,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 298,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 300,
+      "feature": "Inner wall"
+    },
+    {
+      "layer": 303,
+      "feature": "Inner wall"
+    }
+  ],
+  "travel_chains": 14778,
+  "locked": 12913,
+  "kept": 1582,
+  "rerouted": 274,
+  "unrouted": [
+    {
+      "layer": 278,
+      "z": 181.5,
+      "line": 81324,
+      "end_line": 81325,
+      "x0": 138.942,
+      "y0": 1.25,
+      "x1": 124.986,
+      "y1": 2.445,
+      "why": "no_interior_route"
+    },
+    {
+      "layer": 279,
+      "z": 182.151,
+      "line": 82093,
+      "end_line": 82094,
+      "x0": 140.573,
+      "y0": 1.279,
+      "x1": 125.17,
+      "y1": 2.444,
+      "why": "no_interior_route"
+    },
+    {
+      "layer": 280,
+      "z": 182.801,
+      "line": 82619,
+      "end_line": 82621,
+      "x0": 131.549,
+      "y0": 1.252,
+      "x1": 144.029,
+      "y1": 1.277,
+      "why": "no_interior_route"
+    },
+    {
+      "layer": 280,
+      "z": 182.801,
+      "line": 82813,
+      "end_line": 82813,
+      "x0": 138.823,
+      "y0": 1.366,
+      "x1": 124.247,
+      "y1": 2.444,
+      "why": "no_interior_route"
+    },
+    {
+      "layer": 286,
+      "z": 186.704,
+      "line": 86513,
+      "end_line": 86514,
+      "x0": 129.676,
+      "y0": 1.496,
+      "x1": 146.305,
+      "y1": 1.048,
+      "why": "no_interior_route"
+    },
+    {
+      "layer": 286,
+      "z": 186.704,
+      "line": 86630,
+      "end_line": 86631,
+      "x0": 145.889,
+      "y0": 1.466,
+      "x1": 118.976,
+      "y1": 1.361,
+      "why": "no_interior_route"
+    },
+    {
+      "layer": 290,
+      "z": 189.307,
+      "line": 88828,
+      "end_line": 88829,
+      "x0": 147.73,
+      "y0": 1.512,
+      "x1": 132.943,
+      "y1": 1.08,
+      "why": "no_interior_route"
+    },
+    {
+      "layer": 291,
+      "z": 189.957,
+      "line": 89451,
+      "end_line": 89452,
+      "x0": 147.657,
+      "y0": 1.46,
+      "x1": 133.027,
+      "y1": 1.079,
+      "why": "no_interior_route"
+    },
+    {
+      "layer": 301,
+      "z": 196.463,
+      "line": 96008,
+      "end_line": 96011,
+      "x0": 115.661,
+      "y0": 14.996,
+      "x1": 130.224,
+      "y1": 1.621,
+      "why": "no_interior_route"
+    }
+  ],
+  "bands": {
+    "first": {
+      "chains": 4458,
+      "locked": 3849,
+      "kept": 563,
+      "rerouted": 46,
+      "unrouted": 0,
+      "travel_mm_before": 3357.882,
+      "travel_mm_after": 3331.1,
+      "cross_before": 18,
+      "cross_after": 0,
+      "ride_mm_before": 371.456,
+      "ride_mm_after": 0.0,
+      "outside_mm_before": 56.374,
+      "outside_mm_after": 0.0
+    },
+    "second": {
+      "chains": 10320,
+      "locked": 9064,
+      "kept": 1019,
+      "rerouted": 228,
+      "unrouted": 9,
+      "travel_mm_before": 9256.876,
+      "travel_mm_after": 9256.496,
+      "cross_before": 36,
+      "cross_after": 2,
+      "ride_mm_before": 2354.066,
+      "ride_mm_after": 0.0,
+      "outside_mm_before": 136.49,
+      "outside_mm_after": 38.179
+    }
+  },
+  "layers_routed": 346
+}
