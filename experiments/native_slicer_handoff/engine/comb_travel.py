@@ -150,6 +150,137 @@ def _join(start, arc, end):
     return points
 
 
+# tools/belt_pp/pp_d.py:293. A heel travel stays this far inside the outer-wall centerline.
+HEEL_INSET_MM = 0.5
+
+
+def _heel_ring(outer: Polygon, target: float = HEEL_INSET_MM, step: float = 0.35):
+    """Points 0.5 mm inside the outer edge, clamped to the middle of a thin section.
+
+    pp_d.py:1593 keeps the offset at 0.5 mm and stops it short of the far wall.
+    A tip thinner than 1 mm (pp_d.py:310) cannot hold 0.5 mm, so the point sits
+    at the center of that section instead of jumping across it.
+    """
+    ring = outer.exterior
+    length = float(ring.length)
+    if length < 1e-6:
+        return []
+    count = max(12, int(length / step))
+    points = []
+    for index in range(count):
+        dist = length * index / count
+        before = ring.interpolate((dist - 0.25) % length)
+        after = ring.interpolate((dist + 0.25) % length)
+        place = ring.interpolate(dist)
+        tx = after.x - before.x
+        ty = after.y - before.y
+        norm = (tx * tx + ty * ty) ** 0.5
+        if norm < 1e-9:
+            continue
+        nx, ny = -ty / norm, tx / norm
+        probe = Point(place.x + nx * 0.04, place.y + ny * 0.04)
+        if not outer.covers(probe):
+            nx, ny = -nx, -ny
+        lo, hi = 0.0, 6.0
+        if outer.covers(Point(place.x + nx * hi, place.y + ny * hi)):
+            width = hi
+        else:
+            for _ in range(14):
+                mid = 0.5 * (lo + hi)
+                if outer.covers(Point(place.x + nx * mid, place.y + ny * mid)):
+                    lo = mid
+                else:
+                    hi = mid
+            width = lo
+        inset = min(target, max(0.0, width * 0.5 - 0.02))
+        landed = _pull_inside(place.x, place.y, nx, ny, inset, outer)
+        if not points or _dist(landed, points[-1]) > 0.04:
+            points.append(landed)
+    return points
+
+
+def _pull_inside(px, py, nx, ny, inset, outer: Polygon):
+    """The offset point. A curved tip can overshoot, so that point is pulled back inside."""
+    if inset <= 1e-6:
+        return (px, py)
+    if outer.covers(Point(px + nx * inset, py + ny * inset)):
+        return (px + nx * inset, py + ny * inset)
+    lo, hi = 0.0, inset
+    for _ in range(10):
+        mid = 0.5 * (lo + hi)
+        if outer.covers(Point(px + nx * mid, py + ny * mid)):
+            lo = mid
+        else:
+            hi = mid
+    return (px + nx * lo, py + ny * lo)
+
+
+def _shorter_arc(ring, start, end):
+    """The shorter direction around a closed ring, plus the straight end connectors."""
+    if len(ring) < 2:
+        return None
+
+    def nearest(point):
+        best_i = 0
+        best_d = 1e18
+        for index, sample in enumerate(ring):
+            gap = _dist(sample, point)
+            if gap < best_d:
+                best_i = index
+                best_d = gap
+        return best_i
+
+    i0 = nearest(start)
+    i1 = nearest(end)
+    count = len(ring)
+
+    def walk(step):
+        points = [ring[i0]]
+        index = i0
+        for _ in range(count):
+            if index == i1:
+                return points
+            index = (index + step) % count
+            points.append(ring[index])
+        return points
+
+    forward = walk(1)
+    backward = walk(-1)
+
+    def length(points):
+        return sum(_dist(a, b) for a, b in zip(points, points[1:]))
+
+    arc = forward if length(forward) <= length(backward) else backward
+    path = [start]
+    for point in arc:
+        if _dist(point, path[-1]) > 0.02:
+            path.append(point)
+    if _dist(end, path[-1]) > 0.02:
+        path.append(end)
+    else:
+        path[-1] = end
+    path[0] = start
+    return path
+
+
+def heel_route(start, end, outer: Polygon):
+    """Walk 0.5 mm inside the outer edge, the shorter way.
+
+    This is the ApexLight heel route in tools/belt_pp/pp_d.py:2781 without
+    the lift or the retract. Both ends snap to the nearest point on that
+    path. An endpoint outside the outer wall keeps only that straight
+    connector. Returns the path, or None when the layer has no outer wall.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if outer is None:
+        return None
+    ring = _heel_ring(outer)
+    if len(ring) < 2:
+        return None
+    return _shorter_arc(ring, start, end)
+
+
 def route_in_polygon(start, end, poly: Polygon):
     """Shorter boundary walk. No detour cap.
 
@@ -860,6 +991,72 @@ def _per_layer(chains):
             row[side]["outside_mm"] = round(row[side]["outside_mm"], 3)
         out.append(row)
     return out
+
+
+def rewrite_listed(text: str, targets) -> tuple[str, dict]:
+    """Replace only the listed travels with the heel-route walk.
+
+    Every other line, including every other travel, is copied unchanged.
+    """
+    lines = text.splitlines()
+    layers, chains = load(lines)
+    wanted = {
+        (item["layer"], round(item["x0"], 3), round(item["y0"], 3), round(item["x1"], 3), round(item["y1"], 3))
+        for item in targets
+    }
+    geoms = {}
+    replace = {}
+    routed = []
+    missed = []
+    for chain in chains:
+        start = chain["pts"][0]
+        end = chain["pts"][-1]
+        key = (chain["layer"], round(start[0], 3), round(start[1], 3), round(end[0], 3), round(end[1], 3))
+        if key not in wanted:
+            continue
+        wanted.remove(key)
+        index = chain["layer"]
+        if index not in geoms:
+            geoms[index] = _layer_geom(layers[index]) if 0 <= index < len(layers) else _LayerGeom(None, None)
+        geom = geoms[index]
+        path = heel_route(start, end, geom.outer)
+        if path is None:
+            missed.append({"layer": index, "x0": key[1], "y0": key[2], "x1": key[3], "y1": key[4]})
+            continue
+        emitted = _emit(path, chain["feed"], end)
+        replace[chain["lines"][0]] = emitted
+        for extra in chain["lines"][1:]:
+            replace[extra] = []
+        routed.append(
+            {
+                "layer": index,
+                "x0": key[1],
+                "y0": key[2],
+                "x1": key[3],
+                "y1": key[4],
+                "from": chain["prev"] or "",
+                "to": chain["next"] or "",
+                "inset_mm": HEEL_INSET_MM,
+                "points": len(emitted),
+                "lines": list(chain["lines"]),
+            }
+        )
+    out = []
+    for lineno, raw in enumerate(lines):
+        if lineno in replace:
+            out.extend(replace[lineno])
+        else:
+            out.append(raw)
+    new_text = "\n".join(out) + ("\n" if text.endswith("\n") else "")
+    report = {
+        "method": "heel route, 0.5 mm inside the outer edge, shorter way",
+        "heel_inset_mm": HEEL_INSET_MM,
+        "routed_count": len(routed),
+        "routed": routed,
+        "missed": missed,
+        "unmatched": [{"layer": key[0], "x0": key[1], "y0": key[2], "x1": key[3], "y1": key[4]} for key in sorted(wanted)],
+    }
+    return new_text, report
 
 
 def rewrite_file(source: Path, dest: Path, report_path: Path) -> dict:
