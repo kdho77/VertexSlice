@@ -21,10 +21,7 @@ from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
 from constants import (
-    GYROID_SWITCH_T,
-    GYROID_W_EARLY,
-    GYROID_W_FROM_LAYER,
-    GYROID_W_LATE,
+    GYROID_K,
     H,
     OVERLAP,
     SPARSE_WALL_W,
@@ -45,11 +42,19 @@ RETRACT_MM = 1.5
 RETRACT_F = 1800
 TRAVEL_LIMIT_MM = 2.0
 MIN_LAYER_S = 4.0
-# Production ApexCore feeds. The ramp planner keeps its own constants.
-PROD_TRAVEL = 212.0  # F12720
-PROD_WALL = 30.0  # F1800
-PROD_FIRST = 10.0  # F600 on the flat belt-facing bead
-PROD_INFILL = 60.0
+# Production ApexCore profile feeds (mm/s). The ramp planner keeps its own.
+# travel 212, outer wall 26, inner wall 42, sparse/solid infill 26, first layer 10.
+PROD_TRAVEL = 212.0
+PROD_OUTER = 26.0
+PROD_INNER = 42.0
+PROD_INFILL = 26.0
+PROD_FIRST = 10.0
+# Process profile: 3 bottom shells, no top shells, gyroid at 26%.
+BOTTOM_SHELL_LAYERS = 3
+TOP_SHELL_LAYERS = 0
+# Period scale whose volumetric density on a filled rectangle is 0.264.
+# Scale 1 (period 4.2 mm) measures about 0.57 and is not the 26% profile.
+GYROID_DENSITY_SCALE = 2.12
 MIN_AREA = 0.5
 # Bead overlap the rectangle planner locks to the wall. Below this the shell
 # does not meet the infill, which is the PR #58 failure.
@@ -280,70 +285,75 @@ def _clip_chains(chains, region: Polygon):
     return kept
 
 
-def _gyroid_width(index: int) -> float:
-    return GYROID_W_LATE if index >= GYROID_W_FROM_LAYER else GYROID_W_EARLY
+def _concentric(region, wall_w):
+    """Rings inside an already-inset region. Used only for bottom shells."""
+    spacing = max(wall_w - OVERLAP, 0.2)
+    cursor = region
+    infill = []
+    guard = 0
+    while guard < 8 and cursor is not None and not cursor.is_empty and cursor.area > 0.4:
+        guard += 1
+        ring_geom = cursor.buffer(-wall_w / 2.0)
+        if ring_geom.is_empty:
+            break
+        for poly in _rings(ring_geom):
+            infill.append(_rotate_bottom(poly.exterior.coords))
+        cursor = cursor.buffer(-spacing)
+    return infill
 
 
-def _plan_layer(section):
-    """Wall centerlines, gyroid or solid beads, and the bond region."""
+def _plan_layer(section, *, bottom_shell: bool):
+    """Two walls, then 26% gyroid. A thin section that cannot hold infill stays walls only.
+
+    Bottom shells are the first layers of the print, and only where an interior
+    remains after the walls. Thin toe and heel sections are not filled solid.
+    """
     polys = section["polys"]
-    index = section["index"]
     material = unary_union(polys)
-    span = 0.0
-    for poly in polys:
-        _minx, miny, _maxx, maxy = poly.bounds
-        span = max(span, maxy - miny)
-    thickness = section["thickness"]
     wall_w = SPARSE_WALL_W
-    sparse = thickness >= GYROID_SWITCH_T - 0.005 and span > 2.2
-    gyroid_w = _gyroid_width(index) if sparse else None
+    gyroid_w = SPARSE_WALL_W
     # Outer centerline is half a bead inside the STL surface. The next wall
     # steps by one bead minus the locked overlap. Gyroid is clipped so it
     # enters that wall by OVERLAP, which is the rectangle planner's bond.
     outer_inset = wall_w / 2.0
     inner_inset = wall_w / 2.0 + (wall_w - OVERLAP)
     outers = _rings(material.buffer(-outer_inset))
-    inners = _rings(material.buffer(-inner_inset)) if sparse else []
+    inners = _rings(material.buffer(-inner_inset))
     walls = []
     for poly in outers:
-        minx, miny, maxx, maxy = poly.bounds
-        flat_on_belt = (maxy - miny) < 1.2 and miny < 0.6
-        walls.append(("outer", _rotate_bottom(poly.exterior.coords), wall_w, PROD_FIRST if flat_on_belt else PROD_WALL))
+        walls.append(("outer", _rotate_bottom(poly.exterior.coords), wall_w, PROD_OUTER))
         for hole in poly.interiors:
-            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, PROD_WALL))
+            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, PROD_INNER))
     for poly in inners:
-        walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, PROD_WALL))
+        walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, PROD_INNER))
     infill = []
     bond_region = None
-    if sparse and inners:
+    sparse = False
+    if inners:
         gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
-        region = material.buffer(-(inner_inset + gap))
-        region = region.intersection(material)
+        region = material.buffer(-(inner_inset + gap)).intersection(material)
         bond_region = region
         if not region.is_empty and region.area > 1.0:
             minx, miny, maxx, maxy = region.bounds
             if maxx - minx > 0.4 and maxy - miny > 0.3:
-                raw = gyroid_chains((minx, miny, maxx, maxy), section["c"], step=0.45, anchor_rectangle=False)
-                infill = _clip_chains(raw, region)
-    elif not sparse:
-        # Concentric beads. Each ring overlaps the previous by OVERLAP.
-        spacing = max(wall_w - OVERLAP, 0.2)
-        cursor = material
-        guard = 0
-        while guard < 8 and not cursor.is_empty and cursor.area > 0.4:
-            guard += 1
-            ring_geom = cursor.buffer(-wall_w / 2.0)
-            if ring_geom.is_empty:
-                break
-            for poly in _rings(ring_geom):
-                infill.append(_rotate_bottom(poly.exterior.coords))
-            cursor = cursor.buffer(-spacing)
+                if bottom_shell:
+                    infill = _concentric(region, wall_w)
+                else:
+                    raw = gyroid_chains(
+                        (minx, miny, maxx, maxy),
+                        section["c"],
+                        step=0.45,
+                        k=GYROID_K / GYROID_DENSITY_SCALE,
+                        anchor_rectangle=False,
+                    )
+                    infill = _clip_chains(raw, region)
+                    sparse = bool(infill)
     return {
         "walls": walls,
         "infill": infill,
         "sparse": sparse,
         "wall_w": wall_w,
-        "gyroid_w": gyroid_w,
+        "gyroid_w": gyroid_w if sparse else None,
         "material": material,
         "bond_region": bond_region,
         "outers": outers,
@@ -365,12 +375,15 @@ def _connect(start, end, material, outer_poly):
     line = LineString([start, end])
     if _inside(line, material):
         return [start, end], "interior"
-    from comb_travel import _LayerGeom, heel_route, plan_travel
+    from comb_travel import _LayerGeom, heel_route, plan_travel, route_in_polygon
 
     geom = _LayerGeom(outer_poly, None)
     path, kind = plan_travel(start, end, geom, False, False)
     if path is not None:
         return path, kind
+    routed = route_in_polygon(start, end, outer_poly)
+    if routed:
+        return routed, "comb"
     heel = heel_route(start, end, outer_poly)
     if heel:
         return heel, "heel"
@@ -385,7 +398,7 @@ def _emit_paths(section, plan):
             items.append((feature, pts, width, speed))
     feature = "gyroid" if plan["sparse"] else "solid"
     width = plan["gyroid_w"] if plan["sparse"] else plan["wall_w"]
-    speed = PROD_INFILL if plan["sparse"] else PROD_WALL
+    speed = PROD_INFILL
     for pts in plan["infill"]:
         if len(pts) >= 2 and width:
             items.append((feature, pts, width, speed))
@@ -447,13 +460,12 @@ class _Out:
             self.filament += e
 
 
-def _header():
+def _production_start():
+    """Executable start of an Orca ApexCore file. Temps, fans, and pressure advance are resolved."""
     return [
         "; HEADER_BLOCK_START",
-        "; native ApexCore. STL intersection, shapely offsets, engine gyroid.",
-        "; No Orca slice. No post-slice rewrite.",
-        f"; ApexCore 95A, {SPARSE_WALL_W:.2f} mm nozzle bead, 1.75 mm filament, {TEMP_C} C",
-        f"; layer height {H:.2f} mm. Belt map Y=sqrt(2)*z, Z=y+z. X is the preplaced across-belt axis.",
+        "; native ApexCore. No Orca slice. No post-slice rewrite.",
+        f"; layer height {H:.2f} mm. {TEMP_C} C. sparse infill 26% gyroid. bottom shells {BOTTOM_SHELL_LAYERS}.",
         "; CONFIG_BLOCK_START",
         "; print_direction = toe_first",
         f"; slow_down_layer_time = {MIN_LAYER_S:.0f}",
@@ -465,46 +477,43 @@ def _header():
         "M201 X5000 Y5000 Z100 E5000",
         "M203 X500 Y500 Z20 E60",
         "M204 P10000 R1000 T10000",
-        "M205 X10.00 Y10.00 Z0.40 E2.50",
+        "M205 X10.00 Y10.00 Z0.40 E2.50 ; sets the jerk limits, mm/sec",
         ";TYPE:Custom",
         "PRINT_START",
         f"M104 S{TEMP_C}",
         "M105",
         f"M109 S{TEMP_C}",
         "SET_PRESSURE_ADVANCE ADVANCE=0.05",
-        "M82",
-        "M83",
+        "M82 ;absolute extrusion mode",
+        "",
+        "M83 ;relative extrusion mode",
         "M106 S127",
         "M106 P1 S63",
-        "G90",
-        "M83",
-        "M204 S4000",
     ]
 
 
-def _footer(filament):
-    return [
+def _production_end(filament, layers):
+    """Fan-off prelude plus the machine end block, verbatim."""
+    sys.path.insert(0, str(REPO / "validation"))
+    from apex_gcode_bookends import MACHINE_END_GCODE
+
+    lines = [
         "M106 S0",
         "M106 P1 S0",
         ";TYPE:Custom",
-        "M107",
-        "G92 E0",
-        f"G1 E-{1.0:.5f} F{feed(30.0)}",
-        "G90",
-        "G91",
-        "G92 Z0",
-        "G28 Y",
-        "G28 X",
-        "M104 S0",
-        "M140 S0",
-        "G92 Z0",
-        "M82",
-        "M104 S0",
-        "PRINT_END",
-        "; EXECUTABLE_BLOCK_END",
-        f"; filament used [mm] = {filament:.2f}",
-        f"; total layer number: PLACEHOLDER",
+        "; filament end gcode ",
+        ";M106 P3 S0",
     ]
+    lines.extend(MACHINE_END_GCODE.splitlines())
+    lines.extend(
+        [
+            "M73 P100 R0",
+            "; EXECUTABLE_BLOCK_END",
+            f"; filament used [mm] = {filament:.2f}",
+            f"; total layer number: {layers}",
+        ]
+    )
+    return lines
 
 
 def _slow(moves, floor_s):
@@ -572,26 +581,33 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
                     seam_off += 1
     add("wall_continuity", open_walls == 0, f"open_walls={open_walls}")
     add("seam_bottom", seam_off == 0, f"outer_seams_off_bottom={seam_off}")
-    outside = 0
-    outside_mm = 0.0
-    for section, plan, moves in zip(sections, plans, moves_by_layer):
-        material = plan["material"]
-        zone = material.buffer(0.6) if material is not None else None
+    unrouted = 0
+    for moves in moves_by_layer:
         for kind, pts, _w, _s, tag in moves:
-            if kind != "travel" or zone is None:
-                continue
-            if tag == "unrouted":
-                outside += 1
-                outside_mm += _length(pts)
-                continue
-            for a, b in zip(pts, pts[1:]):
-                seg = LineString([a, b])
-                if seg.length < 1e-6:
-                    continue
-                if not zone.covers(seg):
-                    outside += 1
-                    outside_mm += float(seg.difference(zone).length)
-    add("travel_inside", outside == 0, f"segments_outside={outside} mm={outside_mm:.2f}")
+            if kind == "travel" and tag == "unrouted":
+                unrouted += 1
+    from native_validate import motion_defects
+
+    zones = []
+    toolpaths = []
+    for plan in plans:
+        zones.append(plan["material"])
+        lines = []
+        for _feature, pts, _w, _s in plan["walls"]:
+            if len(pts) >= 2:
+                lines.append(LineString(pts))
+        for pts in plan["infill"]:
+            if len(pts) >= 2:
+                lines.append(LineString(pts))
+        toolpaths.append(unary_union(lines) if lines else None)
+    motion = motion_defects(text, zones, toolpaths)
+    outside = motion["outside"] + unrouted
+    outside_mm = motion["outside_mm"]
+    add(
+        "travel_inside",
+        outside == 0 and motion["extruding_lead_ins"] == 0,
+        motion["detail"] + f" unrouted={unrouted}",
+    )
     bad_e = 0
     for line in text.splitlines():
         code = line.split(";", 1)[0]
@@ -678,6 +694,9 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         "leaders": leaders,
         "bond_overlaps_mm": [round(v, 3) for v in gaps[:8]],
         "outside_segments": outside,
+        "extruding_lead_ins": motion["extruding_lead_ins"],
+        "lead_ins_outside": motion["lead_ins_outside"],
+        "solid_layers": sum(1 for plan in plans if plan["infill"] and not plan["sparse"]),
         "width_low": None if width_low is None else round(width_low, 2),
         "width_high": None if width_high is None else round(width_high, 2),
         "ok": all(item["ok"] for item in checks if item["check"] != "leader_loops"),
@@ -689,21 +708,68 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
     return report
 
 
+def _layer_entry(prev, moves, plan):
+    """Non-extruding travel from the previous nozzle point to this layer's seam."""
+    if prev is None:
+        return None
+    dest = None
+    for kind, pts, _w, _s, _tag in moves:
+        if kind != "travel" and pts:
+            dest = pts[0]
+            break
+    if dest is None:
+        return None
+    if math.hypot(dest[0] - prev[0], dest[1] - prev[1]) < 1e-3:
+        return None
+    material = plan["material"]
+    outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else material
+    if outer.geom_type != "Polygon":
+        rings = _rings(outer)
+        outer = max(rings, key=lambda g: g.area) if rings else material
+    path, kind = _connect(prev, dest, material, outer)
+    return ("travel", path, None, PROD_TRAVEL, kind)
+
+
+def _end_point(moves):
+    for kind, pts, _w, _s, _tag in reversed(moves):
+        if pts:
+            return pts[-1]
+    return None
+
+
 def build_gcode(triangles: np.ndarray, *, x_offset: float = 0.0) -> tuple[str, dict]:
     sections = sections_of(triangles, x_offset)
-    plans = [_plan_layer(section) for section in sections]
+    count = len(sections)
+    plans = []
+    for ordinal, section in enumerate(sections):
+        bottom = ordinal < BOTTOM_SHELL_LAYERS
+        top = TOP_SHELL_LAYERS > 0 and ordinal >= count - TOP_SHELL_LAYERS
+        plans.append(_plan_layer(section, bottom_shell=bottom or top))
     moves_by_layer = []
-    for section, plan in zip(sections, plans):
+    prev = None
+    for ordinal, (section, plan) in enumerate(zip(sections, plans)):
         moves = _emit_paths(section, plan)
+        if ordinal == 0:
+            capped = []
+            for kind, pts, width, speed, tag in moves:
+                if kind == "travel":
+                    capped.append((kind, pts, width, speed, tag))
+                else:
+                    capped.append((kind, pts, width, PROD_FIRST, tag))
+            moves = capped
         moves, _scale = _slow(moves, MIN_LAYER_S)
+        entry = _layer_entry(prev, moves, plan)
+        if entry is not None:
+            moves = [entry] + moves
         moves_by_layer.append(moves)
+        prev = _end_point(moves) or prev
     out = _Out()
-    for line in _header():
+    for line in _production_start():
         out.add(line)
     for section, moves in zip(sections, moves_by_layer):
         out.add(";LAYER_CHANGE")
         out.add(f";Z:{section['c']:.3f}")
-        # Bare belt advance at the current nozzle X Y, matching the V3 Z move.
+        # Bare belt advance at the current nozzle X Y. The seam move is a later travel.
         out.add(f"G1 Z{section['c']:.3f} F{feed(PROD_TRAVEL)}")
         out.z = section["c"]
         for kind, pts, width, speed, tag in moves:
@@ -717,9 +783,7 @@ def build_gcode(triangles: np.ndarray, *, x_offset: float = 0.0) -> tuple[str, d
                     "solid": "Internal solid infill",
                 }.get(kind, kind)
                 out.extrude(pts, width, speed, type_name)
-    for line in _footer(out.filament):
-        if "PLACEHOLDER" in line:
-            line = f"; total layer number: {len(sections)}"
+    for line in _production_end(out.filament, len(sections)):
         out.add(line)
     text = "\n".join(out.lines) + "\n"
     report = _validate(sections, plans, moves_by_layer, text)

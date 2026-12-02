@@ -102,5 +102,77 @@ class NativeFlagTest(unittest.TestCase):
                 os.environ["VS_APEX_CORE_NATIVE"] = old
 
 
+class MotionDefectTest(unittest.TestCase):
+    def test_rejects_extruding_lead_in_and_outside_move(self):
+        from shapely.geometry import LineString, Polygon
+
+        from native_validate import motion_defects
+
+        outline = Polygon([(0, 0), (40, 0), (40, 20), (0, 20)])
+        wall = LineString([(5, 1), (35, 1), (35, 19), (5, 19), (5, 1)])
+        good = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                "G1 Z1.000 F12720",
+                "G1 X5.000 Y1.000 F12720",
+                "G1 X35.000 Y1.000 E0.20000 F1560",
+                "G1 X35.000 Y19.000 E0.20000 F1560",
+            ]
+        )
+        ok = motion_defects(good, [outline], [wall])
+        self.assertEqual(ok["outside"], 0)
+        self.assertEqual(ok["extruding_lead_ins"], 0)
+
+        # The move onto the seam extrudes, and it leaves the outline.
+        bad = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                "G1 Z1.000 F12720",
+                "G1 X5.000 Y1.000 F12720",
+                ";LAYER_CHANGE",
+                "G1 Z2.000 F12720",
+                "G1 X-8.000 Y10.000 E1.20000 F1560",
+                "G1 X5.000 Y1.000 E0.20000 F1560",
+            ]
+        )
+        failed = motion_defects(bad, [outline, outline], [wall, wall])
+        self.assertGreater(failed["extruding_lead_ins"], 0)
+        self.assertGreater(failed["lead_ins_outside"], 0)
+        self.assertGreater(failed["outside"], 0)
+
+        # Inside the outline, but the extruding lead-in is not the wall path.
+        inside = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                "G1 Z1.000 F12720",
+                "G1 X5.000 Y1.000 F12720",
+                ";LAYER_CHANGE",
+                "G1 Z2.000 F12720",
+                "G1 X20.000 Y10.000 E0.80000 F1560",
+            ]
+        )
+        crossed = motion_defects(inside, [outline, outline], [wall, wall])
+        self.assertGreater(crossed["extruding_lead_ins"], 0)
+        self.assertEqual(crossed["lead_ins_outside"], 0)
+
+    def test_production_bookends(self):
+        import native_orthotic
+        from apex_gcode_bookends import MACHINE_END_GCODE
+
+        start = native_orthotic._production_start()
+        end = native_orthotic._production_end(1.0, 1)
+        self.assertIn("M82 ;absolute extrusion mode", start)
+        self.assertIn("M83 ;relative extrusion mode", start)
+        self.assertIn("M106 S127", start)
+        self.assertIn("M106 P1 S63", start)
+        self.assertNotIn("G90", start)
+        self.assertNotIn("M204 S4000", start)
+        self.assertEqual(start.count("M83 ;relative extrusion mode"), 1)
+        for line in MACHINE_END_GCODE.splitlines():
+            self.assertIn(line, end)
+        self.assertIn("G1 E-1 ; Retract 1mm", end)
+        self.assertNotIn("G1 E-1.00000 F1800", end)
+
+
 if __name__ == "__main__":
     unittest.main()
