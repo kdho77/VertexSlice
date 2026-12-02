@@ -280,6 +280,9 @@ def prepare(work: Path, material: str) -> tuple[dict, dict, dict, float]:
         _write_setting(process, "sparse_infill_density", f"{pct}%")
         if _scalar(process.get("sparse_infill_pattern")) != "gyroid":
             raise SystemExit(f"sparse infill pattern {process.get('sparse_infill_pattern')!r}")
+    raw_walls = os.environ.get("VS_WALL_LOOPS", "").strip()
+    if raw_walls:
+        _write_setting(process, "wall_loops", str(int(raw_walls)))
     return machine, process, filament, y_offset
 
 

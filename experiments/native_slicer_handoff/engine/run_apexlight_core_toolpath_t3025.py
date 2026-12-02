@@ -72,7 +72,10 @@ def verify_apexcore_reproduction() -> str:
     return got
 
 
-def _apply_foam_material_to_gcode(text: str) -> str:
+_INFILL_FEATURES = frozenset({"Sparse infill", "Gap fill", "Internal solid infill"})
+
+
+def _apply_foam_material_to_gcode(text: str, *, infill_e_scale: float = 1.0, sparse_density_pct: int = 26) -> str:
     """Same XY toolpath as Gyroid/t2962; swap executable material words for ApexLight foam."""
     from validation import apex_light as al  # noqa: WPS433
 
@@ -81,20 +84,30 @@ def _apply_foam_material_to_gcode(text: str) -> str:
     lines = text.splitlines()
     out: list[str] = []
     axis_e = re.compile(r"^G[01]\s.*\bE(-?\d+(?:\.\d+)?)")
+    feature = ""
     for raw in lines:
         line = raw
+        if line.startswith(";TYPE:"):
+            feature = line.split(":", 1)[1].strip()
         line = re.sub(r"\bM104 S225\b", f"M104 S{al.NOZZLE_C}", line)
         line = re.sub(r"\bM109 S225\b", f"M109 S{al.NOZZLE_C}", line)
         line = re.sub(r"\bM106 S127\b", f"M106 S{int(round(255 * al.FAN_MAX_PERCENT / 100))}", line)
         line = re.sub(r"\bM106 P1 S63\b", f"M106 P1 S{int(round(255 * al.AUX_FAN_PERCENT / 100))}", line)
         if "sparse_infill_density" in line and ";" in line:
-            line = re.sub(r"sparse_infill_density\s*=\s*[\d.]+%", "sparse_infill_density = 26%", line)
+            line = re.sub(
+                r"sparse_infill_density\s*=\s*[\d.]+%",
+                f"sparse_infill_density = {sparse_density_pct}%",
+                line,
+            )
         match = axis_e.match(line)
         if match and " F" in line:
             try:
                 e_val = float(match.group(1))
                 if e_val > 0:
-                    new_e = e_val * e_scale
+                    scale = e_scale
+                    if feature in _INFILL_FEATURES and infill_e_scale != 1.0:
+                        scale *= infill_e_scale
+                    new_e = e_val * scale
                     old = match.group(1)
                     if "." in old:
                         places = len(old.split(".")[1])
@@ -154,10 +167,31 @@ def _material_settings_table() -> list[dict]:
     ]
 
 
-def _slice_core_foam(stl: Path, dest: Path) -> dict:
+def _slice_core_gyroid(stl: Path, dest: Path, *, density: int, wall_loops: int, work_tag: str) -> dict:
     from server.chains.apex_core import run_apex_core
 
-    if _sha_bytes(stl.read_bytes()) != STL_SHA:
+    orca = Path("/tmp/vs-merge/app/bin/orca-slicer")
+    if orca.is_file():
+        os.environ["ORCA_SLICER_BIN"] = str(orca)
+    os.environ.setdefault("ORCA_RESOURCES", str(REPO / "resources"))
+    val = str(REPO / "validation")
+    os.environ["PYTHONPATH"] = val + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else "")
+    work = Path(f"/tmp/apex_core_gyroid_{work_tag}_work")
+    out, stats = run_apex_core(
+        stl,
+        work_dir=work,
+        foam_material=False,
+        process_overrides={"sparse_infill_density": str(density), "wall_loops": str(wall_loops)},
+    )
+    dest.write_bytes(out.read_bytes())
+    stats["base_sha256"] = _write_sha(dest)
+    return stats
+
+
+def _slice_core_foam(stl: Path, dest: Path, *, verify_stl_sha: bool = True) -> dict:
+    from server.chains.apex_core import run_apex_core
+
+    if verify_stl_sha and _sha_bytes(stl.read_bytes()) != STL_SHA:
         raise SystemExit(f"STL sha256 mismatch (expected {STL_SHA})")
     orca = Path("/tmp/vs-merge/app/bin/orca-slicer")
     if orca.is_file():

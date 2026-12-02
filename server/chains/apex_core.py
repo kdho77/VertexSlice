@@ -80,6 +80,9 @@ def run_apex_core(
     if density is not None and str(density).strip() != "":
         # One key. slice_apexcore_g2b applies it after the locked-profile check.
         env["VS_SPARSE_INFILL_DENSITY"] = str(density)
+    walls = (process_overrides or {}).get("wall_loops")
+    if walls is not None and str(walls).strip() != "":
+        env["VS_WALL_LOOPS"] = str(int(walls))
     if foam_material:
         env["VS_CORE_FOAM_SLICE"] = "1"
         env.setdefault("VS_SPARSE_INFILL_DENSITY", "26")

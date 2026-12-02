@@ -158,6 +158,19 @@ def _draw_layer(layer, walls, seam, changed) -> Path:
     return dest
 
 
+def prove_pair(base: Path, output: Path) -> bool:
+    """Skeleton + wall-loop check between interior-travel base and toolpath output."""
+    base_lines = base.read_text(encoding="utf-8").splitlines()
+    new_lines = output.read_text(encoding="utf-8").splitlines()
+    base_chains = _parse(base_lines)[0]
+    new_chains = _parse(new_lines)[0]
+    try:
+        _check_structure(base_lines, new_lines, base_chains, new_chains)
+    except SystemExit:
+        return False
+    return True
+
+
 def main() -> None:
     notes = _check_hashes()
     base_text = BASELINE.read_text(encoding="utf-8")
