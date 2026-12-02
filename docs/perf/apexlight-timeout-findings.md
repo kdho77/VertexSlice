@@ -2,7 +2,7 @@
 
 **Commits matched:** VertexSlice `97f117af1c48e94cf9403e0ee113abe0391ceed0`, OrthoCAD- `0099760ee809fc20301c82ef51d242740261344c`.
 
-**Local slice timing:** Not run — this VM has no `orca-slicer` binary (`ORCA_SLICER_BIN` / `/app/bin/orca-slicer`). Python post-process was timed on a ~4.1 MB reference G-code file only.
+**Local slice timing (2026-12-02):** Production-equivalent image `ghcr.io/kdho77/vertexslice-server:headless` (`OrcaBelt-2.3.2-dev`, same `Dockerfile.server` stack as Railway). Repo pinned to `97f117af`. Fixture: `validation/test_models/orthocad_sample_top_insole.stl` (**74 940** triangles, **3.75 MB**). Profile path: real **`run_apex_light` / `h_curaE`**, Medium **26 %** infill, **2** walls (OrthoCAD production gate also documents **164 s** at **1** wall — same fixture).
 
 ---
 
@@ -91,15 +91,15 @@ No recent change on main was found that would *reduce* ApexLight Orca time below
 
 ## 5. Most likely cause (evidence)
 
-1. **Single-stage Orca dominates** — Documented ApexLight slices of the standard orthocad fixture run **164–270+ s** depending on CPU (`slice_all.sh`, `server/README.md`). Production Railway uses **260 s** `subprocess` kill + **~270 s** proxy. Runs slower than ~260 s fail with **504** / client timeout messaging; runs near the cap feel “forever” then succeed.
+1. **Orca is not what takes “forever.”** Measured baseline on the production image: **Orca ≈ 3–7 s**; **`h_curaE` Python post ≈ 152 s** of **~160 s** subprocess time (`pp_c` / `pp_d` heel routing **1 175** routes, **`efix` rescales ~76 000** moves). Kendon’s “~10 s slicer” intuition matches Orca; VertexSlice ApexLight adds **~2.5 minutes of belt Python post** on the same fixture. ApexCore total **≈ 9.7 s** (Orca-dominated). Timeouts at **260 s** happen when this post band plus slower Railway CPU, larger clinical G-code, or queue wait stacks on the single **`h_curaE` subprocess** cap — not because Orca ran for minutes.
 
-2. **ApexLight shares one timeout across Orca + belt post-process** — `run_apex_light` wraps **all** of `h_curaE` (Orca + Python post) in one **260 s** limit. ApexCore gives Orca the full 260 s **plus** separate post budgets. Any growth in `pp_d`/`efix` steals time from Orca and increases 504s without changing printed G-code on successful paths.
+2. **`reduce_crossing_wall=1` + Arachne (locked in `GOLDEN_E_PO`) inflate post cost, not Orca wall time** — Ablation on the same image (timing-only, not committed): turning off crossing avoidance drops implied post **152 s → 66 s**; adding **classic** walls as well drops post **→ 25 s** (`h_curaE` **28.4 s**). Orca moves only **6.8 s → 2.8 s**. Those settings are **G-code–changing** (fail G6 / golden gates if shipped).
 
-3. **Concurrency** — One worker per VertexSlice replica (`server/README.md:95–104`). Overlapping **`POST /v1/slice`** (human export still uses this) queues behind the running slice; the second client waits on the same connection until the first job finishes, then runs its own slice — easily exceeding user-visible patience and Vercel **300 s** when loft + upload + queue + slice stack.
+3. **STL triangle count is not the driver on this fixture** — Decimation to ~⅓ triangles was attempted but **`trimesh` is absent in the image**; timing unchanged at 75 k tris. Bottleneck is **G-code line / travel processing** after slice, not mesh upload size.
 
-4. **Human export has no client slice deadline** — `manufacturing-session.ts` never sets `sliceTimeoutMs`, so OrthoCAD does not abort before Railway; users see proxy/504 or Vercel cutoff rather than a controlled retry.
+4. **CPU: Orca parallel, post mostly single-threaded** — **`taskset` on 2 vCPUs** vs all **4** on this VM: **168 s vs 166 s** total. `railway.json` does not declare vCPU; treat Railway as “similar single-thread post bound.”
 
-5. **Mesh size / CPU** — Clinical STLs are often larger than the fixture; Arachne + crossing avoidance scale with geometry complexity. Explains intermittent success vs timeout on “similar” orders.
+5. **Concurrency + sync export** (unchanged from first pass) — one worker, session `generateSolid` still sync **`/v1/slice`**, **260 s** kill on the whole `h_curaE` subprocess (Orca + post).
 
 **Railway logs:** No repo-local Railway log tooling was found. Confirm in Railway HTTP logs: **504** with `Slice exceeded 260s`, **499** near 270 s on sync routes, `X-Slice-Seconds` on successes, and FIFO queue depth (overlapping requests). VertexSlice stdout already logs chain stderr tails on failure (`apex_light.py:136–137`).
 
@@ -109,7 +109,8 @@ No recent change on main was found that would *reduce* ApexLight Orca time below
 
 | Rank | Fix | What changes in printed G-code |
 |------|-----|--------------------------------|
-| **1** | **Raise measured ceiling, not guesswork** — Time ApexLight on **production Railway CPU** for orthocad fixture + p95 clinical STL; set `SLICE_GATEWAY_TIMEOUT_S` / proxy only above p95 + margin **or** move all callers to **`/v1/slice/jobs`** with polling (session `generateSolid` today is sync). | **None** — only how long the server waits |
+| **1** | **Speed up `pp_d` / `efix` without changing output** — profiling shows **~150 s** in heel-route + efix on golden G-code, not Orca. Index/caches, fewer polygon passes, stream lines instead of full-text rescans; golden byte tests (`g6_apexlight_unchanged`). | **None** if output matches |
+| **1b** | **Raise ceiling / async jobs** (session export still sync) — measured p95 on Railway; **`/v1/slice/jobs`** + poll; `SLICE_GATEWAY_TIMEOUT_S` only after p95 post+Orca. | **None** — wait only |
 | **2** | **Route human `generateSolid` through jobs API** (same as CAD-operator). Removes queue wait from the HTTP connection clock; aligns with `SLICE_JOB_SLICE_CAP_MS`. | **None** |
 | **3** | **Split ApexLight timeouts like ApexCore** — Orca `subprocess` gets full gateway budget; `h_curaE` post stages get separate caps. Prevents post-process from stealing Orca time; does not relax total work on overloaded CPUs. | **None** on success |
 | **4** | **Capacity** — Second Railway replica + shared Redis/Postgres job store (`VERTEXSLICE_JOB_STORE`) **or** larger CPU. Throughput ∝ `3600/S` per replica (`server/README.md`). | **None** |
@@ -126,3 +127,38 @@ ApexLight: h_curaE [260s total: orca + pp_c + pp_d + efix] → finalize_apex_lig
 ```
 
 This asymmetry is the main structural difference when post-process or slicer time grows.
+
+---
+
+## 8. Measured timings (2026-12-02, production image)
+
+Environment: `ghcr.io/kdho77/vertexslice-server:headless`, detached checkout **`97f117af`**, host **4** logical CPUs.  
+Input: `orthocad_sample_top_insole.stl` — **74 940** tris, **3 747 084** bytes.
+
+### End-to-end (production chain)
+
+| Run | Orca in `slice_stats.elapsed_s` | `h_curaE` subprocess | `finalize_apex_light` | `fill_forefoot_hollow` | **Total** |
+|-----|--------------------------------:|---------------------:|----------------------:|-----------------------:|----------:|
+| **ApexLight baseline** (Arachne + `reduce_crossing_wall=1`) | 3.0–3.7 | **160.3** | 2.5 | 3.1 | **165.8** |
+| **ApexCore** (same STL / 26 %) | **9.3** (whole chain) | — | — | — | **9.7** |
+
+`slice_engine` **`elapsed_s` is Orca (+ belt probe) only** — post runs **after** the timer stops, inside the same `h_curaE` process (`slice_engine.py` ~308–316).
+
+### Ablation (timing-only overrides via `VS_E_PO` — **not** committed)
+
+| Label | Orca-only (s) | `h_curaE` total (s) | Implied post (s) | Full chain total (s) | **G-code change?** |
+|-------|-----------------:|--------------------:|-----------------:|---------------------:|-------------------|
+| Baseline (golden) | 6.8 | 159.2 | 152.4 | 165.8 | No (reference) |
+| `reduce_crossing_wall=0` (+ fallback off) | 3.5 | 69.5 | 66.0 | 76.6 | **Yes** — travels |
+| `wall_generator=classic` only | (see full row) | 73.8 | — | 83.4 | **Yes** — walls |
+| Classic **+** no crossing | 2.8 | **28.4** | **25.5** | **39.2** | **Yes** |
+| `VS_EFIX=0` | 6.8 | 161.1 | — | 166.0 | **Yes** — efix output |
+
+**Dominant factor:** locked Orca **`reduce_crossing_wall=1`** and **Arachne** produce a travel/seam structure that forces **`pp_d` heel-route + `efix`** to scan and rewrite **~3.7 MB** G-code for **~150 s**. Disabling crossing alone saves **~90 s** post; classic walls **+** no crossing gets **`h_curaE` under ~30 s** but **full chain ~39 s** (larger `fill_forefoot` on that variant).
+
+### Plain answer for Kendon
+
+- A normal slicer step here is **~3–7 s**. The **~160 s** wait is almost entirely **Python belt post inside `h_curaE`**, not Orca.
+- **Smallest change that reaches ~30 s `h_curaE`:** classic walls + `reduce_crossing_wall=0` — **~28 s** subprocess, **~39 s** to final G-code with current `fill_forefoot` — **changes printed G-code** (not gate-safe).
+- **Smallest fix that keeps today’s G-code:** optimize **`pp_d` / `efix`** to the same output (algorithm/indexing), or **raise timeout / async jobs** so **260 s** failures stop — **no** intentional G-code drift.
+- **Not useful for speed:** STL decimation on this path (post is G-code–bound); **2 vs 4 CPUs** on this host.
