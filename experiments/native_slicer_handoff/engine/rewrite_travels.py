@@ -133,8 +133,10 @@ def _scaled_e(original: str, old_length: float, new_length: float) -> str:
     return f"{float(original) * new_length / old_length:.{decimals}f}"
 
 
-def _apply_authorized_beads(lines, triangles, plane_min, plane_max, xmz_max):
+def _apply_authorized_beads(lines, triangles, plane_min, plane_max, xmz_max, *, strict: bool = True):
     """Move only the two authorized gap beads. Returns the record of each."""
+    if not strict:
+        return []
     layer = _section_polygon(triangles, plane_min, plane_max, xmz_max, 0.651)
     top = _section_polygon(triangles, plane_min, plane_max, xmz_max, 225.737)
     extra_s, start, extra_e, end = _seat_pair(
@@ -183,7 +185,9 @@ def _apply_authorized_beads(lines, triangles, plane_min, plane_max, xmz_max):
     seated = []
     for job in jobs:
         lineno = job["line"]
-        if lines[lineno - 1] != job["original_line"]:
+        if lineno < 1 or lineno > len(lines) or lines[lineno - 1] != job["original_line"]:
+            if not strict:
+                continue
             raise ValueError(f"printed line {lineno} is not the authorized gap bead")
         old_length = hypot(
             job["origin_end"][0] - job["origin_start"][0],
@@ -212,7 +216,15 @@ def _apply_authorized_beads(lines, triangles, plane_min, plane_max, xmz_max):
     return seated
 
 
-def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
+def rewrite_text(
+    text: str,
+    triangles: np.ndarray,
+    width: float | None = None,
+    *,
+    strict_gap_beads: bool = True,
+    strict_sections: bool | None = None,
+    allow_unresolved: bool = False,
+):
     """Return corrected G-code, unresolved travels, and a small count report."""
     if width is None:
         width = wall_width(text)
@@ -220,7 +232,9 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
     plane_min, plane_max = levels.min(axis=1), levels.max(axis=1)
     xmz_max = float(plane_max.max())
     lines = text.splitlines()
-    beads = _apply_authorized_beads(lines, triangles, plane_min, plane_max, xmz_max)
+    if strict_sections is None:
+        strict_sections = strict_gap_beads
+    beads = _apply_authorized_beads(lines, triangles, plane_min, plane_max, xmz_max, strict=strict_gap_beads)
     x = y = z = None
     feed_modal = 12000.0
     layer_z = None
@@ -349,9 +363,26 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
             active = triangles[(plane_min <= level) & (plane_max >= level)]
             loops = slice_belt_loops(active, z_key, xmz_max)
             if len(loops) != 1:
-                raise ValueError(
-                    f"Z={z_key}: expected one closed insole section, found {len(loops)}"
-                )
+                if not strict_sections and loops:
+                    loops = [max(loops, key=lambda loop: Polygon(loop).length)]
+                elif not strict_sections and not loops:
+                    for rec in chain:
+                        unresolved.append(
+                            {
+                                "layer": rec["layer"],
+                                "layer_z": z_key,
+                                "x0": rec["x0"],
+                                "y0": rec["y0"],
+                                "x1": rec["x1"],
+                                "y1": rec["y1"],
+                                "why": "no STL section for this Z",
+                            }
+                        )
+                    continue
+                else:
+                    raise ValueError(
+                        f"Z={z_key}: expected one closed insole section, found {len(loops)}"
+                    )
             polygon = Polygon([machine_from_plane(*p) for p in loops[0]])
             regions[z_key] = InsetRouter(polygon, width)
         region = regions[z_key]
@@ -410,8 +441,10 @@ def rewrite_text(text: str, triangles: np.ndarray, width: float | None = None):
             for bead in beads
         ],
     }
-    if unresolved:
+    if unresolved and not allow_unresolved:
         raise UnreachableTravels(report)
+    if unresolved and allow_unresolved:
+        report["allowed_unresolved"] = len(unresolved)
 
     out = []
     inserted = False

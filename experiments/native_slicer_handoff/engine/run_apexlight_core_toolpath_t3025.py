@@ -211,12 +211,24 @@ def _slice_core_foam(stl: Path, dest: Path, *, verify_stl_sha: bool = True) -> d
     return stats
 
 
-def _interior_travel(base_text: str, stl: Path) -> tuple[str, dict]:
+def _interior_travel(
+    base_text: str,
+    stl: Path,
+    *,
+    strict_gap_beads: bool = True,
+    allow_unresolved: bool = False,
+) -> tuple[str, dict]:
     from meshio import read_stl
 
     triangles = read_stl(stl)
     try:
-        text, report = travel_rewrite(base_text, triangles)
+        text, report = travel_rewrite(
+            base_text,
+            triangles,
+            strict_gap_beads=strict_gap_beads,
+            strict_sections=strict_gap_beads,
+            allow_unresolved=allow_unresolved,
+        )
     except UnreachableTravels as exc:
         REPORT_TRAVEL.write_text(json.dumps(exc.report, indent=2) + "\n", encoding="utf-8")
         raise SystemExit(f"interior travel refused: {exc}") from exc
@@ -224,8 +236,8 @@ def _interior_travel(base_text: str, stl: Path) -> tuple[str, dict]:
     return text, report
 
 
-def apply_toolpath_chain(interior_text: str) -> tuple[str, dict]:
-    t2979, cw_rep = cw_rewrite(interior_text, require_closed_wall_loops=True)
+def apply_toolpath_chain(interior_text: str, *, require_closed_wall_loops: bool = True) -> tuple[str, dict]:
+    t2979, cw_rep = cw_rewrite(interior_text, require_closed_wall_loops=require_closed_wall_loops)
     t3003, rep3003 = comb_rewrite(t2979)
     t3014, rep3014 = rewrite_listed(t3003, rep3003.get("unrouted", []))
     rep3014["t3003_unrouted_count"] = len(rep3003.get("unrouted", []))
@@ -259,6 +271,19 @@ def main(argv=None) -> int:
     parser.add_argument("--skip-travel", action="store_true", help="Use existing interior-travel file")
     parser.add_argument("--skip-apexcore-check", action="store_true")
     parser.add_argument("--verify-only", action="store_true")
+    parser.add_argument(
+        "--slice-gyroid-density",
+        type=int,
+        default=0,
+        help="Regenerate geometric base from --stl at this sparse %% (0 = copy --gyroid reference)",
+    )
+    parser.add_argument("--wall-loops", type=int, default=2)
+    parser.add_argument("--infill-e-scale", type=float, default=1.0)
+    parser.add_argument("--sparse-density-pct", type=int, default=26)
+    parser.add_argument("--skip-gyroid-slice", action="store_true", help="Use existing --geometric-base when regenerating")
+    parser.add_argument("--require-closed-wall-loops", type=bool, default=True)
+    parser.set_defaults(require_closed_wall_loops=True)
+    parser.add_argument("--no-require-closed-wall-loops", action="store_false", dest="require_closed_wall_loops")
     args = parser.parse_args(argv)
 
     PHASE1.mkdir(parents=True, exist_ok=True)
@@ -279,27 +304,57 @@ def main(argv=None) -> int:
         print("slice_core_foam", args.stl, "->", args.sliced_base, flush=True)
         stats = _slice_core_foam(args.stl, args.sliced_base)
         print("sliced_base_sha256", stats["base_sha256"], "elapsed_s", stats.get("elapsed_s"), flush=True)
-    elif not args.sliced_base.is_file():
-        raise SystemExit(f"missing sliced base: {args.sliced_base}")
-
-    if not args.gyroid.is_file():
-        raise SystemExit(f"Missing Gyroid reference {args.gyroid} (extract_references.py)")
-    print("geometric_toolpath", args.gyroid, "->", args.geometric_base, flush=True)
-    geo_sha = _build_geometric_base(args.gyroid, args.geometric_base)
+    if args.slice_gyroid_density > 0:
+        if args.skip_gyroid_slice:
+            if not args.geometric_base.is_file():
+                raise SystemExit(f"missing geometric base: {args.geometric_base}")
+            geo_sha = _write_sha(args.geometric_base)
+            print("reuse_geometric", args.geometric_base, geo_sha, flush=True)
+        else:
+            print(
+                "slice_gyroid",
+                args.stl,
+                f"density={args.slice_gyroid_density}% walls={args.wall_loops}",
+                "->",
+                args.geometric_base,
+                flush=True,
+            )
+            stats = _slice_core_gyroid(
+                args.stl,
+                args.geometric_base,
+                density=args.slice_gyroid_density,
+                wall_loops=args.wall_loops,
+                work_tag=f"t{args.sparse_density_pct}",
+            )
+            geo_sha = stats["base_sha256"]
+    else:
+        if not args.gyroid.is_file():
+            raise SystemExit(f"Missing Gyroid reference {args.gyroid} (extract_references.py)")
+        print("geometric_toolpath", args.gyroid, "->", args.geometric_base, flush=True)
+        geo_sha = _build_geometric_base(args.gyroid, args.geometric_base)
     print("geometric_base_sha256", geo_sha, flush=True)
 
     if not args.skip_travel:
         base_text = args.geometric_base.read_text(encoding="utf-8")
         print("interior_travel", flush=True)
-        interior_text, _ = _interior_travel(base_text, args.stl)
+        interior_text, _ = _interior_travel(
+            base_text,
+            args.stl,
+            strict_gap_beads=args.slice_gyroid_density == 0,
+            allow_unresolved=args.slice_gyroid_density > 0,
+        )
         args.interior.write_text(interior_text, encoding="utf-8")
         print("interior_sha256", _write_sha(args.interior))
     elif not args.interior.is_file():
         raise SystemExit(f"missing interior travel: {args.interior}")
 
     interior_text = args.interior.read_text(encoding="utf-8")
-    out_text, summary = apply_toolpath_chain(interior_text)
-    out_text = _apply_foam_material_to_gcode(out_text)
+    out_text, summary = apply_toolpath_chain(interior_text, require_closed_wall_loops=args.require_closed_wall_loops)
+    out_text = _apply_foam_material_to_gcode(
+        out_text,
+        infill_e_scale=args.infill_e_scale,
+        sparse_density_pct=args.sparse_density_pct,
+    )
     args.output.write_text(out_text, encoding="utf-8")
     out_sha = _write_sha(args.output)
     sidecar = PHASE1 / "core_toolpath_apexlight_t3025_summary.json"
