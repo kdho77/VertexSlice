@@ -1,0 +1,732 @@
+"""STL to ApexCore G-code for an arbitrary orthotic section.
+
+The Phase 1 planner only fills an axis-aligned rectangle and rejects a second
+loop. A patient insole is a curved section, and a name or a leader is another
+loop. This module keeps the engine's belt map, bead area, gyroid field, comb,
+and heel route, and uses shapely for the offset and the clip.
+
+No Orca slice and no later rewrite. Validation runs before the text is
+returned. A failure raises and nothing is written by the caller.
+"""
+
+from __future__ import annotations
+
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
+
+from constants import (
+    GYROID_SWITCH_T,
+    GYROID_W_EARLY,
+    GYROID_W_FROM_LAYER,
+    GYROID_W_LATE,
+    H,
+    OVERLAP,
+    SPARSE_WALL_W,
+    SQRT2,
+    TEMP_C,
+    feed,
+    plane_z,
+)
+from extrusion import extrusion_length
+from gyroid import gyroid_chains
+from meshio import read_stl
+
+ENGINE = Path(__file__).resolve().parent
+REPO = ENGINE.parents[2]
+
+# Approved t3038 retract. Not a new value.
+RETRACT_MM = 1.5
+RETRACT_F = 1800
+TRAVEL_LIMIT_MM = 2.0
+MIN_LAYER_S = 4.0
+# Production ApexCore feeds. The ramp planner keeps its own constants.
+PROD_TRAVEL = 212.0  # F12720
+PROD_WALL = 30.0  # F1800
+PROD_FIRST = 10.0  # F600 on the flat belt-facing bead
+PROD_INFILL = 60.0
+MIN_AREA = 0.5
+# Bead overlap the rectangle planner locks to the wall. Below this the shell
+# does not meet the infill, which is the PR #58 failure.
+BOND_MIN_MM = 0.15
+
+
+class NativeValidationError(RuntimeError):
+    def __init__(self, report):
+        self.report = report
+        failed = [item["check"] for item in report["checks"] if not item["ok"]]
+        super().__init__("native ApexCore validation failed: " + ", ".join(failed))
+
+
+def _segments(tris: np.ndarray, c: float, eps: float = 1e-7):
+    if len(tris) == 0:
+        return []
+    f = tris[:, :, 1] + tris[:, :, 2] - c
+    p0 = tris
+    p1 = np.roll(tris, -1, axis=1)
+    f0 = f
+    f1 = np.roll(f, -1, axis=1)
+    both = (np.abs(f0) <= eps) & (np.abs(f1) <= eps)
+    cross = ((f0 * f1 < 0) | (np.abs(f0) <= eps) | (np.abs(f1) <= eps)) & ~both
+    denom = f0 - f1
+    t = np.divide(f0, denom, out=np.zeros_like(f0), where=np.abs(denom) > 1e-15)
+    np.clip(t, 0.0, 1.0, out=t)
+    hit = p0 + t[:, :, None] * (p1 - p0)
+    segments = []
+    for i in range(len(tris)):
+        pts = hit[i, cross[i]]
+        if len(pts) < 2:
+            continue
+        kept = [pts[0]]
+        for p in pts[1:]:
+            if min(np.linalg.norm(p - q) for q in kept) > 1e-6:
+                kept.append(p)
+        if len(kept) >= 2:
+            segments.append((kept[0], kept[1]))
+    return segments
+
+
+def _stitch(segments, tol=1e-5):
+    """Closed loops. Open chains are returned separately and not extruded."""
+    if not segments:
+        return [], []
+    unused = set(range(len(segments)))
+    ends = {}
+    for i, (a, b) in enumerate(segments):
+        ends.setdefault(_key(a, tol), []).append(i)
+        ends.setdefault(_key(b, tol), []).append(i)
+
+    def other(i, key):
+        a, b = segments[i]
+        if _key(a, tol) == key:
+            return b, _key(b, tol)
+        return a, _key(a, tol)
+
+    loops = []
+    opens = []
+    while unused:
+        start = min(unused)
+        a, b = segments[start]
+        unused.remove(start)
+        loop = [a, b]
+        start_key = _key(a, tol)
+        cur = _key(b, tol)
+        guard = 0
+        while cur != start_key and guard < len(segments) + 2:
+            guard += 1
+            cands = [i for i in ends.get(cur, []) if i in unused]
+            if not cands:
+                break
+            nxt = cands[0]
+            unused.remove(nxt)
+            p, cur = other(nxt, cur)
+            loop.append(p)
+        if cur == start_key and len(loop) >= 4:
+            loops.append(loop[:-1])
+        else:
+            opens.append(loop)
+    return loops, opens
+
+
+def _key(p, tol):
+    return (int(round(float(p[0]) / tol)), int(round(float(p[1]) / tol)), int(round(float(p[2]) / tol)))
+
+
+def _machine(p, x_offset):
+    x, _y, z = (float(p[0]), float(p[1]), float(p[2]))
+    return (x + x_offset, SQRT2 * z)
+
+
+def _nest(loops, x_offset):
+    """Outers with holes. A hole is a loop inside another loop. A leader is its own outer."""
+    shapes = []
+    for loop in loops:
+        xy = [_machine(p, x_offset) for p in loop]
+        if len(xy) < 3:
+            continue
+        # Drop the duplicate close and tiny edges.
+        cleaned = [xy[0]]
+        for p in xy[1:]:
+            if math.hypot(p[0] - cleaned[-1][0], p[1] - cleaned[-1][1]) > 1e-4:
+                cleaned.append(p)
+        if len(cleaned) < 3:
+            continue
+        poly = Polygon(cleaned)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        if poly.is_empty or poly.area < MIN_AREA:
+            continue
+        if poly.geom_type == "MultiPolygon":
+            shapes.extend(g for g in poly.geoms if g.area >= MIN_AREA)
+        elif poly.geom_type == "Polygon":
+            shapes.append(poly)
+    shapes.sort(key=lambda g: g.area, reverse=True)
+    used = set()
+    outers = []
+    for i, poly in enumerate(shapes):
+        if i in used:
+            continue
+        holes = []
+        for j in range(i + 1, len(shapes)):
+            if j in used:
+                continue
+            hole = shapes[j]
+            if poly.contains(hole.representative_point()):
+                holes.append(list(hole.exterior.coords)[:-1])
+                used.add(j)
+        outer = Polygon(list(poly.exterior.coords)[:-1], holes)
+        if not outer.is_valid:
+            outer = outer.buffer(0)
+        if outer.geom_type == "Polygon" and outer.area >= MIN_AREA:
+            outers.append(outer)
+        elif outer.geom_type == "MultiPolygon":
+            outers.extend(g for g in outer.geoms if g.area >= MIN_AREA)
+    return outers
+
+
+def _rings(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom]
+    if geom.geom_type == "MultiPolygon":
+        return [g for g in geom.geoms if g.area >= MIN_AREA]
+    return []
+
+
+def _rotate_bottom(coords):
+    """Start at the lowest machine-Y vertex. Direction is unchanged."""
+    pts = [(float(x), float(y)) for x, y in coords]
+    if len(pts) >= 2 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 1e-6:
+        pts = pts[:-1]
+    if len(pts) < 3:
+        return pts
+    index = min(range(len(pts)), key=lambda i: (pts[i][1], pts[i][0]))
+    spun = pts[index:] + pts[:index]
+    return spun + [spun[0]]
+
+
+def _length(pts):
+    return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+
+
+def sections_of(triangles: np.ndarray, x_offset: float):
+    yz = triangles[:, :, 1] + triangles[:, :, 2]
+    zmax = float(yz.max())
+    yz_min = yz.min(axis=1)
+    yz_max = yz.max(axis=1)
+    sections = []
+    for index in range(1, 500):
+        c = plane_z(index)
+        if c > zmax + 1e-4:
+            break
+        mask = (yz_min <= c + 1e-6) & (yz_max >= c - 1e-6)
+        if not np.any(mask):
+            if sections:
+                break
+            continue
+        segments = _segments(triangles[mask], c)
+        if not segments:
+            if sections:
+                break
+            continue
+        loops, opens = _stitch(segments)
+        polys = _nest(loops, x_offset)
+        if not polys:
+            continue
+        part_z = []
+        for loop in loops:
+            part_z.extend(float(p[2]) for p in loop)
+        thickness = (max(part_z) - min(part_z)) if part_z else 0.0
+        sections.append(
+            {
+                "index": index,
+                "c": c,
+                "polys": polys,
+                "thickness": thickness,
+                "open_chains": len(opens),
+                "loops": len(loops),
+            }
+        )
+    if not sections:
+        raise ValueError("mesh does not intersect any belt layer plane")
+    return sections
+
+
+def _clip_chains(chains, region: Polygon):
+    kept = []
+    for chain in chains:
+        if len(chain) < 2:
+            continue
+        piece = LineString(chain).intersection(region)
+        geoms = []
+        if piece.is_empty:
+            continue
+        if piece.geom_type == "LineString":
+            geoms = [piece]
+        elif piece.geom_type == "MultiLineString":
+            geoms = list(piece.geoms)
+        elif piece.geom_type == "GeometryCollection":
+            geoms = [g for g in piece.geoms if g.geom_type == "LineString"]
+        for geom in geoms:
+            coords = [(float(x), float(y)) for x, y in geom.coords]
+            if len(coords) >= 2 and geom.length > 0.2:
+                kept.append(coords)
+    return kept
+
+
+def _gyroid_width(index: int) -> float:
+    return GYROID_W_LATE if index >= GYROID_W_FROM_LAYER else GYROID_W_EARLY
+
+
+def _plan_layer(section):
+    """Wall centerlines, gyroid or solid beads, and the bond region."""
+    polys = section["polys"]
+    index = section["index"]
+    material = unary_union(polys)
+    span = 0.0
+    for poly in polys:
+        _minx, miny, _maxx, maxy = poly.bounds
+        span = max(span, maxy - miny)
+    thickness = section["thickness"]
+    wall_w = SPARSE_WALL_W
+    sparse = thickness >= GYROID_SWITCH_T - 0.005 and span > 2.2
+    gyroid_w = _gyroid_width(index) if sparse else None
+    # Outer centerline is half a bead inside the STL surface. The next wall
+    # steps by one bead minus the locked overlap. Gyroid is clipped so it
+    # enters that wall by OVERLAP, which is the rectangle planner's bond.
+    outer_inset = wall_w / 2.0
+    inner_inset = wall_w / 2.0 + (wall_w - OVERLAP)
+    outers = _rings(material.buffer(-outer_inset))
+    inners = _rings(material.buffer(-inner_inset)) if sparse else []
+    walls = []
+    for poly in outers:
+        minx, miny, maxx, maxy = poly.bounds
+        flat_on_belt = (maxy - miny) < 1.2 and miny < 0.6
+        walls.append(("outer", _rotate_bottom(poly.exterior.coords), wall_w, PROD_FIRST if flat_on_belt else PROD_WALL))
+        for hole in poly.interiors:
+            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, PROD_WALL))
+    for poly in inners:
+        walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, PROD_WALL))
+    infill = []
+    bond_region = None
+    if sparse and inners:
+        gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
+        region = material.buffer(-(inner_inset + gap))
+        region = region.intersection(material)
+        bond_region = region
+        if not region.is_empty and region.area > 1.0:
+            minx, miny, maxx, maxy = region.bounds
+            if maxx - minx > 0.4 and maxy - miny > 0.3:
+                raw = gyroid_chains((minx, miny, maxx, maxy), section["c"], step=0.45, anchor_rectangle=False)
+                infill = _clip_chains(raw, region)
+    elif not sparse:
+        # Concentric beads. Each ring overlaps the previous by OVERLAP.
+        spacing = max(wall_w - OVERLAP, 0.2)
+        cursor = material
+        guard = 0
+        while guard < 8 and not cursor.is_empty and cursor.area > 0.4:
+            guard += 1
+            ring_geom = cursor.buffer(-wall_w / 2.0)
+            if ring_geom.is_empty:
+                break
+            for poly in _rings(ring_geom):
+                infill.append(_rotate_bottom(poly.exterior.coords))
+            cursor = cursor.buffer(-spacing)
+    return {
+        "walls": walls,
+        "infill": infill,
+        "sparse": sparse,
+        "wall_w": wall_w,
+        "gyroid_w": gyroid_w,
+        "material": material,
+        "bond_region": bond_region,
+        "outers": outers,
+    }
+
+
+def _inside(line: LineString, geom) -> bool:
+    if geom is None or geom.is_empty or line.length < 1e-6:
+        return True
+    return geom.buffer(0.15).covers(line)
+
+
+def _connect(start, end, material, outer_poly):
+    """Straight interior move, else the existing comb, else the heel arc."""
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-4:
+        return [start, end], "same"
+    line = LineString([start, end])
+    if _inside(line, material):
+        return [start, end], "interior"
+    from comb_travel import _LayerGeom, heel_route, plan_travel
+
+    geom = _LayerGeom(outer_poly, None)
+    path, kind = plan_travel(start, end, geom, False, False)
+    if path is not None:
+        return path, kind
+    heel = heel_route(start, end, outer_poly)
+    if heel:
+        return heel, "heel"
+    return [start, end], "unrouted"
+
+
+def _emit_paths(section, plan):
+    """One sequence: walls as closed loops, then infill, travels between them."""
+    items = []
+    for feature, pts, width, speed in plan["walls"]:
+        if len(pts) >= 4:
+            items.append((feature, pts, width, speed))
+    feature = "gyroid" if plan["sparse"] else "solid"
+    width = plan["gyroid_w"] if plan["sparse"] else plan["wall_w"]
+    speed = PROD_INFILL if plan["sparse"] else PROD_WALL
+    for pts in plan["infill"]:
+        if len(pts) >= 2 and width:
+            items.append((feature, pts, width, speed))
+    if not items:
+        return []
+    material = plan["material"]
+    outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else material
+    if outer.geom_type != "Polygon":
+        outer = max(_rings(outer), key=lambda g: g.area)
+    moves = []
+    cursor = None
+    for feature, pts, width, speed in items:
+        if cursor is not None:
+            path, kind = _connect(cursor, pts[0], material, outer)
+            moves.append(("travel", path, None, PROD_TRAVEL, kind))
+        moves.append((feature, pts, width, speed, "extrude"))
+        cursor = pts[-1]
+    return moves
+
+
+class _Out:
+    def __init__(self):
+        self.lines = []
+        self.x = self.y = self.z = None
+        self.feature = None
+        self.filament = 0.0
+
+    def add(self, text):
+        self.lines.append(text)
+
+    def travel(self, pts, kind):
+        length = _length(pts)
+        if length > TRAVEL_LIMIT_MM and kind != "same":
+            self.add(f"G1 E-{RETRACT_MM:.1f} F{RETRACT_F}")
+        for x, y in pts:
+            if self.x is not None and abs(x - self.x) < 5e-4 and abs(y - self.y) < 5e-4:
+                continue
+            self.add(f"G1 X{x:.3f} Y{y:.3f} F{feed(PROD_TRAVEL)}")
+            self.x, self.y = x, y
+        if length > TRAVEL_LIMIT_MM and kind != "same":
+            self.add(f"G1 E{RETRACT_MM:.2f} F{RETRACT_F}")
+
+    def extrude(self, pts, width, speed, feature):
+        if feature != self.feature:
+            self.add(f";TYPE:{feature}")
+            self.feature = feature
+        self.add(f";WIDTH:{width:.5f}")
+        for x, y in pts:
+            if self.x is None:
+                self.add(f"G1 X{x:.3f} Y{y:.3f} F{feed(PROD_TRAVEL)}")
+                self.x, self.y = x, y
+                continue
+            dist = math.hypot(x - self.x, y - self.y)
+            if dist < 5e-4:
+                continue
+            e = extrusion_length(width, dist)
+            self.add(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f} F{feed(speed)}")
+            self.x, self.y = x, y
+            self.filament += e
+
+
+def _header():
+    return [
+        "; HEADER_BLOCK_START",
+        "; native ApexCore. STL intersection, shapely offsets, engine gyroid.",
+        "; No Orca slice. No post-slice rewrite.",
+        f"; ApexCore 95A, {SPARSE_WALL_W:.2f} mm nozzle bead, 1.75 mm filament, {TEMP_C} C",
+        f"; layer height {H:.2f} mm. Belt map Y=sqrt(2)*z, Z=y+z. X is the preplaced across-belt axis.",
+        "; CONFIG_BLOCK_START",
+        "; print_direction = toe_first",
+        f"; slow_down_layer_time = {MIN_LAYER_S:.0f}",
+        "; CONFIG_BLOCK_END",
+        "; HEADER_BLOCK_END",
+        "",
+        "; EXECUTABLE_BLOCK_START",
+        "M73 P0 R0",
+        "M201 X5000 Y5000 Z100 E5000",
+        "M203 X500 Y500 Z20 E60",
+        "M204 P10000 R1000 T10000",
+        "M205 X10.00 Y10.00 Z0.40 E2.50",
+        ";TYPE:Custom",
+        "PRINT_START",
+        f"M104 S{TEMP_C}",
+        "M105",
+        f"M109 S{TEMP_C}",
+        "SET_PRESSURE_ADVANCE ADVANCE=0.05",
+        "M82",
+        "M83",
+        "M106 S127",
+        "M106 P1 S63",
+        "G90",
+        "M83",
+        "M204 S4000",
+    ]
+
+
+def _footer(filament):
+    return [
+        "M106 S0",
+        "M106 P1 S0",
+        ";TYPE:Custom",
+        "M107",
+        "G92 E0",
+        f"G1 E-{1.0:.5f} F{feed(30.0)}",
+        "G90",
+        "G91",
+        "G92 Z0",
+        "G28 Y",
+        "G28 X",
+        "M104 S0",
+        "M140 S0",
+        "G92 Z0",
+        "M82",
+        "M104 S0",
+        "PRINT_END",
+        "; EXECUTABLE_BLOCK_END",
+        f"; filament used [mm] = {filament:.2f}",
+        f"; total layer number: PLACEHOLDER",
+    ]
+
+
+def _slow(moves, floor_s):
+    """Scale extrusion speeds so the layer lasts at least the production minimum."""
+    busy = 0.0
+    for kind, pts, _w, speed, _tag in moves:
+        if kind == "travel":
+            continue
+        busy += _length(pts) / speed if speed else 0.0
+    if busy <= 1e-6 or busy >= floor_s:
+        return moves, 1.0
+    scale = busy / floor_s
+    slowed = []
+    for kind, pts, width, speed, tag in moves:
+        if kind == "travel":
+            slowed.append((kind, pts, width, speed, tag))
+        else:
+            slowed.append((kind, pts, width, speed * scale, tag))
+    return slowed, scale
+
+
+def _bond_gap(plan):
+    """How far the infill stops short of the wall centerline. Overlap is bead sum/2 minus this."""
+    if not plan["sparse"] or not plan["infill"] or not plan["walls"]:
+        return None
+    wall_lines = []
+    for feature, pts, _w, _s in plan["walls"]:
+        if feature == "inner" and len(pts) >= 2:
+            wall_lines.append(LineString(pts))
+    if not wall_lines:
+        for _f, pts, _w, _s in plan["walls"]:
+            if len(pts) >= 2:
+                wall_lines.append(LineString(pts))
+    if not wall_lines:
+        return None
+    walls = unary_union(wall_lines)
+    gaps = []
+    for pts in plan["infill"]:
+        line = LineString(pts)
+        gaps.append(float(line.distance(walls)))
+    if not gaps:
+        return None
+    return min(gaps)
+
+
+def _validate(sections, plans, moves_by_layer, text: str) -> dict:
+    checks = []
+
+    def add(name, ok, detail):
+        checks.append({"check": name, "ok": bool(ok), "detail": detail})
+
+    add("layer_count", len(sections) > 0, f"{len(sections)} layers")
+    open_walls = 0
+    seam_off = 0
+    for plan in plans:
+        for feature, pts, _w, _s in plan["walls"]:
+            if len(pts) < 4:
+                open_walls += 1
+                continue
+            if math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) > 0.05:
+                open_walls += 1
+            if feature == "outer":
+                min_y = min(p[1] for p in pts)
+                if pts[0][1] > min_y + 0.5:
+                    seam_off += 1
+    add("wall_continuity", open_walls == 0, f"open_walls={open_walls}")
+    add("seam_bottom", seam_off == 0, f"outer_seams_off_bottom={seam_off}")
+    outside = 0
+    outside_mm = 0.0
+    for section, plan, moves in zip(sections, plans, moves_by_layer):
+        material = plan["material"]
+        zone = material.buffer(0.6) if material is not None else None
+        for kind, pts, _w, _s, tag in moves:
+            if kind != "travel" or zone is None:
+                continue
+            if tag == "unrouted":
+                outside += 1
+                outside_mm += _length(pts)
+                continue
+            for a, b in zip(pts, pts[1:]):
+                seg = LineString([a, b])
+                if seg.length < 1e-6:
+                    continue
+                if not zone.covers(seg):
+                    outside += 1
+                    outside_mm += float(seg.difference(zone).length)
+    add("travel_inside", outside == 0, f"segments_outside={outside} mm={outside_mm:.2f}")
+    bad_e = 0
+    for line in text.splitlines():
+        code = line.split(";", 1)[0]
+        if not code.startswith("G1") or "E" not in code:
+            continue
+        if "X" not in code and "Y" not in code:
+            continue
+        for word in code.split():
+            if word.startswith("E"):
+                value = float(word[1:])
+                if value <= 0 or value > 20:
+                    bad_e += 1
+    add("e_sanity", bad_e == 0, f"bad_extrusions={bad_e}")
+    gaps = []
+    for plan in plans:
+        gap = _bond_gap(plan)
+        if gap is None:
+            continue
+        wall_w = plan["wall_w"]
+        gyroid_w = plan["gyroid_w"] or wall_w
+        overlap = (wall_w + gyroid_w) / 2.0 - gap
+        gaps.append(overlap)
+    if gaps:
+        worst = min(gaps)
+        add("skin_bond", worst >= BOND_MIN_MM, f"min_overlap_mm={worst:.3f} n={len(gaps)}")
+    else:
+        add("skin_bond", False, "no sparse layer produced an infill-to-wall gap")
+    # Handedness from the emitted toolpath, not the file name.
+    foot = "INCONCLUSIVE"
+    try:
+        sys.path.insert(0, str(REPO / "validation" / "handedness_gates"))
+        from hand_classify import classify_points, extrusions
+
+        with tempfile.NamedTemporaryFile(suffix=".gcode", delete=False) as handle:
+            handle.write(text.encode("utf-8"))
+            path = handle.name
+        foot = classify_points(extrusions(path)).get("foot", "INCONCLUSIVE")
+        Path(path).unlink(missing_ok=True)
+    except Exception as exc:
+        foot = f"ERROR {exc}"
+    add("handedness", foot in ("LEFT", "RIGHT"), f"foot={foot}")
+    # toe_first puts the thin blade at low machine Z and the tall heel at high Z.
+    # Across-belt width is not the test: this forefoot is wider than the heel.
+    ys_low, ys_high = [], []
+    xs_low, xs_high = [], []
+    zs = [s["c"] for s in sections]
+    if zs:
+        z0, z1 = min(zs), max(zs)
+        span = max(z1 - z0, 1e-6)
+        for section, moves in zip(sections, moves_by_layer):
+            if section["c"] <= z0 + 0.15 * span:
+                yb, xb = ys_low, xs_low
+            elif section["c"] >= z1 - 0.15 * span:
+                yb, xb = ys_high, xs_high
+            else:
+                continue
+            for kind, pts, _w, _s, _tag in moves:
+                if kind == "travel":
+                    continue
+                yb.extend(p[1] for p in pts)
+                xb.extend(p[0] for p in pts)
+    height_low = max(ys_low) if ys_low else None
+    height_high = max(ys_high) if ys_high else None
+    width_low = (max(xs_low) - min(xs_low)) if xs_low else None
+    width_high = (max(xs_high) - min(xs_high)) if xs_high else None
+    toe_first = height_low is not None and height_high is not None and height_low + 2.0 < height_high
+    add(
+        "print_direction",
+        toe_first,
+        f"low_z_height={None if height_low is None else round(height_low, 2)} "
+        f"high_z_height={None if height_high is None else round(height_high, 2)} "
+        f"low_z_width={None if width_low is None else round(width_low, 2)} "
+        f"high_z_width={None if width_high is None else round(width_high, 2)}",
+    )
+    leaders = 0
+    for section in sections:
+        if len(section["polys"]) >= 2:
+            leaders += 1
+    add("leader_loops", True, f"layers_with_extra_outer={leaders}")
+    report = {
+        "checks": checks,
+        "layers": len(sections),
+        "foot": foot,
+        "leaders": leaders,
+        "bond_overlaps_mm": [round(v, 3) for v in gaps[:8]],
+        "outside_segments": outside,
+        "width_low": None if width_low is None else round(width_low, 2),
+        "width_high": None if width_high is None else round(width_high, 2),
+        "ok": all(item["ok"] for item in checks if item["check"] != "leader_loops"),
+    }
+    # A missing engraved leader is reported, not a failed slice: the STL may
+    # not contain one. Every other check fails closed.
+    if not report["ok"]:
+        raise NativeValidationError(report)
+    return report
+
+
+def build_gcode(triangles: np.ndarray, *, x_offset: float = 0.0) -> tuple[str, dict]:
+    sections = sections_of(triangles, x_offset)
+    plans = [_plan_layer(section) for section in sections]
+    moves_by_layer = []
+    for section, plan in zip(sections, plans):
+        moves = _emit_paths(section, plan)
+        moves, _scale = _slow(moves, MIN_LAYER_S)
+        moves_by_layer.append(moves)
+    out = _Out()
+    for line in _header():
+        out.add(line)
+    for section, moves in zip(sections, moves_by_layer):
+        out.add(";LAYER_CHANGE")
+        out.add(f";Z:{section['c']:.3f}")
+        # Bare belt advance at the current nozzle X Y, matching the V3 Z move.
+        out.add(f"G1 Z{section['c']:.3f} F{feed(PROD_TRAVEL)}")
+        out.z = section["c"]
+        for kind, pts, width, speed, tag in moves:
+            if kind == "travel":
+                out.travel(pts, tag)
+            else:
+                type_name = {
+                    "outer": "Outer wall",
+                    "inner": "Inner wall",
+                    "gyroid": "Sparse infill",
+                    "solid": "Internal solid infill",
+                }.get(kind, kind)
+                out.extrude(pts, width, speed, type_name)
+    for line in _footer(out.filament):
+        if "PLACEHOLDER" in line:
+            line = f"; total layer number: {len(sections)}"
+        out.add(line)
+    text = "\n".join(out.lines) + "\n"
+    report = _validate(sections, plans, moves_by_layer, text)
+    report["filament_mm"] = round(out.filament, 2)
+    return text, report
+
+
+def slice_stl(path: Path, *, x_offset: float = 0.0) -> tuple[str, dict]:
+    triangles = read_stl(Path(path))
+    return build_gcode(triangles, x_offset=x_offset)

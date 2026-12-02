@@ -80,6 +80,35 @@ def run_apex_core(
         # One key. slice_apexcore_g2b applies it after the locked-profile check.
         env["VS_SPARSE_INFILL_DENSITY"] = str(density)
     t0 = time.perf_counter()
+    if os.environ.get("VS_APEX_CORE_NATIVE", "").strip() == "1":
+        if is_3mf_file(stl_path):
+            raise RuntimeError(
+                "VS_APEX_CORE_NATIVE does not apply 3MF hardness regions. "
+                "Refusing to drop them and slice the mesh alone."
+            )
+        engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
+        if str(engine) not in sys.path:
+            sys.path.insert(0, str(engine))
+        from native_orthotic import slice_stl
+
+        # The STL is already X-centered. The belt map must not add 140 again.
+        text, native_report = slice_stl(prepped, x_offset=0.0)
+        final.write_text(text, encoding="utf-8")
+        stats = {
+            "chain": CHAIN_APEX_CORE,
+            "elapsed_s": round(time.perf_counter() - t0, 3),
+            "native": "1",
+            "native_validation": "pass",
+            "native_layers": native_report.get("layers"),
+            "native_foot": native_report.get("foot"),
+            "preprocessed_stl": prep_meta.get("preprocessed_stl"),
+            "rotation_z_deg": prep_meta.get("rotation_z_deg"),
+            "x_center_mm": prep_meta.get("x_center_mm"),
+            "binary": "",
+        }
+        if owned:
+            stats["work_dir"] = str(work)
+        return final, stats
     # The slicer is the long stage. Later stages are pure Python.
     # Caller timeout is honored (the HTTP handler stays under the 270s proxy cutoff).
     timeouts = [timeout_s, 120, 120, 120, 60]
