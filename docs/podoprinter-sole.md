@@ -1,0 +1,202 @@
+# PodoPrinter SOLE
+
+Internal dogfood printer profile for the Duet 3 MB6HC belt printer. Vertex Apex V2 stays the default, and every existing Apex V2 output stays byte-identical to main `97f117af1c48e94cf9403e0ee113abe0391ceed0`.
+
+This change does not contact a printer, upload G-code, or edit factory macros.
+
+## Extension point
+
+The dialect runs after an Apex material chain returns, and only when the selected printer is PodoPrinter SOLE. `maybe_adapt` returns the Apex engine string as the same object.
+
+That hook is the one that keeps the locked ApexCore profile and the ApexLight chain untouched. The ApexCore lock refuses machine and process drift, so a second machine profile inside the slicer would change Apex output. X in this engine is independent of belt angle (the angle mixes Y into Z). A bounds-derived rigid X shift of this slice is the same placement as centering the mesh on X75. Stored Apex files are not rewritten. The printer's belt angle stays null, so the engine's 45° geometry is what the toolpath still uses until the angle is measured.
+
+## Files
+
+- `server/printers/podoprinter_sole.json` — machine profile
+- `server/printers/registry.py` — resolve, authorize, temperature and material checks
+- `server/printers/dialect.py` — start, end, X shift, bounds, RRF command filter
+- `server/materials/infill_width.py` — optional infill width hook (baseline unchanged)
+- `server/app.py` — `printer` form field, internal-key header, `GET /v1/printers`
+- `server/jobs.py` — `PreparedSlice.printer_id` (default `vertex-apex-v2`)
+- `tests/test_podoprinter_sole.py`
+- `tests/test_apex_v2_golden.py`
+- `scripts/emit_podoprinter_samples.py`
+- `docs/podoprinter-filament-macros.md` — docs-only proposal for factory macros
+
+The profile lives under `server/printers/`, outside `resources/profiles/`, so the Orca GUI vendor scan does not list it. Job persistence stores the id in the existing overrides JSON under `_vertexslice_printer_id`. That key is removed before process overrides reach the slicer. There is no SQL column and no tenant config change.
+
+## Profile schema
+
+`server/printers/podoprinter_sole.json`
+
+| Field | Value |
+| --- | --- |
+| `id` | `podoprinter-sole` |
+| `display_name` | `PodoPrinter SOLE` |
+| `visibility` | `internal` |
+| `firmware` | `reprapfirmware` 3.4.5, DSF 3.4.5, board Duet 3 MB6HC v1.01a |
+| tool / extrusion / fan | T0, relative (`M83`), part fan 0 |
+| X | 0–150 mm, center 75, 160 steps/mm, across-belt |
+| Y | −2–100 mm, 160 steps/mm, gantry |
+| Z | continuous belt, 234.3 steps/mm |
+| E | 670 steps/mm, max 10 mm/s filament speed |
+| nozzle / belt caps | 300 °C / 100 °C |
+| motion overrides / PA emit | both false; factory PA 0.02 s stays |
+| materials | `apex_core`, `apex_light` only |
+| unverified | `belt_angle_deg`, `nozzle_diameter_mm`, `filament_diameter_mm` — each `value: null`, `verified: false`. The loader rejects a value or `verified: true`. |
+| infill line width | independently configurable; `applied: false`; baseline is null |
+| start belt prep | 20 mm at F800, settle 5 mm at F500 |
+| end | retract 1.0 mm, park Y at least 20 mm (or extrusion Y max + 5 mm), belt margin 20 mm at F10000 |
+
+Printer profile owns dimensions, limits, placement, belt transform policy, firmware dialect, start/end, homing, fans, motion limits, and ejection. Material profile owns temperatures, layer height, wall and infill widths, flow, volumetric limits, speeds, retraction, infill/hardness, and validated pressure advance. The slicing engine is shared: geometry, walls, gyroid, gap fill, and interior travel routing are the Apex chains.
+
+ApexCore keeps the locked 95A parameters (wall and infill widths, layer height, flow, continuous walls, interior travel, hardness). ApexLight keeps nozzle 260 °C, belt 0 °C, flow 0.72, expansion as already validated. The factory 255 °C / flow 0.70 recommendation is recorded and not applied. The factory varioShore extrusion reference (0.14108 / 0.11757 / 0.23513 mm filament per mm, inferred widths 1.2 / 1.0 / 2.0) lives in `server/materials/infill_width.py` with `FACTORY_REFERENCE_APPLIED = False`. `apply_infill_line_width(None)` returns the process dict unchanged. A future width sets `sparse_infill_line_width` and the volume formula `flow * width * height / filament_area`; flow is left alone.
+
+## Access control
+
+Enforced in `authorize_printer` on `POST /v1/slice` and `POST /v1/slice/jobs`.
+
+- Omitted `printer`, `vertex-apex-v2`, `vertex apex v2`, `apex`, `apex-v2`, and `apex_v2` resolve to Vertex Apex V2.
+- `podoprinter-sole`, `podoprinter sole`, and `podoprinter_sole` resolve to PodoPrinter SOLE.
+- An internal printer requires header `X-VertexSlice-Internal-Key` equal to `VERTEXSLICE_INTERNAL_API_KEY`, compared with `hmac.compare_digest` after a length check.
+- The check fails closed when the env var is unset, when it is `dev-change-me`, or when it equals the tenant `VERTEXSLICE_API_KEY` (read from `server.app.API_KEY` at request time).
+- A tenant key alone returns HTTP 403: `PodoPrinter SOLE is internal dogfood only`.
+- ApexForge and ApexBounce on this printer return HTTP 400. A 3MF or an unplaced STL returns HTTP 400. An oversize mesh or move returns HTTP 400 `PrinterLimitError` and the message includes `Geometry is not scaled.`
+- `GET /v1/profiles` is unchanged and does not list this printer.
+- `GET /v1/printers` lists Vertex Apex V2 unless the internal key authorizes. A missing or wrong key returns the public list and does not 403, so the list endpoint does not confirm the key. Slice and job selection do 403.
+- Response header `X-Printer` is `vertex-apex-v2` or `podoprinter-sole`.
+
+## Start, as emitted
+
+Material temperatures are substituted. ApexCore is nozzle 225 °C and belt 0 °C. ApexLight is nozzle 260 °C and belt 0 °C. `M562` is omitted. `G28` and `G32` run before any `G1`. Temperatures are sent again after `G32`.
+
+```
+T0
+M107
+G90
+M83
+M190 S{belt}
+M109 S{nozzle}
+G28
+G32
+M190 S{belt}
+M109 S{nozzle}
+G91
+G92 Z20
+G1 Z20 F800
+M400
+G1 Z5 F500
+G90
+G92 Z0
+G90
+M83
+M220 S100
+```
+
+The engine's `PRINT_START` block, including the X250 prime, is dropped. That prime is outside X 0–150.
+
+## End, as emitted
+
+Retract 1.0 mm at the 10 mm/s filament cap (`F600`). Park Y is `max(20, extrusion_y_max + 5)` and must sit inside −2–100. Belt advance is the oriented model length plus 20 mm. The belt move is `G91` before the `G1 Z`.
+
+```
+M83
+G1 E-1 F600
+G90
+G1 Y{park} F3000
+G91
+G1 Z{length + 20} F10000
+G90
+G92 Z0
+G10 P0 S-273.15 R-273.15
+M140 S-273.15
+M106 P0 S0
+M84
+```
+
+The fixture insole's belt length is 50 mm, so the advance is 70 mm.
+
+## Placement and validation
+
+Extrusion bounds use both endpoints of every positive-E move. The rigid X shift puts that center on 75 mm. The span is unchanged. A span wider than 150 mm errors before emit. After emit, the center must land within 0.02 mm of 75. Position tolerance on each axis is 0.05 mm. Every extrusion, travel, retract, prime, start, end, park, and belt reset is checked against X 0–150 and Y −2–100. Geometry is never scaled.
+
+Relative extrusion: the preamble before the first `;LAYER_CHANGE` is scanned for the last `M82` or `M83`. Absolute E is converted to deltas. `M82` lines are dropped. An E word that is already relative is kept verbatim.
+
+A `G92` that sets X or Y in the body is an error. `G92 E` and `G92 Z` are kept.
+
+One insole is one distinct `; printing object NAME`. A second executable block or a second `PRINT_START` is an error. L and R are separate files. There is no concatenation and no factory queue file.
+
+The 10 mm/s cap is filament speed, `rate = |dE| * F / (60 * path_mm)`. A move over the cap is given a lower F for that line only, and the programmed feed is written back on the next move. A pure-E retract over `F600` is clamped. A travel's F is left for factory `M203`; `M203` is not emitted. An XYZ+E move whose path length is unknown is not clamped.
+
+## RRF command audit (firmware 3.4)
+
+| Command | Units on RRF 3.4 | Emitted |
+| --- | --- | --- |
+| M201 | mm/s² per axis | no — factory acceleration stays |
+| M203 | mm/min unless `S1` selects mm/s | no — factory feed caps stay; Klipper `SET_VELOCITY_LIMIT` is removed |
+| M204 | mm/s² (`P` print, `T` travel) | no — engine `M204` lines are removed |
+| M205 | jerk mm/s (Marlin-compatible; 3.4 shares the M566 limit set) | no |
+| M566 | jerk mm/min | no — factory jerk stays |
+| M572 | pressure advance in seconds, `D` selects the extruder | no — factory 0.02 s on D0 stays; material PA 0.05 is not written over it |
+| M106 | `P` fan index (default 0), `S` 0–255 or 0–1 | yes — rewritten to `M106 P0` |
+| M107 | fan off | yes — start, before heating |
+| M73 | `R` remaining minutes; `P` ignored by RRF | yes — passed through; Orca's `R` is already minutes |
+| M562 | clear a heater fault | no |
+| M567 | tool mix ratios | no |
+
+Also removed from the body: `PRINT_START`, `PRINT_END`, `SET_PRESSURE_ADVANCE`, `SET_GCODE_OFFSET`, `SET_VELOCITY_LIMIT`, `BED_MESH_CLEAR`, `FMS_on` / `FMS_off`, any other non-G/M/T word, `M563`, `M584`, `M92`, and tool-change `T` lines. Start is the only `T0`. `M104` / `M109` / `M140` / `M190` in the body are kept.
+
+## Apex V2 golden result
+
+`tests/test_apex_v2_golden.py` runs `git show 97f117af:<path>` against the working tree for the Apex generator, the locked ApexCore profile, the ApexLight chain, the placement helpers, and the IdeaFormer machine, process, and filament JSON. Those files match main. `maybe_adapt` on Vertex Apex V2 returns the same string object, and `run_prepared_slice` with the printer omitted returns the engine bytes unchanged, including `PRINT_START`.
+
+`python3 -m unittest tests.test_podoprinter_sole tests.test_apex_v2_golden` — 24 tests, OK. The existing slice-job tests that share `PreparedSlice` also passed (42 tests). GitHub Actions remains the full check. `server/app.py` and `server/jobs.py` are the request gate and are not in the golden file list; the identity test covers the hook.
+
+## Hardware assumptions still unverified
+
+- Belt angle. The profile field is null. This file still carries the engine's 45° toolpath, recentered in X. Do not treat that angle as measured for this machine.
+- Nozzle diameter. Line widths stay on the ApexCore and ApexLight material profiles.
+- Filament diameter. Extrusion volume uses the material profile's validated diameter.
+- `homeall.g` (`G28`) and `bed.g` (`G32`) contents. They may move and they may reheat. Material temperatures are sent again after `G32`; the macros' own motion is unknown.
+- Fan 0 is the part fan (`M950` not confirmed on this board).
+- Factory `M203` / `M201` / `M566` / `M572 D0 S0.02` are assumed to be the limits the job should keep.
+- The end retract of 1.0 mm is a shutdown retract. ApexLight's print retraction stays 0.
+
+## Factory macro dependencies
+
+Must-inspect before any print. The slicer does not modify these files. A proposal to make the filament macros material-aware is in [podoprinter-filament-macros.md](podoprinter-filament-macros.md).
+
+`homeall.g`, `bed.g`, `config.g`, `trigger2.g`–`trigger7.g`, `pause.g`, `resume.g`, `filament-error.g`, `filaments/Left/{load,unload,config}.g`, `filaments/Right/{load,unload,config}.g`.
+
+Factory drives, recorded and not emitted: E0 drv 0.3 printhead, E1 drv 0.5 left feeder, E2 drv 0.4 right feeder. Mix ratios left in the factory macros: 1:1:0 left, 1:0:1 right, 0:1:0 and 0:0:1 feed-only.
+
+## Sample files
+
+`scripts/emit_podoprinter_samples.py` slices `validation/test_models/insole_sample.stl` through `run_prepared_slice` for ApexCore and ApexLight and writes `docs/podoprinter-samples/`. This environment has no `orca-slicer` binary and no Docker, so the samples were not generated here. Do not treat a hand-written toolpath as engine output.
+
+Fixture envelope, from the STL and the dialect tests (the box is 50 × 90 × 12 mm; toe-first belt orient maps the 90 mm side across the belt):
+
+| | ApexCore | ApexLight |
+| --- | --- | --- |
+| nozzle / belt | 225 °C / 0 °C | 260 °C / 0 °C |
+| belt length | 50 mm | 50 mm |
+| belt advance | 70 mm | 70 mm |
+| across-belt span | 90 mm, centered on X75 (about X 30–120 before toolpath inset) | same |
+| layers, time, filament length | filled by the script from the engine trailer and the summed positive E | same |
+
+The engine's filament-used trailer includes the dropped prime, so the script's positive-E sum is the filament length to report. The engine time estimate is optimistic if any filament-rate clamp fires.
+
+## Physical validation checklist
+
+Out of scope for this change. Required before a print:
+
+1. Measure belt angle and only then set `belt_angle_deg` with `verified: true`. Until then the toolpath is the Apex 45° geometry.
+2. Measure nozzle diameter and filament diameter before trusting line width or E.
+3. Read `homeall.g` and `bed.g` and confirm they do not leave the nozzle or belt at a temperature other than the material setpoints after `G32`.
+4. Confirm Fan 0 is the part fan, and confirm factory `M201`, `M203`, `M566`, and `M572 D0 S0.02`.
+5. Upload one insole per file through Duet Web Control. Keep L and R as separate files. Leave factory macros as they are.
+6. Confirm the file contains no `M567`, no `M562`, and no Klipper command, and that X stays in 0–150 and Y stays in −2–100.
+7. Confirm belt ejection is model length + 20 mm.
+8. Confirm the extruder is never commanded above 10 mm/s of filament.
+9. Run the factory runout, pause, and resume path only after the filament macros preserve the active material temperatures (see the proposal). Do not clear a heater fault from the slicer.
+10. An oversize insole must fail in the API with `Geometry is not scaled.`
