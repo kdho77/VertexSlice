@@ -83,7 +83,8 @@ def run_apex_core(
     # The slicer is the long stage. Later stages are pure Python.
     # Caller timeout is honored (the HTTP handler stays under the 270s proxy cutoff).
     timeouts = [timeout_s, 120, 120, 120, 60]
-    for cmd, limit in zip(commands, timeouts):
+
+    def _run_stage(cmd: list[str], limit: int) -> None:
         try:
             proc = subprocess.run(
                 cmd,
@@ -106,8 +107,23 @@ def run_apex_core(
         if proc.returncode != 0:
             tail = (proc.stdout + proc.stderr)[-4000:]
             raise RuntimeError(f"apex_core stage failed ({Path(cmd[1]).name}): {tail}")
+
+    # topfix writes final. check_gcode reads it. The rework sits between them
+    # so the config-block gate still sees the file that will be returned.
+    for cmd, limit in zip(commands[:-1], timeouts[:-1]):
+        _run_stage(cmd, limit)
     if not final.is_file():
         raise RuntimeError("apex_core chain produced no gcode")
+    rework = None
+    rework_elapsed = None
+    if os.environ.get("VS_APEX_CORE_REWORK", "").strip() == "t3038":
+        from server.chains.apex_core_rework import apply_t3038
+
+        t_rework = time.perf_counter()
+        rewritten, rework = apply_t3038(final.read_text(encoding="utf-8"))
+        final.write_bytes(rewritten.encode("utf-8"))
+        rework_elapsed = round(time.perf_counter() - t_rework, 3)
+    _run_stage(commands[-1], timeouts[-1])
     stats = {
         "chain": CHAIN_APEX_CORE,
         "elapsed_s": round(time.perf_counter() - t0, 3),
@@ -119,6 +135,11 @@ def run_apex_core(
     }
     if prep_meta.get("regions_applied") is not None:
         stats["regions_applied"] = prep_meta["regions_applied"]
+    if rework is not None:
+        stats["rework"] = "t3038"
+        stats["rework_elapsed_s"] = rework_elapsed
+        stats["rework_stopped"] = rework.get("stopped")
+        stats["rework_output_sha256"] = rework.get("output_sha256")
     if owned:
         stats["work_dir"] = str(work)
     return final, stats
