@@ -1,2 +1,6 @@
 # Set the default behavior, in case people don't have core.autocrlf set.
 * text=auto
+# Hash-locked ApexCore fixtures. A line-ending conversion would change the sha256.
+experiments/native_slicer_handoff/phase1/*.gcode binary
+experiments/native_slicer_handoff/phase1/*.stl binary
+experiments/native_slicer_handoff/reference_bundle/*.bin binary
