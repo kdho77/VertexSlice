@@ -165,6 +165,7 @@ def prepare_belt_3mf(
                         "object_id": oid,
                         "id": oid,
                         "is_modifier": False,
+                        "subtype": "normal_part",
                         "density": None,
                         "density_raw": "",
                         "pattern": "",
@@ -177,6 +178,7 @@ def prepare_belt_3mf(
 
     placement: dict = {
         "regions_applied": len(applied),
+        "volume_subtypes": sorted({(p.get("subtype") or "normal_part") for p in parts}),
         "rotation_z_deg": deg if place else 0,
         "x_center_mm": x_center_mm,
         "print_direction": print_direction if place else None,
@@ -238,7 +240,15 @@ def prepare_belt_3mf(
         for part in applied:
             tris = _world_triangles([part], root_objs, geoms, instances)
             moved = [tuple(_apply(rigid, *v) for v in tri) for tri in tris]
-            placed_mods.append({"id": part["id"], "density": part["density"], **_bounds(moved)})
+            placed_mods.append(
+                {
+                    "id": part["id"],
+                    "density": part["density"],
+                    "pattern": part.get("pattern") or "gyroid",
+                    "triangles": moved,
+                    **_bounds(moved),
+                }
+            )
         placement["placed_modifiers"] = placed_mods
         stl_tris = placed_main
     else:
@@ -501,6 +511,7 @@ def _parse_settings(xml: str) -> tuple[list[dict], list[str]]:
                     "object_id": oid,
                     "id": part_el.get("id") or "",
                     "is_modifier": subtype == "modifier_part",
+                    "subtype": subtype,
                     "density": density,
                     "density_raw": density_raw,
                     "pattern": pattern,
