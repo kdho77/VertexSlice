@@ -50,7 +50,7 @@
     "independently_configurable": true,
     "baseline_mm": null,
     "applied": false,
-    "note": "A set width recomputes spacing and extrusion volume. The ApexLight baseline does not set one."
+    "note": "The 2.0 mm factory infill guess stays unapplied. PodoPrinter process profiles set every line width, including infill, to 1.2 mm. The slicer computes extrusion. Apex V2 profiles stay at 1.0 mm."
   },
   "start_gcode": {
     "call": "G32",

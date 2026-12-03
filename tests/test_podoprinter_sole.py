@@ -559,22 +559,64 @@ def _write_box(path: Path, x0: float, y0: float, z0: float, x1: float, y1: float
             handle.write(struct.pack("<H", 0))
 
 
-class ReviewFileTest(unittest.TestCase):
-    def test_production_1mm_body_is_not_emitted_for_the_1_2mm_nozzle(self):
-        import importlib.util
+class LineWidthProfileTest(unittest.TestCase):
+    def test_podo_widths_are_1_2_and_production_stays_1_0(self):
+        import json
 
-        path = REPO / "scripts/emit_podoprinter_samples.py"
-        spec = importlib.util.spec_from_file_location("emit_podoprinter_samples", path)
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        self.assertEqual(module.PRODUCTION_NOZZLE_MM, 1.0)
-        self.assertEqual(module.PRODUCTION_LINE_WIDTH_MM, 1.0)
-        self.assertEqual(module.PODO_NOZZLE_MM, 1.2)
-        reason = module.production_body_block()
-        self.assertIn("not 0.6 mm", reason)
-        self.assertIn("1.2 mm", reason)
-        self.assertEqual(module.main(), 3)
+        from server.printers.line_width import WIDTH_KEYS, apply_line_width, load_overlay
+
+        common = json.loads(
+            (REPO / "resources/profiles/IdeaFormer/process/fdm_process_apex_insole_common.json").read_text()
+        )
+        machine = json.loads(
+            (REPO / "resources/profiles/IdeaFormer/machine/Vertex Apex V2 1.0 nozzle.json").read_text()
+        )
+        light = json.loads((REPO / "resources/profiles/IdeaFormer/filament/ApexLight.json").read_text())
+        for key in WIDTH_KEYS:
+            self.assertEqual(common[key], "1.0")
+        self.assertEqual(machine["nozzle_diameter"], ["1.0"])
+        self.assertEqual(light["filament_flow_ratio"], ["0.72"])
+
+        core = load_overlay("apex_core")
+        apex_light = load_overlay("apex_light")
+        self.assertFalse(core["foaming"])
+        self.assertTrue(apex_light["foaming"])
+        self.assertFalse(core["leader"])
+        self.assertFalse(apex_light["leader"])
+        self.assertEqual(apex_light["filament_flow_ratio_kept"], "0.72")
+        for key in WIDTH_KEYS:
+            self.assertEqual(core["line_widths_mm"][key], "1.2")
+            self.assertEqual(apex_light["line_widths_mm"][key], "1.2")
+
+        process = dict(common)
+        process["filament_flow_ratio"] = "1.03"
+        process["layer_height"] = "0.46"
+        process["wall_loops"] = "2"
+        process["sparse_infill_pattern"] = "gyroid"
+        process["sparse_infill_density"] = "20%"
+        written = apply_line_width(process, "apex_core")
+        self.assertEqual(written, list(WIDTH_KEYS))
+        for key in WIDTH_KEYS:
+            self.assertEqual(process[key], "1.2")
+        self.assertEqual(process["filament_flow_ratio"], "1.03")
+        self.assertEqual(process["layer_height"], "0.46")
+        self.assertEqual(process["wall_loops"], "2")
+        self.assertEqual(process["sparse_infill_pattern"], "gyroid")
+        self.assertEqual(process["sparse_infill_density"], "20%")
+        self.assertNotIn("nozzle_diameter", process)
+
+        nozzle = {"nozzle_diameter": ["1.0"], "retraction_length": ["0"]}
+        self.assertEqual(apply_line_width(nozzle, "apex_light"), ["nozzle_diameter"])
+        self.assertEqual(nozzle["nozzle_diameter"], ["1.2"])
+        self.assertEqual(nozzle["retraction_length"], ["0"])
+        self.assertNotIn("line_width", nozzle)
+
+        filament = {"filament_flow_ratio": ["0.72"], "nozzle_temperature": ["260"]}
+        self.assertEqual(apply_line_width(filament, "apex_light"), [])
+        self.assertEqual(filament["filament_flow_ratio"], ["0.72"])
+
+
+class ReviewFileTest(unittest.TestCase):
 
     def test_nozzle_math_keeps_the_two_materials_apart(self):
         self.assertAlmostEqual(scaled_line_width_mm(1.0), 1.2)

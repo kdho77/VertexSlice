@@ -1,0 +1,146 @@
+"""PodoPrinter 1.2 mm nozzle and line widths.
+
+Production Apex profiles stay at 1.0 mm. This overlay is applied to the
+flattened machine and process JSON the production chain is about to hand to
+orca-slicer, and only when the printer is PodoPrinter SOLE. Flow ratios, layer
+height, speeds, temperatures, retraction, wall count, gyroid, and infill
+density are not written. Filament foaming keys are not written. The model path
+is not changed, so no leader block is added. Extrusion volume is the slicer's.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+PROFILE_DIR = Path(__file__).resolve().parent / "profiles"
+WRAPPER = Path(__file__).resolve().parent / "orca_width_wrapper.py"
+
+WIDTH_KEYS = (
+    "line_width",
+    "initial_layer_line_width",
+    "outer_wall_line_width",
+    "inner_wall_line_width",
+    "sparse_infill_line_width",
+    "internal_solid_infill_line_width",
+    "top_surface_line_width",
+)
+
+_ENV_KEYS = ("ORCA_SLICER_BIN", "PODO_REAL_ORCA", "PODO_MATERIAL", "PODO_LINE_WIDTH_MM")
+
+
+def overlay_path(material: str) -> Path:
+    if material == "apex_core":
+        return PROFILE_DIR / "podoprinter_apex_core.json"
+    if material == "apex_light":
+        return PROFILE_DIR / "podoprinter_apex_light.json"
+    raise ValueError(f"PodoPrinter has no process profile for {material}")
+
+
+def load_overlay(material: str) -> dict:
+    data = json.loads(overlay_path(material).read_text(encoding="utf-8"))
+    if data.get("material") != material:
+        raise ValueError(f"{overlay_path(material).name} is not the {material} profile")
+    if str(data.get("nozzle_diameter")) != "1.2":
+        raise ValueError("PodoPrinter nozzle_diameter must be 1.2")
+    widths = data.get("line_widths_mm") or {}
+    for key in WIDTH_KEYS:
+        if str(widths.get(key)) != "1.2":
+            raise ValueError(f"{material} {key} must be 1.2")
+    if material == "apex_core" and data.get("foaming"):
+        raise ValueError("ApexCore must not take foaming parameters")
+    if material == "apex_light" and not data.get("foaming"):
+        raise ValueError("ApexLight keeps its foaming settings")
+    if data.get("leader"):
+        raise ValueError("PodoPrinter profiles must not add a leader")
+    return data
+
+
+def _assign(data: dict, key: str, value: str) -> None:
+    current = data.get(key)
+    data[key] = [value] if isinstance(current, list) else value
+
+
+def apply_line_width(data: dict, material: str) -> list[str]:
+    """Patch one flattened machine or process dict. Returns the keys written.
+
+    A machine dict has ``nozzle_diameter`` and no line widths. A process dict
+    has line widths and no nozzle. Filament flow and every other key stay.
+    """
+    spec = load_overlay(material)
+    changed: list[str] = []
+    if "nozzle_diameter" in data:
+        _assign(data, "nozzle_diameter", str(spec["nozzle_diameter"]))
+        changed.append("nozzle_diameter")
+    if "line_width" in data or "outer_wall_line_width" in data:
+        for key in WIDTH_KEYS:
+            _assign(data, key, str(spec["line_widths_mm"][key]))
+            changed.append(key)
+    return changed
+
+
+def apply_line_width_file(path: Path, material: str) -> list[str]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    changed = apply_line_width(data, material)
+    if changed:
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return changed
+
+
+def _is_wrapper(path: Path) -> bool:
+    return path.name == WRAPPER.name
+
+
+def find_real_orca() -> str | None:
+    """The orca-slicer binary, never this repo's width wrapper."""
+    candidates: list[Path] = []
+    for key in ("PODO_REAL_ORCA", "ORCA_SLICER_BIN"):
+        raw = os.environ.get(key, "").strip()
+        if raw:
+            candidates.append(Path(raw))
+    repo = Path(__file__).resolve().parents[2]
+    candidates.extend(
+        [
+            Path("/app/bin/orca-slicer"),
+            repo / "build" / "src" / "Release" / "orca-slicer",
+            repo / "build" / "src" / "Debug" / "orca-slicer",
+            repo / "build" / "src" / "orca-slicer",
+        ]
+    )
+    for path in candidates:
+        if not path.is_file() or _is_wrapper(path):
+            continue
+        try:
+            if path.stat().st_size < 500_000:
+                continue
+        except OSError:
+            continue
+        return str(path)
+    return None
+
+
+def install_podo_slicer_env(material: str) -> dict[str, str | None] | None:
+    """Point the production chain at the width wrapper. No binary means no change.
+
+    The Apex V2 path does not call this. Restoring the returned mapping puts
+    the process environment back, so a later Apex slice in the same process
+    still uses the real binary.
+    """
+    load_overlay(material)
+    real = find_real_orca()
+    if real is None:
+        return None
+    saved = {key: os.environ.get(key) for key in _ENV_KEYS}
+    os.environ["PODO_REAL_ORCA"] = real
+    os.environ["ORCA_SLICER_BIN"] = str(WRAPPER)
+    os.environ["PODO_MATERIAL"] = material
+    os.environ["PODO_LINE_WIDTH_MM"] = "1.2"
+    return saved
+
+
+def restore_slicer_env(saved: dict[str, str | None]) -> None:
+    for key, value in saved.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value

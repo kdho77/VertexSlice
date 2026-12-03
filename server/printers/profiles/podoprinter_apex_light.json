@@ -1,0 +1,31 @@
+{
+  "material": "apex_light",
+  "display_name": "PodoPrinter ApexLight",
+  "derived_from": "Production ApexLight chain (h_curaE golden env, finalize, forefoot fill) and resources/profiles/IdeaFormer process line widths of 1.0 mm. Filament flow 0.72 stays on ApexLight.json.",
+  "nozzle_diameter": "1.2",
+  "line_widths_mm": {
+    "line_width": "1.2",
+    "initial_layer_line_width": "1.2",
+    "outer_wall_line_width": "1.2",
+    "inner_wall_line_width": "1.2",
+    "sparse_infill_line_width": "1.2",
+    "internal_solid_infill_line_width": "1.2",
+    "top_surface_line_width": "1.2"
+  },
+  "foaming": true,
+  "filament_flow_ratio_kept": "0.72",
+  "kept_from_production": [
+    "layer_height",
+    "speeds",
+    "temperatures",
+    "flow ratios",
+    "filament_flow_ratio",
+    "retraction",
+    "wall_loops",
+    "sparse_infill_pattern",
+    "sparse_infill_density",
+    "fan ramp"
+  ],
+  "leader": false,
+  "note": "Foaming stays the production ApexLight filament (flow 0.72, nozzle 260 C, belt 0 C). The slicer computes extrusion from the 1.2 mm widths. E is not scaled by hand. The input STL is sliced as-is; no leader block is added."
+}

@@ -18,6 +18,7 @@ from server import build_info
 from server.job_store import StoredJob, job_store_from_env
 from server.jobs import DEFAULT_RETENTION_S, PreparedSlice, SliceJobQueue
 from server.printers.dialect import adapt_podoprinter_gcode, measure_belt_length_mm
+from server.printers.line_width import install_podo_slicer_env, restore_slicer_env
 from server.printers.registry import (
     APEX_V2_ID,
     PRINTER_OVERRIDE_KEY,
@@ -237,16 +238,25 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                 )
             except PrinterLimitError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-        gcode_path, stats = slice_stl(
-            dest,
-            prepared.profile,
-            work_dir=tmpdir / "out",
-            timeout_s=prepared.timeout_s,
-            process_overrides=overrides,
-            belt_insole_place=prepared.belt_insole_place,
-            print_direction=overrides.get("print_direction"),
-            material=prepared.material_id,
-        )
+        saved_slicer_env = None
+        if printer.printer_id != APEX_V2_ID:
+            # 1.2 mm nozzle and line widths, only for this printer. Apex V2
+            # keeps calling slice_stl with the production 1.0 mm profiles.
+            saved_slicer_env = install_podo_slicer_env(prepared.material_id)
+        try:
+            gcode_path, stats = slice_stl(
+                dest,
+                prepared.profile,
+                work_dir=tmpdir / "out",
+                timeout_s=prepared.timeout_s,
+                process_overrides=overrides,
+                belt_insole_place=prepared.belt_insole_place,
+                print_direction=overrides.get("print_direction"),
+                material=prepared.material_id,
+            )
+        finally:
+            if saved_slicer_env is not None:
+                restore_slicer_env(saved_slicer_env)
         gcode_text = gcode_path.read_text(encoding="utf-8", errors="replace")
         region_report = None
         if is_3mf_file(dest, filename=prepared.filename):

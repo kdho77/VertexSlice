@@ -1,0 +1,28 @@
+{
+  "material": "apex_core",
+  "display_name": "PodoPrinter ApexCore",
+  "derived_from": "Production ApexCore 95A chain (slice_apexcore_g2b prepare, match, pullback, topfix) and resources/profiles/IdeaFormer process line widths of 1.0 mm.",
+  "nozzle_diameter": "1.2",
+  "line_widths_mm": {
+    "line_width": "1.2",
+    "initial_layer_line_width": "1.2",
+    "outer_wall_line_width": "1.2",
+    "inner_wall_line_width": "1.2",
+    "sparse_infill_line_width": "1.2",
+    "internal_solid_infill_line_width": "1.2",
+    "top_surface_line_width": "1.2"
+  },
+  "foaming": false,
+  "kept_from_production": [
+    "layer_height",
+    "speeds",
+    "temperatures",
+    "flow ratios",
+    "retraction",
+    "wall_loops",
+    "sparse_infill_pattern",
+    "sparse_infill_density"
+  ],
+  "leader": false,
+  "note": "The slicer computes extrusion from these widths. E is not scaled by hand. ApexCore does not receive ApexLight foaming parameters. The input STL is sliced as-is; no leader block is added."
+}
