@@ -181,6 +181,19 @@ class DialectTest(unittest.TestCase):
         self.assertIn("homeall.g", text)
         self.assertIn("bed.g", text)
 
+    def test_preamble_part_fan_survives_the_dropped_start(self):
+        raw = _engine_gcode().replace(
+            ";LAYER_CHANGE",
+            "M106 S127\nM106 P1 S63\nM106 P3 S255\n;LAYER_CHANGE",
+            1,
+        )
+        text = _adapt(raw)
+        before_layer = text.split(";LAYER_CHANGE", 1)[0]
+        self.assertIn("M106 P0 S127", before_layer)
+        self.assertNotIn("M106 P1", before_layer)
+        self.assertNotIn("M106 P3", before_layer)
+        self.assertLess(before_layer.index("G32"), before_layer.index("M106 P0 S127"))
+
     def test_apexlight_temp_is_the_baseline_260(self):
         self.assertEqual(NOZZLE_C, 260)
         text = _adapt(_engine_gcode(), nozzle=NOZZLE_C, belt=0, name="ApexLight")

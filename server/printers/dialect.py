@@ -366,6 +366,42 @@ def _fan_line(code: str, fan: int) -> str:
     return f"M106 P{fan} S{speed}"
 
 
+def preamble_part_fan(text: str) -> list[str]:
+    """Part-fan commands the engine emitted before the first layer.
+
+    Those lines sit in the dropped start block. Without them the file stays
+    at the start's ``M106 P0 S0`` and the material fan never comes on. Aux
+    fan (P1) is used only when the preamble has no part-fan command. Fan 3
+    stays with the factory light macro.
+    """
+    lines = text.splitlines()
+    first_layer = next((i for i, line in enumerate(lines) if line.strip().startswith(";LAYER_CHANGE")), None)
+    if first_layer is None:
+        return []
+    part: list[str] = []
+    aux: list[str] = []
+    for line in lines[:first_layer]:
+        code = _code(line).strip()
+        if not code:
+            continue
+        cmd = _norm(_command(code))
+        if cmd == "M107":
+            part.append("M106 P0 S0")
+            continue
+        if cmd != "M106":
+            continue
+        words = _words(code)
+        index = int(float(words["P"])) if "P" in words else 0
+        if index == 3:
+            continue
+        rendered = _fan_line(code, 0)
+        if index == 0:
+            part.append(rendered)
+        elif index == 1:
+            aux.append(rendered)
+    return part or aux
+
+
 def _feed_for_extrusion(
     path_mm: float | None,
     de: float,
@@ -693,6 +729,9 @@ def adapt_podoprinter_gcode(
     chunks.append(_banner(printer, material_name, nozzle_c, belt_c, summary))
     chunks.append("; EXECUTABLE_BLOCK_START\n")
     chunks.append(render_start(printer, nozzle_c, belt_c))
+    fans = preamble_part_fan(text)
+    if fans:
+        chunks.append("\n".join(fans) + "\n")
     chunks.append("\n".join(body_lines).rstrip() + "\n")
     chunks.append(render_end(printer, park, advance))
     chunks.append("; EXECUTABLE_BLOCK_END\n")

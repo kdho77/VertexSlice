@@ -22,7 +22,6 @@ from server.jobs import PreparedSlice  # noqa: E402
 from server.printers.extrusion_report import report_gcode  # noqa: E402
 from server.printers.line_width import WIDTH_KEYS, find_real_orca, load_overlay  # noqa: E402
 from server.printers.registry import PODOPRINTER_SOLE_ID, PRINTER_OVERRIDE_KEY  # noqa: E402
-from server.printers.validate_output import validate_podoprinter_gcode  # noqa: E402
 from server.profile_registry import get_profile  # noqa: E402
 
 FIXTURE = REPO / "validation/test_models/orthocad_sample_top_insole.stl"
@@ -39,6 +38,53 @@ PRODUCTION_E_PER_MM = {
     "apex_core": {"Outer wall": 0.1859, "Sparse infill": 0.1796},
     "apex_light": {"Outer wall": 0.1919, "Inner wall": 0.1787, "Sparse infill": 0.2054},
 }
+MATERIAL_TEMPS = {"apex_core": (225.0, 0.0), "apex_light": (260.0, 0.0)}
+
+
+def _require_printable(material: str, gcode: str, measured: dict) -> None:
+    """Bounds, one G32, material temperatures, part fan, and a real infill body."""
+    nozzle, belt = MATERIAL_TEMPS[material]
+    problems = []
+    if measured["g32"] != 1:
+        problems.append(f"G32 count {measured['g32']}")
+    if measured["g28"]:
+        problems.append("G28 is present")
+    if measured["forbidden"]:
+        problems.append(f"forbidden {measured['forbidden']}")
+    # Comments name M567 to say it is absent. Only executable words count,
+    # and report_gcode already collected those in ``forbidden``.
+    if len(measured["objects"]) != 1:
+        problems.append(f"objects {measured['objects']}")
+    if measured["layers"] < 10:
+        problems.append(f"only {measured['layers']} layers")
+    wall = (measured["features"].get("Outer wall") or {}).get("e_mm") or 0
+    infill = (measured["features"].get("Sparse infill") or {}).get("e_mm") or 0
+    if wall <= 0 or infill <= 0:
+        problems.append("outline-only: missing wall or gyroid extrusion")
+    center = measured["x_center"]
+    if center is None or abs(center - 75.0) > 0.05:
+        problems.append(f"X center {center}")
+    if measured["x_min"] is None or measured["x_min"] < -0.05 or measured["x_max"] > 150.05:
+        problems.append(f"X {measured['x_min']}..{measured['x_max']}")
+    if measured["y_min"] is None or measured["y_min"] < -2.05 or measured["y_max"] > 100.05:
+        problems.append(f"Y {measured['y_min']}..{measured['y_max']}")
+    if nozzle not in measured["temps"].get("M109", []):
+        problems.append(f"nozzle temps {measured['temps'].get('M109')}")
+    if belt not in measured["temps"].get("M190", []):
+        problems.append(f"belt temps {measured['temps'].get('M190')}")
+    if not any(line.startswith("M106 P0 ") for line in measured["fans"]):
+        problems.append(f"fans {measured['fans']}")
+    fan_on = False
+    for line in measured["fans"]:
+        for word in line.split():
+            if word.startswith("S") and word[1:].replace(".", "", 1).isdigit() and float(word[1:]) > 0:
+                fan_on = True
+    if not fan_on:
+        problems.append(f"part fan never turns on: {measured['fans']}")
+    if "1.20mm" not in gcode and "1.2mm" not in gcode:
+        problems.append("slicer header does not record 1.2 mm extrusion width")
+    if problems:
+        raise SystemExit(f"{material} is not a printable PodoPrinter file: " + "; ".join(problems))
 
 
 def main() -> int:
@@ -58,7 +104,8 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     model = FIXTURE.read_bytes()
     summaries = {}
-    for material in MATERIALS:
+    selected = sys.argv[1:] or list(MATERIALS)
+    for material in selected:
         profile = get_profile("apex-v2-insole-95a", material=material)
         if profile is None:
             raise SystemExit(f"missing profile for {material}")
@@ -80,15 +127,14 @@ def main() -> int:
         gcode, headers = run_prepared_slice(prepared)
         dest = OUT_DIR / NAMES[material]
         dest.write_text(gcode, encoding="utf-8")
-        machine = validate_podoprinter_gcode(gcode)
         measured = report_gcode(gcode)
+        _require_printable(material, gcode, measured)
         ratios = {}
         for feature, production in PRODUCTION_E_PER_MM[material].items():
             got = (measured["features"].get(feature) or {}).get("e_per_mm")
             ratios[feature] = None if not got else round(got / production, 3)
         summaries[dest.name] = {
             "headers": headers,
-            "machine": machine,
             "measured": measured,
             "e_per_mm_ratio_vs_production_1_0": ratios,
         }

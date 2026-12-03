@@ -173,9 +173,9 @@ Factory drives, recorded and not emitted: E0 drv 0.3 printhead, E1 drv 0.5 left 
 
 ## Nozzle math
 
-Apex line width on the 1.0 mm nozzle is 1.0 mm. This nozzle is 1.2 mm, so the outer wall width is `1.0 * (1.2 / 1.0) = 1.2` mm. Layer height is not scaled. ApexLight flow stays 0.72 and its infill stays 1.0 mm; the 2.0 mm factory infill guess is not applied. ApexCore does not receive the foaming flow.
+Apex line width on the 1.0 mm nozzle is 1.0 mm. This nozzle is 1.2 mm, so every line width, including infill, is 1.2 mm. Layer height is not scaled. ApexLight flow stays 0.72. The 2.0 mm factory infill guess is not applied. ApexCore does not receive the foaming flow.
 
-Filament area is `pi * (1.75 / 2)^2`. Validated E/mm already includes each material's flow, so the new E/mm is the validated value times 1.2:
+Filament area is `pi * (1.75 / 2)^2`. The table is the earlier volumetric estimate (ApexCore at layer 0.42 mm, E taken as the Cura value times 1.2). The test files are a real slice. The production chain uses layer height 0.46 mm for both materials, and the slicer computes E. Measured outer E/mm is 0.23037 for ApexCore and 0.23148 for ApexLight.
 
 | | ApexCore | ApexLight |
 | --- | --- | --- |
@@ -188,13 +188,13 @@ Filament area is `pi * (1.75 / 2)^2`. Validated E/mm already includes each mater
 
 Machine coordinates of a placed point: `X = model X`, `Y = model Z / sin(45°)`, `Z = model Y`. Within a station Z is constant. The next station increases Z by the belt step.
 
-## Production body stop
+## 1.2 mm reslice
 
-The production Apex V2 nozzle is **1.0 mm**, not 0.6 mm. `Vertex Apex V2 1.0 nozzle.json` sets `nozzle_diameter` to `1.0`. `fdm_process_apex_insole_common.json` sets outer, inner, infill, solid, top, and initial line width to **1.0 mm**. ApexLight `LINE_WIDTH_MM` is 1.0. Filament diameter is already 1.75 mm. The ApexCore lock sets layer height 0.46 mm and does not override line width, so the 1.0 mm widths remain. The only "0.6" in the ApexLight notes is a gap-void comment (`0.6-3 mm`), not a nozzle.
+The production Apex V2 nozzle is **1.0 mm**. `Vertex Apex V2 1.0 nozzle.json` and `fdm_process_apex_insole_common.json` stay at 1.0 mm line widths. Those files are in the Apex V2 golden list and are not edited.
 
-PodoPrinter SOLE is a confirmed **1.2 mm** nozzle. A production slice bakes centerline spacing and E for a 1.0 mm bead (`e = flow × 1.0 × height / filament_area`). A 1.2 mm orifice cannot reuse that body: the paths are 0.2 mm too close, and the filament is 1.0/1.2 of a 1.2 mm bead. The dialect is allowed to change X centering, start/end, fan index, and absolute-to-relative E. None of those recompute spacing or volume.
+PodoPrinter SOLE is a confirmed **1.2 mm** nozzle. `server/printers/profiles/podoprinter_apex_core.json` and `podoprinter_apex_light.json` set the nozzle and every line width (default, initial, outer, inner, infill, solid, top) to 1.2 mm. The width wrapper applies that overlay to the flattened settings the production chain is about to hand to orca-slicer, and only when the printer is PodoPrinter. Flow ratios, layer height, speeds, temperatures, retraction, wall count, gyroid, and the 26% medium infill density stay on the production chain. The slicer computes E. ApexLight keeps filament flow 0.72. ApexCore does not receive foaming parameters. No leader block is added; the file is the placed input STL.
 
-A correct file needs a Podo-only reslice at 1.2 mm line width (1.0 × 1.2/1.0) for every width the production profile sets to 1.0, with layer height, flow, walls, gyroid, retraction, and temperatures left on the material. The ApexCore lock must keep the Apex V2 path at 1.0 mm. Editing the shared widths would fail the golden match to `97f117af`. No replacement toolpath was written. `scripts/emit_podoprinter_samples.py` exits 3 and writes nothing while the widths stay below the nozzle.
+`scripts/emit_podoprinter_samples.py` runs that path on `validation/test_models/orthocad_sample_top_insole.stl`, one insole per file.
 
 ## Review files
 
@@ -240,29 +240,52 @@ Out of scope for this change. Required before a print:
 7. Run the factory runout, pause, and resume path only after the switch macros preserve the active material temperatures.
 8. An oversize insole must fail in the API with `Geometry is not scaled.`
 
+## Test files
+
+`experiments/podoprinter/test-output/` holds one production-chain slice of `orthocad_sample_top_insole.stl` per material. The belt prep names the mesh `model_belt270.stl`. That is the placed insole, not a second object and not a leader. The older outline-only files under `experiments/podoprinter/` are unchanged and are still not a test print.
+
+| | ApexCore | ApexLight |
+| --- | --- | --- |
+| file | `PodoPrinter_ApexCore_test.gcode` | `PodoPrinter_ApexLight_test.gcode` |
+| sha256 | `a81976b2622dcc629e8f290f64a298f05944878e668454527a4e76dfcaba0184` | `f52aa9661ae4ec021d8cbb02de27bae84b5af040e55dec0c83ad339d31a1f5ab` |
+| layers | 439 | 439 |
+| X | 29.395–120.605 mm, center 75.000 | 29.385–120.615 mm, center 75.000 |
+| Y | 0–39.437 mm | 0–39.432 mm |
+| belt angle | 45° | 45° |
+| temps | nozzle 225 °C, belt 0 °C | nozzle 260 °C, belt 0 °C |
+| part fan | `M106 P0 S127` (50%) after G32 | ramp on P0 to S89.2 (35%) |
+| outer E/mm | 0.23037 (1.24× Cura 0.1859) | 0.23148 (1.21× Cura 0.1919) |
+| infill E/mm | 0.24045 | 0.25034 (1.22× Cura 0.2054) |
+| infill / wall filament | 4458 mm / 26026 mm | 3563 mm / 25844 mm |
+| filament | 30497 mm, 88.76 g at 1.21 g/cc | 29409 mm, 85.59 g at 1.21 g/cc |
+
+Wall filament is outer plus inner. Both files have gyroid sparse infill, so they are not outline-only. E was not scaled by hand. ApexLight's ratios sit on 1.2 because its production E/mm targets are the Cura numbers. ApexCore's chain is calibrated near 0.18 E/mm at 1.0 mm width, so its outer 0.230 is about 1.2× that chain, and 1.24× the older Cura 0.1859 figure.
+
 ## Handoff
 
 Done:
 
-- Apex V2 sources match `97f117af1c48e94cf9403e0ee113abe0391ceed0` (golden test).
-- PodoPrinter SOLE stays internal. A tenant key is HTTP 403 (`tests.test_podoprinter_sole.AccessTest.test_api_rejects_tenants_and_hides_the_printer`).
-- Confirmed 45° / 1.2 mm / 1.75 mm / 150 mm are in the profile and the loader rejects other values.
-- Start calls `G32` once, does not emit `G28`, and sets `G92 Z0` before the first move.
-- `bed.g` and `homeall.g` are committed verbatim and are not emitted.
-- Production-body replacement of the outline files was stopped. The emitter exits 3 and writes nothing.
+- Apex V2 sources match `97f117af1c48e94cf9403e0ee113abe0391ceed0` (golden test). Shared nozzle and line widths stay 1.0 mm.
+- PodoPrinter SOLE stays internal. A tenant key is HTTP 403.
+- Process profiles set nozzle and every line width to 1.2 mm. The production chain slices the insole, then the dialect emits G32 once, no G28, temperatures again, and G92 Z0.
+- ApexLight keeps flow 0.72 and its fan ramp. ApexCore has no foaming parameters. The slicer header records 1.20 mm widths.
+- The part fan from the engine preamble is emitted on Fan 0 after G32. ApexCore is S127. ApexLight ramps to S89.2.
+- Test files are under `experiments/podoprinter/test-output/`.
 
 Open:
 
-- A Podo-only reslice at 1.2 mm line width, with the Apex V2 path left at 1.0 mm, then a body diff against the production file. This environment has no `orca-slicer`, and the current production body cannot be reused anyway.
+- A physical print. Nothing was sent to the Duet.
+- Filament-switch macros that the proposal says hardcode 270 °C. They are not in the verbatim drop (`bed.g` and `homeall.g` set no heater).
 - The outline files `79c36ce2` and `9bca43da` are still on the branch. They are not a test print.
-- Filament-switch macros that may still hardcode 270 °C. They were not in the verbatim drop, so switching is not approved.
-- Any print on the machine.
+- Hardness here is the production chain's medium 26% gyroid. The 95a API id would ask for Soft 20% if the HTTP handler filled that override. This slice did not.
 
 Decisions:
 
-- Stopped rather than invent a toolpath. Production nozzle 1.0 mm and line width 1.0 mm cannot be mapped onto the 1.2 mm nozzle by start/end and centering alone.
-- The 45° engine transform matches the confirmed angle, so belt math is not the blocker. Filament 1.75 mm is already the production diameter, so filament area is not the blocker.
-- `M107` is not emitted. Part-fan off is `M106 P0 S0`, so Fan 3 stays with `homeall.g`.
+- Kendon, 3 Dec 2026: the PodoPrinter nozzle is 1.2 mm, so line widths are 1.2 mm. Do not reuse the 1.0 mm production toolpath.
+- Do not edit the Apex V2 profiles. The overlay is applied only on the PodoPrinter path.
+- Do not hand-scale E. The slicer computes it from the new width and the production flow ratios.
+- Do not add a leader. Slice the input STL only.
+- `M107` is not emitted. Part-fan off is `M106 P0 S0`. Fan 3 stays with `homeall.g`.
 - Draft PR #67 stays a draft. Nothing was merged, deployed, or sent to a printer.
 
-Untested on hardware: a print, `G32` on the Duet, Fan 0 wiring, factory motion limits in `config.g`, filament switching, and any production slice of this insole.
+Untested on hardware: a print, `G32` on the Duet, whether Fan 0 is the part fan, factory motion limits in `config.g`, and filament switching.

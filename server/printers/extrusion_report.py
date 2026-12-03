@@ -51,7 +51,9 @@ def report_gcode(text: str, *, density_g_per_cc: float = APEXCORE_DENSITY_G_PER_
 
     for raw in text.splitlines():
         if raw.startswith("; printing object "):
-            objects.append(raw.split("; printing object ", 1)[1].split(" id:", 1)[0].strip())
+            name = raw.split()[3]
+            if name not in objects:
+                objects.append(name)
         if raw.startswith(";LAYER_CHANGE"):
             layers += 1
         if raw.startswith(";TYPE:"):
