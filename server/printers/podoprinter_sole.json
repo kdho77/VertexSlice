@@ -23,21 +23,26 @@
     "factory_pressure_advance_s": 0.02,
     "position_tolerance_mm": 0.05
   },
-  "unverified": {
+  "confirmed": {
     "belt_angle_deg": {
-      "value": null,
-      "verified": false,
-      "note": "Not measured. The Apex belt angle is not copied into this profile and is not applied as this machine's angle."
+      "value": 45,
+      "verified": true,
+      "note": "Kendon 2026-12-03. Matches the engine belt angle, so the file does not apply a second transform."
     },
     "nozzle_diameter_mm": {
-      "value": null,
-      "verified": false,
-      "note": "Not measured. ApexCore and ApexLight line widths stay on the material profile."
+      "value": 1.2,
+      "verified": true,
+      "note": "Kendon 2026-12-03. Apex profiles were validated on a 1.0 mm nozzle."
     },
     "filament_diameter_mm": {
-      "value": null,
-      "verified": false,
-      "note": "Not measured. Extrusion volume uses the material profile's validated filament diameter."
+      "value": 1.75,
+      "verified": true,
+      "note": "Kendon 2026-12-03."
+    },
+    "belt_width_mm": {
+      "value": 150,
+      "verified": true,
+      "note": "Kendon 2026-12-03. Print center is X75."
     }
   },
   "materials": ["apex_core", "apex_light"],
@@ -48,10 +53,11 @@
     "note": "A set width recomputes spacing and extrusion volume. The ApexLight baseline does not set one."
   },
   "start_gcode": {
-    "belt_prep_mm": 20,
-    "belt_prep_feed_mm_min": 800,
-    "belt_settle_mm": 5,
-    "belt_settle_feed_mm_min": 500
+    "call": "G32",
+    "emit_g28": false,
+    "origin_after_g32": "G92 Z0",
+    "lights_fan": 3,
+    "note": "bed.g runs G28, probes, sets Y to axis min, then G1 Y10 and G1 Z10. This file does not emit G28 or a second belt hop."
   },
   "end_gcode": {
     "retract_mm": 1.0,

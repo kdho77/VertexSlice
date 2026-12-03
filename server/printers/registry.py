@@ -77,6 +77,8 @@ class PrinterProfile:
     nozzle_diameter_verified: bool = False
     filament_diameter_mm: float | None = None
     filament_diameter_verified: bool = False
+    belt_width_mm: float | None = None
+    lights_fan: int = 3
     materials: tuple[str, ...] | None = None
     retract_mm: float = 0.0
     park_y_mm: float = 0.0
@@ -118,17 +120,24 @@ class PrinterProfile:
             )
 
 
-def _unverified(block: dict, name: str) -> tuple[float | None, bool]:
+# Kendon, 2026-12-03. The loader refuses any other value.
+_CONFIRMED = {
+    "belt_angle_deg": 45.0,
+    "nozzle_diameter_mm": 1.2,
+    "filament_diameter_mm": 1.75,
+    "belt_width_mm": 150.0,
+}
+
+
+def _confirmed(block: dict, name: str) -> float:
     entry = block[name]
-    if not isinstance(entry, dict) or "value" not in entry or "verified" not in entry:
-        raise ValueError(f"unverified.{name} needs value and verified")
-    verified = bool(entry["verified"])
-    value = entry["value"]
-    if verified or value is not None:
-        raise ValueError(
-            f"{name} is unverified on PodoPrinter SOLE and must stay null until it is measured"
-        )
-    return None, False
+    if not isinstance(entry, dict) or entry.get("verified") is not True:
+        raise ValueError(f"confirmed.{name} must be verified")
+    value = float(entry["value"])
+    expected = _CONFIRMED[name]
+    if abs(value - expected) > 1e-9:
+        raise ValueError(f"confirmed.{name} must be {expected:g}, got {value:g}")
+    return value
 
 
 def _load_podo(path: Path = _PROFILE_PATH) -> PrinterProfile:
@@ -151,12 +160,21 @@ def _load_podo(path: Path = _PROFILE_PATH) -> PrinterProfile:
     infill = data["infill_line_width"]
     if infill.get("applied") or infill.get("baseline_mm") is not None:
         raise ValueError("PodoPrinter infill line width baseline is unset")
-    unverified = data["unverified"]
-    belt_angle, belt_ok = _unverified(unverified, "belt_angle_deg")
-    nozzle_d, nozzle_ok = _unverified(unverified, "nozzle_diameter_mm")
-    filament_d, filament_ok = _unverified(unverified, "filament_diameter_mm")
+    confirmed = data["confirmed"]
+    belt_angle = _confirmed(confirmed, "belt_angle_deg")
+    nozzle_d = _confirmed(confirmed, "nozzle_diameter_mm")
+    filament_d = _confirmed(confirmed, "filament_diameter_mm")
+    belt_width = _confirmed(confirmed, "belt_width_mm")
     start = data["start_gcode"]
     end = data["end_gcode"]
+    if abs((float(axes["x"]["max"]) - float(axes["x"]["min"])) - belt_width) > 1e-6:
+        raise ValueError("belt width must equal the X travel")
+    if abs(float(axes["x"]["center"]) - 75.0) > 1e-6:
+        raise ValueError("print center is X75")
+    if start.get("emit_g28") or start.get("call") != "G32":
+        raise ValueError("PodoPrinter SOLE start calls G32 and does not emit G28")
+    if int(start.get("lights_fan", 3)) != 3:
+        raise ValueError("Fan 3 is the factory light")
     return PrinterProfile(
         printer_id=str(data["id"]),
         display_name=str(data["display_name"]),
@@ -186,11 +204,13 @@ def _load_podo(path: Path = _PROFILE_PATH) -> PrinterProfile:
         factory_pressure_advance_s=float(limits["factory_pressure_advance_s"]),
         position_tolerance_mm=float(limits["position_tolerance_mm"]),
         belt_angle_deg=belt_angle,
-        belt_angle_verified=belt_ok,
+        belt_angle_verified=True,
         nozzle_diameter_mm=nozzle_d,
-        nozzle_diameter_verified=nozzle_ok,
+        nozzle_diameter_verified=True,
         filament_diameter_mm=filament_d,
-        filament_diameter_verified=filament_ok,
+        filament_diameter_verified=True,
+        belt_width_mm=belt_width,
+        lights_fan=3,
         materials=tuple(data["materials"]),
         retract_mm=float(end["retract_mm"]),
         park_y_mm=float(end["park_y_mm"]),
@@ -198,10 +218,10 @@ def _load_podo(path: Path = _PROFILE_PATH) -> PrinterProfile:
         park_feed_mm_min=float(end["park_feed_mm_min"]),
         belt_margin_mm=float(end["belt_margin_mm"]),
         belt_feed_mm_min=float(end["belt_feed_mm_min"]),
-        belt_prep_mm=float(start["belt_prep_mm"]),
-        belt_prep_feed_mm_min=float(start["belt_prep_feed_mm_min"]),
-        belt_settle_mm=float(start["belt_settle_mm"]),
-        belt_settle_feed_mm_min=float(start["belt_settle_feed_mm_min"]),
+        belt_prep_mm=0.0,
+        belt_prep_feed_mm_min=0.0,
+        belt_settle_mm=0.0,
+        belt_settle_feed_mm_min=0.0,
         must_inspect_macros=tuple(data["must_inspect_macros"]),
         emit_mixing=False,
         infill_line_width_mm=None,

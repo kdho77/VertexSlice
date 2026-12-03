@@ -67,9 +67,9 @@ RRF_AUDIT: tuple[dict, ...] = (
     },
     {
         "command": "M107",
-        "units": "fan off",
-        "emitted": True,
-        "note": "Start turns the part fan off before heating. End uses M106 P0 S0.",
+        "units": "fan off. RRF applies this to the part fan, and it is easy to confuse with Fan 3.",
+        "emitted": False,
+        "note": "Part fan off is M106 P0 S0. Fan 3 is the factory light and is never commanded.",
     },
     {
         "command": "M73",
@@ -199,41 +199,37 @@ def _limit(value: float, low: float, high: float, tolerance: float, axis: str, p
 
 
 def render_start(printer: PrinterProfile, nozzle_c: float, belt_c: float) -> str:
-    """Factory queue-start, with material temperatures and M562 omitted.
+    """Heat, run the factory G32, then set the print origin on the pose bed.g leaves.
 
-    G28 (homeall.g) and G32 (bed.g) run before any G1. Material temperatures
-    are sent before calibration and again after G32, because those macros may
-    reheat. G90 and M83 are in force before the first printed move.
+    bed.g calls homeall.g, so this file does not emit G28. bed.g finishes in
+    absolute mode at G92 Y{axis min}, G1 Y10, G1 Z10. G92 Z0 names that belt
+    position as Z0. There is no G1 before the toolpath, so the belt is not
+    rewound and Y is not moved until the first printed coordinate.
     """
     nozzle = _temp(nozzle_c)
     belt = _temp(belt_c)
     macros = ", ".join(printer.must_inspect_macros)
     lines = [
         "; PodoPrinter SOLE start (RepRapFirmware 3.4.5, internal dogfood)",
-        "; MUST-INSPECT: homeall.g (G28) and bed.g (G32) may reheat and override material temperatures.",
+        "; G32 runs bed.g, and bed.g runs homeall.g. This file does not emit G28.",
+        "; After G32: absolute XYZ, Y at 10, Z at 10, X still at the X150 probe.",
+        "; G92 Z0 sets that belt position as the print origin. The next G1 is the toolpath.",
         f"; Material nozzle {nozzle} C and belt {belt} C are sent again after G32.",
-        "; Filament presence stays on the factory trigger macros. This file leaves those sensors alone.",
+        "; Fan 3 is the factory light. This file commands Fan 0 only.",
         "; Heater fault reset stays with the operator.",
         f"; MUST-INSPECT macros: {macros}",
         f"T{printer.tool}",
-        "M107",
+        f"M106 P{printer.part_fan} S0",
         "G90",
         "M83",
         f"M190 S{belt}",
         f"M109 S{nozzle}",
-        "G28",
         "G32",
         f"M190 S{belt}",
         f"M109 S{nozzle}",
-        "G91",
-        f"G92 Z{_fmt(printer.belt_prep_mm)}",
-        f"G1 Z{_fmt(printer.belt_prep_mm)} F{_fmt(printer.belt_prep_feed_mm_min, 0)}",
-        "M400",
-        f"G1 Z{_fmt(printer.belt_settle_mm)} F{_fmt(printer.belt_settle_feed_mm_min, 0)}",
-        "G90",
-        "G92 Z0",
         "G90",
         "M83",
+        "G92 Z0",
         "M220 S100",
     ]
     return "\n".join(lines) + "\n"
@@ -281,8 +277,9 @@ def _banner(printer: PrinterProfile, material_name: str, nozzle_c: float, belt_c
             f"; board: {printer.board}",
             f"; firmware: RepRapFirmware {printer.firmware_version}  DSF {printer.dsf_version}",
             f"; material: {material_name}  nozzle {_temp(nozzle_c)} C  belt {_temp(belt_c)} C",
-            "; unverified and unused by this file: belt_angle_deg, nozzle_diameter_mm, filament_diameter_mm",
-            "; engine belt geometry is kept because this machine's belt angle has not been measured",
+            "; belt angle 45 deg confirmed. The engine transform is the 45 deg transform, with no second shear.",
+            f"; nozzle { _fmt(printer.nozzle_diameter_mm or 0) } mm, filament { _fmt(printer.filament_diameter_mm or 0) } mm",
+            "; Fan 3 is the factory light and is not commanded",
             "; motion limits and pressure advance: factory (M201 M203 M204 M205 M566 M572 are not emitted)",
             f"; X center { _fmt(printer.x_center) } mm from this model's extrusion bounds",
             f"; belt advance { _fmt(stats['belt_advance_mm']) } mm = model belt length { _fmt(stats['belt_length_mm']) } + margin { _fmt(printer.belt_margin_mm) }",
@@ -519,10 +516,22 @@ def _emit_body(lines: list[str], printer: PrinterProfile, delta_x: float, absolu
         if cmd == "M82":
             state.abs_e = True
             continue
+        # bed.g already homes. A second G28 or G32 in the body would redo it.
+        if cmd in {"G28", "G32"}:
+            continue
         if _forbidden(cmd):
             continue
         words = _words(code_stripped)
+        if cmd == "M107":
+            out.append(f"M106 P{printer.part_fan} S0" + ((" " + comment) if comment else ""))
+            continue
         if cmd == "M106":
+            fan_index = int(float(words["P"])) if "P" in words else printer.part_fan
+            if fan_index == printer.lights_fan or fan_index not in {0, 1}:
+                raise PrinterLimitError(
+                    f"{printer.display_name}: Fan {fan_index} is not the part fan. "
+                    "Fan 3 is the factory light."
+                )
             out.append(_fan_line(code_stripped, printer.part_fan) + ((" " + comment) if comment else ""))
             continue
         if cmd == "G92":
@@ -659,10 +668,18 @@ def adapt_podoprinter_gcode(
 ) -> str:
     if printer.emit_motion_overrides or printer.emit_pressure_advance or printer.emit_mixing:
         raise PrinterLimitError(f"{printer.display_name}: profile asked to override factory motion or mixing")
-    if printer.belt_angle_deg is not None or printer.belt_angle_verified:
+    if (
+        not printer.belt_angle_verified
+        or printer.belt_angle_deg is None
+        or abs(printer.belt_angle_deg - 45.0) > 1e-6
+    ):
         raise PrinterLimitError(
-            f"{printer.display_name}: belt angle is unverified and is not applied. Geometry is not scaled."
+            f"{printer.display_name}: belt angle must be the confirmed 45 deg. Geometry is not scaled."
         )
+    if not printer.nozzle_diameter_verified or printer.nozzle_diameter_mm is None:
+        raise PrinterLimitError(f"{printer.display_name}: nozzle diameter is not confirmed")
+    if not printer.filament_diameter_verified or printer.filament_diameter_mm is None:
+        raise PrinterLimitError(f"{printer.display_name}: filament diameter is not confirmed")
     header, body, trailer = _split(text)
     body_lines, summary = adapt_body(body, printer, _preamble_abs_e(text))
     advance = belt_length_mm + printer.belt_margin_mm
@@ -693,8 +710,12 @@ def _assert_clean(text: str, printer: PrinterProfile) -> None:
             continue
         if cmd in _KLIPPER_WORDS or cmd.startswith("SET_") or _norm(cmd).split(".", 1)[0] in _FORBIDDEN_BASES:
             raise PrinterLimitError(f"{printer.display_name}: refused to emit {cmd}")
-        if cmd == "M567":
-            raise PrinterLimitError(f"{printer.display_name}: refused to emit M567")
+        if cmd in {"M567", "G28", "M107", "M562"}:
+            raise PrinterLimitError(f"{printer.display_name}: refused to emit {cmd}")
+        if cmd == "M106":
+            fan_index = _words(_code(line)).get("P")
+            if fan_index is not None and int(float(fan_index)) != printer.part_fan:
+                raise PrinterLimitError(f"{printer.display_name}: refused to command fan {fan_index}")
 
 
 def maybe_adapt(
@@ -725,6 +746,11 @@ def measure_belt_length_mm(stl: Path, print_direction: str, printer: PrinterProf
     The width check uses this printer's X travel. An oversize mesh raises
     PrinterLimitError and is not scaled.
     """
+    import sys
+
+    validation_dir = Path(__file__).resolve().parents[2] / "validation"
+    if str(validation_dir) not in sys.path:
+        sys.path.insert(0, str(validation_dir))
     from validation.stl_preprocess import prepare_orthocad_insole_stl
 
     bed = printer.x_max - printer.x_min
