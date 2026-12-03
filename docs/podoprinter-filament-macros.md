@@ -2,6 +2,8 @@
 
 Docs only. This does not change any file on the printer. The slicer keeps emitting plain single-E moves on T0 and does not emit `M567`, a tool remap, or a mixing ratio.
 
+`docs/podoprinter/factory/bed.g` and `homeall.g` are the verbatim macros from Kendon (2026-12-03). Neither file sets a nozzle or belt temperature, and neither contains `270`. `homeall.g` does command Fan 3 (`M106 P3 T5 S255` and `M106 P3 T50 H1`). The slicer does not emit those lines. Automatic filament switching stays unapproved until `config.g`, `trigger2.g`–`trigger7.g`, `pause.g`, `resume.g`, `filament-error.g`, and the Left/Right filament macros are in hand and the 270 °C / 50–60 °C setpoints in them save and restore the active material temperatures.
+
 ## What the factory system does today
 
 The Duet 3 MB6HC has a dual-spool path:

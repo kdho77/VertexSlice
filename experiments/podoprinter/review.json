@@ -1,0 +1,48 @@
+[
+  {
+    "file": "ApexCore_PodoPrinter_Test_L.gcode",
+    "sha256": "79c36ce2fd636777430b1d7a20632ce1351403d1164454cc0a13828a80aef3ff",
+    "material": "apex_core",
+    "nozzle_c": 225.0,
+    "belt_c": 0.0,
+    "layer_height_mm": 0.42,
+    "belt_step_mm": 0.5939696961966999,
+    "line_width_mm": 1.2,
+    "e_per_mm": 0.22308,
+    "flow_ratio_apexlight": null,
+    "layers": 458,
+    "slice_seconds_estimate": 2325.3,
+    "slice_time": "38m 45s",
+    "belt_length_mm": 273.104,
+    "belt_advance_mm": 293.104,
+    "oriented": {
+      "oriented_x_across_belt_mm": 92.695,
+      "oriented_y_along_belt_mm": 273.104,
+      "oriented_z_mm": 25.24,
+      "x_center_mm": 75.0
+    }
+  },
+  {
+    "file": "ApexLight_PodoPrinter_Test_L.gcode",
+    "sha256": "9bca43daa86b61a3cc9064cff8e25401a75127a589db15bec56728086806797f",
+    "material": "apex_light",
+    "nozzle_c": 260.0,
+    "belt_c": 0.0,
+    "layer_height_mm": 0.46,
+    "belt_step_mm": 0.6505382386916239,
+    "line_width_mm": 1.2,
+    "e_per_mm": 0.23027999999999998,
+    "flow_ratio_apexlight": 0.72,
+    "layers": 418,
+    "slice_seconds_estimate": 2856.4,
+    "slice_time": "47m 36s",
+    "belt_length_mm": 273.104,
+    "belt_advance_mm": 293.104,
+    "oriented": {
+      "oriented_x_across_belt_mm": 92.695,
+      "oriented_y_along_belt_mm": 273.104,
+      "oriented_z_mm": 25.24,
+      "x_center_mm": 75.0
+    }
+  }
+]

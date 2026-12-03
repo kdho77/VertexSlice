@@ -18,6 +18,17 @@ from server.materials.infill_width import (  # noqa: E402
     e_per_mm,
     infill_spacing_mm,
 )
+from server.printers.factory_scan import scan_factory_macros  # noqa: E402
+from server.printers.nozzle_math import (  # noqa: E402
+    APEXCORE_OUTER_E_PER_MM,
+    APEXLIGHT_FLOW_RATIO,
+    APEXLIGHT_LAYER_HEIGHT_MM,
+    APEXLIGHT_OUTER_E_PER_MM,
+    belt_step_mm,
+    scaled_e_per_mm,
+    scaled_line_width_mm,
+)
+from server.printers.validate_output import validate_podoprinter_gcode  # noqa: E402
 from server.printers.dialect import (  # noqa: E402
     RRF_AUDIT,
     adapt_podoprinter_gcode,
@@ -143,31 +154,28 @@ class DialectTest(unittest.TestCase):
             commands,
             [
                 "T0",
-                "M107",
+                "M106 P0 S0",
                 "G90",
                 "M83",
                 "M190 S0",
                 "M109 S225",
-                "G28",
                 "G32",
                 "M190 S0",
                 "M109 S225",
-                "G91",
-                "G92 Z20",
-                "G1 Z20 F800",
-                "M400",
-                "G1 Z5 F500",
-                "G90",
-                "G92 Z0",
                 "G90",
                 "M83",
+                "G92 Z0",
                 "M220 S100",
             ],
         )
-        self.assertLess(commands.index("G28"), commands.index("G1 Z20 F800"))
-        self.assertLess(commands.index("G32"), commands.index("G1 Z20 F800"))
-        self.assertGreater(commands.index("M109 S225", commands.index("G32")), commands.index("G32"))
+        self.assertEqual(commands.count("G32"), 1)
+        self.assertFalse(any(line == "G28" or line.startswith("G28 ") for line in commands))
+        self.assertFalse(any(line == "G91" or line.startswith("G91 ") for line in commands))
+        self.assertLess(commands.index("G32"), commands.index("G92 Z0"))
+        g32_at = commands.index("G32")
+        self.assertGreater(commands.index("M109 S225", g32_at), g32_at)
         self.assertNotIn("M562", text)
+        self.assertNotIn("M107", commands)
         self.assertNotIn("S270", text)
         self.assertNotIn("S60", text)
         self.assertIn("homeall.g", text)
@@ -273,6 +281,9 @@ class DialectTest(unittest.TestCase):
             self.assertNotIn(token, commands)
         self.assertIn("M106 P0 S64", text)
         self.assertNotIn("M106 P1", text)
+        self.assertNotIn("M106 P3", text)
+        with self.assertRaises(PrinterLimitError):
+            _adapt(_engine_gcode().replace("M106 P1 S64", "M106 P3 S255"))
         self.assertIn("M73", commands)
         for row in RRF_AUDIT:
             if row["emitted"]:
@@ -338,10 +349,12 @@ class AccessTest(unittest.TestCase):
         self.assertFalse(printer.emit_motion_overrides)
         self.assertFalse(printer.emit_pressure_advance)
         self.assertFalse(printer.emit_mixing)
-        self.assertIsNone(printer.belt_angle_deg)
-        self.assertFalse(printer.belt_angle_verified)
-        self.assertIsNone(printer.nozzle_diameter_mm)
-        self.assertIsNone(printer.filament_diameter_mm)
+        self.assertEqual(printer.belt_angle_deg, 45)
+        self.assertTrue(printer.belt_angle_verified)
+        self.assertEqual(printer.nozzle_diameter_mm, 1.2)
+        self.assertEqual(printer.filament_diameter_mm, 1.75)
+        self.assertEqual(printer.belt_width_mm, 150)
+        self.assertEqual(printer.lights_fan, 3)
         self.assertIsNone(printer.infill_line_width_mm)
         self.assertEqual(printer.part_fan, 0)
         self.assertIn("homeall.g", printer.must_inspect_macros)
@@ -544,6 +557,47 @@ def _write_box(path: Path, x0: float, y0: float, z0: float, x1: float, y1: float
             for index in (i, j, k):
                 handle.write(struct.pack("<3f", *verts[index]))
             handle.write(struct.pack("<H", 0))
+
+
+class ReviewFileTest(unittest.TestCase):
+    def test_nozzle_math_keeps_the_two_materials_apart(self):
+        self.assertAlmostEqual(scaled_line_width_mm(1.0), 1.2)
+        core = scaled_e_per_mm(APEXCORE_OUTER_E_PER_MM)
+        light = scaled_e_per_mm(APEXLIGHT_OUTER_E_PER_MM)
+        self.assertAlmostEqual(core, APEXCORE_OUTER_E_PER_MM * 1.2)
+        self.assertAlmostEqual(light, APEXLIGHT_OUTER_E_PER_MM * 1.2)
+        self.assertNotAlmostEqual(core, light, places=4)
+        self.assertEqual(APEXLIGHT_FLOW_RATIO, 0.72)
+        self.assertAlmostEqual(belt_step_mm(0.42), 0.42 * (2 ** 0.5), places=6)
+        self.assertAlmostEqual(belt_step_mm(APEXLIGHT_LAYER_HEIGHT_MM), 0.65, places=2)
+        # Layer height is not scaled. The 2.0 mm factory infill width is not the wall width.
+        self.assertNotEqual(APEXLIGHT_LAYER_HEIGHT_MM, 0.42)
+        self.assertNotEqual(scaled_line_width_mm(1.0), 2.0)
+
+    def test_factory_macros_have_no_heater_setpoint(self):
+        rows = scan_factory_macros(REPO / "docs/podoprinter/factory")
+        self.assertTrue(any(row["file"] == "homeall.g" and row["kind"] == "fan" for row in rows))
+        self.assertTrue(any("M106 P3 T50 H1" in row["text"] for row in rows))
+        self.assertFalse(any(row["kind"] == "heater" for row in rows))
+        self.assertFalse(any("270" in row["text"] for row in rows))
+        bed = (REPO / "docs/podoprinter/factory/bed.g").read_text(encoding="utf-8")
+        self.assertIn("G28", bed)
+        self.assertIn("G92 Y{move.axes[1].min}", bed)
+        self.assertTrue(bed.strip().endswith("M566 X300 Y300        ; reset maximum instantaneous speed changes (mm/min)"))
+
+    def test_review_files_pass_the_machine_checks(self):
+        for name, nozzle in (
+            ("ApexCore_PodoPrinter_Test_L.gcode", "225"),
+            ("ApexLight_PodoPrinter_Test_L.gcode", "260"),
+        ):
+            text = (REPO / "experiments/podoprinter" / name).read_text(encoding="utf-8")
+            summary = validate_podoprinter_gcode(text)
+            self.assertIn(f"M109 S{nozzle}", text)
+            self.assertNotIn("M109 S270", text)
+            self.assertEqual(summary["objects"], ["orthocad_sample_top_insole.stl"])
+            self.assertGreater(summary["filament_mm"], 1000)
+            self.assertGreater(summary["stations"], 100)
+            self.assertLess(summary["z_max"], 273.2)
 
 
 if __name__ == "__main__":
