@@ -136,7 +136,7 @@ def clear_jobs(url: str) -> None:
 
 def api_headers() -> dict[str, str]:
     key = os.environ.get("VERTEXSLICE_API_KEY", "dev-change-me")
-    return {"X-VertexSlice-Key": key}
+    return {"X-API-Key": key}
 
 
 def load_fixtures() -> dict[tuple[str, str], tuple[bytes, str]]:
