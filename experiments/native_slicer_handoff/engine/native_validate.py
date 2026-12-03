@@ -91,7 +91,9 @@ def _layer_parts(raw):
             hole = Polygon(ring)
             if not hole.is_empty and hole.area > 0.2:
                 holes.append(hole)
-        parts.append((poly.buffer(0.25), holes))
+        # Half a bead. An offset corner and the next layer's outline sit a few
+        # tenths of a millimetre outside this layer's section.
+        parts.append((poly.buffer(0.55), holes))
     packed = (parts, raw.buffer(0.6))
     _HOP_CACHE[key] = packed
     return packed
@@ -120,6 +122,10 @@ def _island_hop(seg: LineString, raw) -> bool:
     for _cover, holes in parts:
         for hole in holes:
             if hole.intersection(leaked).length > 0.15:
+                return False
+            # A chord that shaves a letter notch leaves the silhouette beside
+            # the hole. The gap between two real islands does not.
+            if float(leaked.distance(hole)) <= 2.1:
                 return False
     return True
 

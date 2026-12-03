@@ -45,11 +45,14 @@ RETRACT_F = 1800
 TRAVEL_LIMIT_MM = 2.0
 MIN_LAYER_S = 4.0
 # Production ApexCore profile feeds (mm/s). The ramp planner keeps its own.
-# travel 212, outer wall 26, inner wall 42, sparse/solid infill 26, first layer 10.
+# Travel 212 (F12720), inner wall 42 (F2520), first layer 10 (F600).
+# Outer wall and sparse infill match the approved t3038 print: 35 mm/s
+# (F2100) and 60 mm/s (F3600). The t3038 start block's extra G90, second
+# M83, and M204 S4000 are not part of this profile.
 PROD_TRAVEL = 212.0
-PROD_OUTER = 26.0
+PROD_OUTER = 35.0
 PROD_INNER = 42.0
-PROD_INFILL = 26.0
+PROD_INFILL = 60.0
 PROD_FIRST = 10.0
 # Process profile: 3 bottom shells, no top shells, gyroid at 26%.
 BOTTOM_SHELL_LAYERS = 3
@@ -177,18 +180,17 @@ def _machine(p, x_offset):
     return (x + x_offset, SQRT2 * z)
 
 
-def _nest(loops, x_offset):
-    """Outers with holes. A hole is a loop inside another loop. A leader is its own outer."""
+def _loop_shapes(loops, x_offset):
+    """One shapely polygon per closed loop, in machine XY."""
     shapes = []
     for loop in loops:
         xy = [_machine(p, x_offset) for p in loop]
         if len(xy) < 3:
             continue
-        # Drop the duplicate close and tiny edges.
         cleaned = [xy[0]]
-        for p in xy[1:]:
-            if math.hypot(p[0] - cleaned[-1][0], p[1] - cleaned[-1][1]) > 1e-4:
-                cleaned.append(p)
+        for point in xy[1:]:
+            if math.hypot(point[0] - cleaned[-1][0], point[1] - cleaned[-1][1]) > 1e-4:
+                cleaned.append(point)
         if len(cleaned) < 3:
             continue
         poly = Polygon(cleaned)
@@ -197,31 +199,225 @@ def _nest(loops, x_offset):
         if poly.is_empty or poly.area < MIN_AREA:
             continue
         if poly.geom_type == "MultiPolygon":
-            shapes.extend(g for g in poly.geoms if g.area >= MIN_AREA)
+            shapes.extend(geom for geom in poly.geoms if geom.area >= MIN_AREA)
         elif poly.geom_type == "Polygon":
             shapes.append(poly)
-    shapes.sort(key=lambda g: g.area, reverse=True)
-    used = set()
-    outers = []
-    for i, poly in enumerate(shapes):
-        if i in used:
-            continue
-        holes = []
-        for j in range(i + 1, len(shapes)):
-            if j in used:
+    return shapes
+
+
+def _poly_parts(geom):
+    """Polygons in a boolean result. Lines and points are dropped."""
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom] if geom.area >= MIN_AREA else []
+    if geom.geom_type == "MultiPolygon":
+        return [geom for geom in geom.geoms if geom.area >= MIN_AREA]
+    if geom.geom_type == "GeometryCollection":
+        parts = []
+        for geom in geom.geoms:
+            parts.extend(_poly_parts(geom))
+        return parts
+    return []
+
+
+def _shells(tris: np.ndarray, tol: float = 1e-4):
+    """Triangle groups that share vertices. Each group is one closed shell."""
+    count = len(tris)
+    parent = list(range(count))
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def unite(left, right):
+        left, right = find(left), find(right)
+        if left != right:
+            parent[right] = left
+
+    buckets = {}
+    for index in range(count):
+        for vert in tris[index]:
+            key = (
+                int(round(float(vert[0]) / tol)),
+                int(round(float(vert[1]) / tol)),
+                int(round(float(vert[2]) / tol)),
+            )
+            hit = buckets.get(key)
+            if hit is None:
+                buckets[key] = index
+            else:
+                unite(hit, index)
+    groups = {}
+    for index in range(count):
+        groups.setdefault(find(index), []).append(index)
+    return [tris[np.fromiter(ids, dtype=np.int64)] for ids in groups.values()]
+
+
+def _point_in_shell(point, tris) -> bool:
+    """Odd number of +X ray hits. A probe in a void is even."""
+    if len(tris) == 0:
+        return False
+    origin = np.asarray(point, dtype=float)
+    v0 = tris[:, 0, :]
+    v1 = tris[:, 1, :]
+    v2 = tris[:, 2, :]
+    edge1 = v1 - v0
+    edge2 = v2 - v0
+    # dir (1, 0, 0) × edge2
+    pvec = np.stack((np.zeros(len(tris)), -edge2[:, 2], edge2[:, 1]), axis=1)
+    det = np.einsum("ij,ij->i", edge1, pvec)
+    ok = np.abs(det) > 1e-9
+    inv = np.zeros(len(tris), dtype=float)
+    inv[ok] = 1.0 / det[ok]
+    tvec = origin - v0
+    u = np.einsum("ij,ij->i", tvec, pvec) * inv
+    qvec = np.cross(tvec, edge1)
+    v = qvec[:, 0] * inv
+    dist = np.einsum("ij,ij->i", edge2, qvec) * inv
+    hit = ok & (u >= 0.0) & (v >= 0.0) & (u + v <= 1.0) & (dist > 1e-7)
+    return bool(int(np.count_nonzero(hit)) % 2)
+
+
+def _probe_inside(poly, dist=0.4):
+    """A point a short step in from the longest edge. Falls back to the interior."""
+    coords = list(poly.exterior.coords)
+    best = None
+    best_len = -1.0
+    for start, end in zip(coords, coords[1:]):
+        length = math.hypot(end[0] - start[0], end[1] - start[1])
+        if length > best_len:
+            best = (start, end, length)
+            best_len = length
+    if best is None or best_len < 1e-6:
+        point = poly.representative_point()
+        return (float(point.x), float(point.y))
+    start, end, length = best
+    mid = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0)
+    normal = (-(end[1] - start[1]) / length, (end[0] - start[0]) / length)
+    for sign in (1.0, -1.0):
+        candidate = (mid[0] + normal[0] * dist * sign, mid[1] + normal[1] * dist * sign)
+        if poly.covers(Point(candidate)):
+            return candidate
+    point = poly.representative_point()
+    return (float(point.x), float(point.y))
+
+
+def _placed_from_machine(xy, plane):
+    """Inverse of `_machine` on this belt plane. x_offset is 0 after placement."""
+    machine_x, machine_y = float(xy[0]), float(xy[1])
+    placed_z = machine_y / SQRT2
+    return (machine_x, plane - placed_z, placed_z)
+
+
+class _Solids:
+    """Whether a section probe sits in material. Shells are built on first use."""
+
+    def __init__(self, tris: np.ndarray):
+        self.tris = tris
+        self.shells = None
+
+    def contains(self, xy, plane) -> bool:
+        if self.shells is None:
+            self.shells = _shells(self.tris)
+            self.shells.sort(key=len, reverse=True)
+        point = _placed_from_machine(xy, plane)
+        for shell in self.shells:
+            if _point_in_shell(point, shell):
+                return True
+        return False
+
+
+def _strictly_inside(child, parent) -> bool:
+    """True when `child` is a cavity of `parent`, not a shell that only overlaps it.
+
+    A vertex that lands 0.05 mm outside from section noise is still inside.
+    A leader that sticks out of the toe is not: its leftover area is the neck.
+    """
+    leftover = child.difference(parent)
+    if leftover.is_empty:
+        return True
+    if float(leftover.area) < 0.2 and float(leftover.distance(parent)) <= 0.05:
+        return True
+    return False
+
+
+def _nest(loops, x_offset, solids=None, plane=None):
+    """Union overlapping shells. A hole is only a true cavity.
+
+    A leader that overlaps the toe, or whose outline happens to contain the
+    toe tip, is the same solid as the insole. A name letter is a cavity: a
+    point just inside that loop is not in the mesh. The solid counter of an
+    O is in the mesh and stays material. Without a mesh, even depth is solid,
+    which is the same rule for loops that do not come from overlapping shells.
+    A leader that does not touch the insole stays its own outer.
+    """
+    shapes = _loop_shapes(loops, x_offset)
+    if len(shapes) <= 1:
+        return shapes
+    bounds = [shape.bounds for shape in shapes]
+    parent = [-1] * len(shapes)
+    for index, shape in enumerate(shapes):
+        best = -1
+        best_area = None
+        for other_i, other in enumerate(shapes):
+            if other_i == index or other.area <= shape.area:
                 continue
-            hole = shapes[j]
-            if poly.contains(hole.representative_point()):
-                holes.append(list(hole.exterior.coords)[:-1])
-                used.add(j)
-        outer = Polygon(list(poly.exterior.coords)[:-1], holes)
-        if not outer.is_valid:
-            outer = outer.buffer(0)
-        if outer.geom_type == "Polygon" and outer.area >= MIN_AREA:
-            outers.append(outer)
-        elif outer.geom_type == "MultiPolygon":
-            outers.extend(g for g in outer.geoms if g.area >= MIN_AREA)
-    return outers
+            box = bounds[other_i]
+            child = bounds[index]
+            if (
+                box[0] > child[0] + 0.05
+                or box[1] > child[1] + 0.05
+                or box[2] < child[2] - 0.05
+                or box[3] < child[3] - 0.05
+            ):
+                continue
+            if best_area is not None and other.area >= best_area:
+                continue
+            if _strictly_inside(shape, other):
+                best = other_i
+                best_area = other.area
+        parent[index] = best
+
+    def depth_of(index):
+        depth = 0
+        seen = 0
+        while parent[index] != -1 and seen < len(shapes):
+            index = parent[index]
+            depth += 1
+            seen += 1
+        return depth
+
+    depths = [depth_of(index) for index in range(len(shapes))]
+    by_depth = {}
+    for index, depth in enumerate(depths):
+        by_depth.setdefault(depth, []).append(shapes[index])
+    material = unary_union(by_depth[0])
+    for depth in range(1, max(by_depth) + 1):
+        voids = []
+        fills = []
+        for shape in by_depth[depth]:
+            # A contained solid (the toe tip inside the leader, the counter of
+            # an O) is material. A cavity is not in the mesh.
+            if solids is not None and plane is not None:
+                void = not solids.contains(_probe_inside(shape), plane)
+            else:
+                void = bool(depth % 2)
+            if void:
+                voids.append(shape)
+            else:
+                fills.append(shape)
+        if voids:
+            material = material.difference(unary_union(voids))
+        if fills:
+            material = material.union(unary_union(fills))
+    if material is None or material.is_empty:
+        return []
+    if not material.is_valid:
+        material = material.buffer(0)
+    return _poly_parts(material)
 
 
 def _rings(geom):
@@ -250,44 +446,92 @@ def _length(pts):
     return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
 
 
+def _shell_is_cavity(shell: np.ndarray, others) -> bool:
+    """A shell whose vertices all sit inside a larger shell is an engraved cavity.
+
+    The leader fails this: it sticks out of the insole, so a slice where the
+    toe tip is inside the leader outline is still two solids, not a hole.
+    """
+    verts = shell.reshape(-1, 3)
+    step = max(1, len(verts) // 24)
+    sample = verts[::step][:24]
+    for other in others:
+        if len(other) <= len(shell):
+            continue
+        if all(_point_in_shell(vert, other) for vert in sample):
+            return True
+    return False
+
+
+def _cut_shell(shell: np.ndarray, plane: float, yz_min, yz_max):
+    mask = (yz_min <= plane + 1e-6) & (yz_max >= plane - 1e-6)
+    if not np.any(mask):
+        return [], []
+    segments = _segments(shell[mask], plane)
+    if not segments:
+        return [], []
+    return _stitch(segments)
+
+
 def sections_of(triangles: np.ndarray, x_offset: float):
     yz = triangles[:, :, 1] + triangles[:, :, 2]
     zmax = float(yz.max())
     yz_min = yz.min(axis=1)
     yz_max = yz.max(axis=1)
+    shells = _shells(triangles)
+    cavity = [_shell_is_cavity(shell, shells) for shell in shells]
+    # One solid tester per shell, built only if that shell has a loop inside a loop.
+    shell_solids = [_Solids(shell) for shell in shells]
+    shell_yz = []
+    for shell in shells:
+        belt = shell[:, :, 1] + shell[:, :, 2]
+        shell_yz.append((belt.min(axis=1), belt.max(axis=1)))
     sections = []
     for index in range(1, 500):
         c = plane_z(index)
         if c > zmax + 1e-4:
             break
-        mask = (yz_min <= c + 1e-6) & (yz_max >= c - 1e-6)
-        if not np.any(mask):
+        if not np.any((yz_min <= c + 1e-6) & (yz_max >= c - 1e-6)):
             if sections:
                 break
             continue
-        segments = _segments(triangles[mask], c)
-        if not segments:
-            if sections:
-                break
-            continue
-        loops, opens = _stitch(segments)
-        polys = _nest(loops, x_offset)
-        if not polys:
-            continue
+        solids = []
+        holes = []
+        opens = []
+        loop_count = 0
         part_z = []
-        for loop in loops:
-            part_z.extend(float(p[2]) for p in loop)
+        for shell, is_cavity, tester, (shell_min, shell_max) in zip(shells, cavity, shell_solids, shell_yz):
+            loops, open_chains = _cut_shell(shell, c, shell_min, shell_max)
+            if not loops and not open_chains:
+                continue
+            loop_count += len(loops)
+            opens.extend(open_chains)
+            for loop in loops:
+                part_z.extend(float(point[2]) for point in loop)
+            if is_cavity:
+                holes.extend(_loop_shapes(loops, x_offset))
+            elif loops:
+                solids.extend(_nest(loops, x_offset, tester, c))
+        shapes = solids
+        if holes and solids:
+            material = unary_union(solids).difference(unary_union(holes))
+            if not material.is_valid:
+                material = material.buffer(0)
+            shapes = _poly_parts(material)
+        elif holes and not solids:
+            shapes = []
+        if not shapes:
+            continue
         thickness = (max(part_z) - min(part_z)) if part_z else 0.0
-        open_mm = sum(_chain_len(chain) for chain in opens)
         sections.append(
             {
                 "index": index,
                 "c": c,
-                "polys": polys,
+                "polys": shapes,
                 "thickness": thickness,
                 "open_chains": len(opens),
-                "open_mm": open_mm,
-                "loops": len(loops),
+                "open_mm": sum(_chain_len(chain) for chain in opens),
+                "loops": loop_count,
             }
         )
     if not sections:
@@ -470,13 +714,25 @@ def _inside(line: LineString, cache) -> bool:
 
 
 def _owner(cache, point):
+    """Loop that holds a point. A bead center within 0.55 mm still belongs to it.
+
+    The outer centerline is half a bead inside, and a sharp corner of the
+    offset can sit a few tenths outside the section. The next layer's outline
+    has also moved. Those points are on that loop, not off the part.
+    """
     if not cache or not cache["covers"]:
         return None
     pt = Point(float(point[0]), float(point[1]))
+    nearest = None
+    nearest_d = None
     for poly, cover in cache["covers"]:
         if cover.covers(pt):
             return poly
-    return None
+        dist = float(pt.distance(poly))
+        if dist <= 0.55 and (nearest_d is None or dist < nearest_d):
+            nearest = poly
+            nearest_d = dist
+    return nearest
 
 
 def _crosses_hole(line: LineString, poly: Polygon) -> bool:
@@ -518,13 +774,91 @@ def _blocked_by_wall(line: LineString, walls) -> bool:
     return float(getattr(hit, "length", 0.0)) > 0.05
 
 
+def _hole_rings(cache):
+    if cache is None:
+        return []
+    cached = cache.get("holes")
+    if cached is not None:
+        return cached
+    holes = []
+    for poly in cache.get("components") or []:
+        for ring in poly.interiors:
+            hole = Polygon(ring)
+            if not hole.is_empty and hole.area >= 0.2:
+                holes.append(hole)
+    cache["holes"] = holes
+    return holes
+
+
+def _outside_piece(line: LineString, cache):
+    """The part of a travel more than 0.30 mm outside the material.
+
+    None when the move stays in the outline. The 0.15 mm cover is the fast
+    path; the 0.30 mm buffer is built once per layer, and only if a move
+    misses that cover.
+    """
+    if line is None or line.length < 1e-6 or cache is None:
+        return None
+    ready = cache.get("ready")
+    if ready is not None and ready.covers(line):
+        return None
+    grown = cache.get("leak_grown")
+    if grown is None:
+        material = cache.get("material")
+        if material is None or material.is_empty:
+            return line
+        grown = material.buffer(0.30)
+        cache["leak_grown"] = grown
+    leaked = line.difference(grown)
+    if leaked.is_empty or float(leaked.length) < 0.15:
+        return None
+    return leaked
+
+
+def _leak_near_hole(leaked, cache, pad=2.1) -> bool:
+    """A notch hop leaves the silhouette within a couple of millimetres of a letter."""
+    if leaked is None:
+        return False
+    for hole in _hole_rings(cache):
+        if float(leaked.distance(hole)) <= pad:
+            return True
+    return False
+
+
+def _stays_inside(path, cache) -> bool:
+    if not path or len(path) < 2:
+        return False
+    line = LineString(path)
+    if line.length < 1e-6:
+        return True
+    return _outside_piece(line, cache) is None
+
+
+def _comb(start, end, poly, cache):
+    """A path that stays inside one loop, or None when every candidate leaks."""
+    from comb_travel import _LayerGeom, heel_route, plan_travel, route_in_polygon
+
+    geom = _LayerGeom(poly, None)
+    path, _kind = plan_travel(start, end, geom, False, False)
+    if path is not None and _stays_inside(path, cache):
+        return path, _kind
+    routed = route_in_polygon(start, end, poly)
+    if routed and _stays_inside(routed, cache):
+        return routed, "comb"
+    heel = heel_route(start, end, poly)
+    if heel and _stays_inside(heel, cache):
+        return heel, "heel"
+    return None
+
+
 def _connect(start, end, cache, outer_poly=None):
     """Straight move inside one loop, else comb that loop, else a retracted hop.
 
     Comb stays in the loop that holds both ends, holes included, so a name
-    stroke is not crossed. A leader is its own loop. The hop between two
-    loops is a straight non-extruding move and only when it does not enter a
-    hole. The 1.5 mm retract is the same hop the reference uses past 2 mm.
+    stroke is not crossed and a chord across a letter notch is not cut.
+    A hop between two loops that do not touch (the insole and a separate
+    leader) is straight, and only when it does not enter a hole or shave a
+    notch. The 1.5 mm retract is the same hop the reference uses past 2 mm.
     """
     start = (float(start[0]), float(start[1]))
     end = (float(end[0]), float(end[1]))
@@ -538,39 +872,27 @@ def _connect(start, end, cache, outer_poly=None):
     home = _owner(cache, start)
     dest = _owner(cache, end)
     if home is not None and home is dest:
-        from comb_travel import _LayerGeom, heel_route, plan_travel, route_in_polygon
-
-        geom = _LayerGeom(home, None)
-        path, kind = plan_travel(start, end, geom, False, False)
-        if path is not None:
-            return path, kind
-        routed = route_in_polygon(start, end, home)
-        if routed:
-            return routed, "comb"
-        heel = heel_route(start, end, home)
-        if heel:
-            return heel, "heel"
+        combed = _comb(start, end, home, cache)
+        if combed is not None:
+            return combed
         return [start, end], "unrouted"
     if home is not None and dest is not None and home is not dest:
-        if any(_crosses_hole(line, poly) for poly in components):
+        crosses = any(_crosses_hole(line, poly) for poly in components)
+        outside = _outside_piece(line, cache)
+        if crosses or _leak_near_hole(outside, cache):
+            for target in (home, dest):
+                combed = _comb(start, end, target, cache)
+                if combed is not None:
+                    return combed
             return [start, end], "unrouted"
         return [start, end], "island"
     # One end is off the part. Keep the old single-loop comb when we still
     # have one outer, so a seam move that starts just outside can come in.
     target = home or dest or outer_poly
     if target is not None and getattr(target, "geom_type", "") == "Polygon":
-        from comb_travel import _LayerGeom, heel_route, plan_travel, route_in_polygon
-
-        geom = _LayerGeom(target, None)
-        path, kind = plan_travel(start, end, geom, False, False)
-        if path is not None:
-            return path, kind
-        routed = route_in_polygon(start, end, target)
-        if routed:
-            return routed, "comb"
-        heel = heel_route(start, end, target)
-        if heel:
-            return heel, "heel"
+        combed = _comb(start, end, target, cache)
+        if combed is not None:
+            return combed
     return [start, end], "unrouted"
 
 
