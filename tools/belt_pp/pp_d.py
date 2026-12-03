@@ -377,16 +377,39 @@ def _hg_bbox(pts):
     return (min(xs), min(ys), max(xs), max(ys))
 
 
+# Large wall rings are queried hundreds of thousands of times per foot. The
+# distance is still the minimum of the same point-to-segment function; the
+# grid only skips edges that cannot be closer. Rings of a few dozen points
+# stay on the linear scan so small fixtures take the original path.
+_RING_INDEX_CACHE = {}
+_RING_INDEX_LINEAR = 32
+
+
+def _hg_ring_edge_index(ring):
+    key = id(ring)
+    n = len(ring)
+    hit = _RING_INDEX_CACHE.get(key)
+    if hit is not None and hit[0] is ring and hit[1] == n:
+        return hit[2]
+    index = _hg_build_edge_index(({"outer": ring, "holes": ()},))
+    if len(_RING_INDEX_CACHE) > 4096:
+        _RING_INDEX_CACHE.clear()
+    _RING_INDEX_CACHE[key] = (ring, n, index)
+    return index
+
+
 def _hg_ring_dist(px, py, ring):
     best = 1e18
     n = len(ring)
     if n == 0:
         return best
-    for i in range(n):
-        ax, ay = ring[i]
-        bx, by = ring[(i + 1) % n]
-        best = min(best, _hg_dist_pt_seg(px, py, ax, ay, bx, by))
-    return best
+    if n <= _RING_INDEX_LINEAR:
+        for i in range(n):
+            ax, ay = ring[i]
+            bx, by = ring[(i + 1) % n]
+            best = min(best, _hg_dist_pt_seg(px, py, ax, ay, bx, by))
+        return best
+    return _hg_dist_point_index(px, py, _hg_ring_edge_index(ring))
 
 
 def _hg_ring_contains(px, py, ring, eps=_HEEL_BOUND_EPS):
@@ -723,6 +746,16 @@ def _hg_nearest_boundary(px, py, index):
     max_rad = int(span / cell) + 3
     best = 1e18
     bqx, bqy = px, py
+    nedge = len(edges)
+    stamp = index.get("_stamp")
+    if stamp is None or len(stamp) != nedge:
+        stamp = index["_stamp"] = [0] * nedge
+        index["_tick"] = 0
+    tick = index["_tick"] + 1
+    if tick >= 2147483647:
+        stamp = index["_stamp"] = [0] * nedge
+        tick = 1
+    index["_tick"] = tick
     rad = 0
     while rad <= max_rad:
         # Only the cells at this radius. Inner cells were searched already.
@@ -738,7 +771,36 @@ def _hg_nearest_boundary(px, py, index):
             if not bucket:
                 continue
             for ei in bucket:
+                # An edge sits in every cell it touches. The first visit is
+                # the full segment, so a later cell cannot change the winner.
+                if stamp[ei] == tick:
+                    continue
+                stamp[ei] = tick
                 ax, ay, bx, by = edges[ei]
+                if ax < bx:
+                    min_ax, max_ax = ax, bx
+                else:
+                    min_ax, max_ax = bx, ax
+                if ay < by:
+                    min_ay, max_ay = ay, by
+                else:
+                    min_ay, max_ay = by, ay
+                if px < min_ax:
+                    gx = min_ax - px
+                elif px > max_ax:
+                    gx = px - max_ax
+                else:
+                    gx = 0.0
+                if py < min_ay:
+                    gy = min_ay - py
+                elif py > max_ay:
+                    gy = py - max_ay
+                else:
+                    gy = 0.0
+                # Chebyshev gap to the segment box is <= the true distance.
+                # Skipping cannot drop the closest point or the min distance.
+                if (gx if gx > gy else gy) >= best:
+                    continue
                 qx, qy, d = _hg_closest_on_seg(px, py, ax, ay, bx, by)
                 if d < best:
                     best = d
@@ -2066,6 +2128,190 @@ def _hg_simplify_nolift(x0, y0, pts, geom):
     return chosen
 
 
+# A cell this far from every wall is still 0.5 mm inside after a 0.4 mm lift.
+# The gap above the 0.499 mm test absorbs the float error of the distance.
+_HG_NECK_SURE = 0.95
+_HG_NECK_PAD = 1.25
+# Small outlines keep the on-demand classifier. A full insole is several
+# thousand mm² and would otherwise classify every visited cell from scratch.
+_HG_NECK_TABLE_AREA = 4000.0
+
+
+def _hg_neck_exact(px, py, geom, index, limit):
+    """Same kind as the on-demand classifier, for one grid point."""
+    if not (_hg_strict_inside(px, py, geom) and _hg_dist_point_index(px, py, index) >= limit):
+        return 0
+    if _hg_strict_inside(px, py + LIFT_MM, geom) and _hg_dist_point_index(px, py + LIFT_MM, index) >= limit:
+        return 2
+    return 1
+
+
+def _hg_neck_table(geom, step, minx, miny, maxx, maxy, limit):
+    """Kind of every grid cell the search can ask for.
+
+    Interior cells are kind 2 because they are more than ``_HG_NECK_SURE``
+    from the wall. The band next to the wall is classified with the original
+    inside and distance tests. Cells outside the outline are kind 0.
+    """
+    shells = geom["shells"]
+    index = geom["index"]
+    i0 = -2
+    j0 = -2
+    i1 = int(math.ceil((maxx - minx) / step)) + 2
+    j1 = int(math.ceil((maxy - miny) / step)) + 2
+    w = i1 - i0 + 1
+    h = j1 - j0 + 1
+    if w > 8000 or h > 8000 or w * h > 2_000_000:
+        return None
+    arr = bytearray(w * h)
+
+    def crossings(ring):
+        rows = {}
+        n = len(ring)
+        for e in range(n):
+            xi, yi = ring[e]
+            xj, yj = ring[(e + 1) % n]
+            ylo = yi if yi < yj else yj
+            yhi = yj if yi < yj else yi
+            ja = int(math.floor((ylo - miny) / step)) - 1
+            jb = int(math.ceil((yhi - miny) / step)) + 1
+            if jb < ja:
+                continue
+            denom = yj - yi
+            if abs(denom) < 1e-18:
+                denom = 1e-18 if denom >= 0.0 else -1e-18
+            for j in range(ja, jb + 1):
+                py = miny + j * step
+                if (yi > py) == (yj > py):
+                    continue
+                xint = (xj - xi) * (py - yi) / denom + xi
+                rows.setdefault(j, []).append(xint)
+        for xs in rows.values():
+            xs.sort()
+        return rows
+
+    shell_rows = []
+    for sh in shells:
+        shell_rows.append((crossings(sh["outer"]), [crossings(h) for h in sh["holes"]]))
+
+    def odd(rows, j, px):
+        xs = rows.get(j)
+        if not xs:
+            return False
+        lo = 0
+        hi = len(xs)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if xs[mid] < px:
+                lo = mid + 1
+            else:
+                hi = mid
+        return ((len(xs) - lo) & 1) == 1
+
+    def pip_inside(i, j, px):
+        for outer_rows, holes in shell_rows:
+            if not odd(outer_rows, j, px):
+                continue
+            if any(odd(h, j, px) for h in holes):
+                continue
+            return True
+        return False
+
+    # Deep interior is kind 2. The wall band overwrites this below.
+    # One shell and no holes is the insole outline: walk each row once.
+    if len(shell_rows) == 1 and not shell_rows[0][1]:
+        outer_rows = shell_rows[0][0]
+        x_lo = minx - step
+        x_hi = maxx + step
+        for j in range(j0, j1 + 1):
+            py = miny + j * step
+            if py < miny - step or py > maxy + step:
+                continue
+            xs = outer_rows.get(j)
+            if not xs:
+                continue
+            row = (j - j0) * w
+            k = 0
+            nxs = len(xs)
+            for i in range(i0, i1 + 1):
+                px = minx + i * step
+                while k < nxs and xs[k] < px:
+                    k += 1
+                if x_lo <= px <= x_hi and ((nxs - k) & 1):
+                    arr[row + (i - i0)] = 2
+    else:
+        for j in range(j0, j1 + 1):
+            py = miny + j * step
+            if py < miny - step or py > maxy + step:
+                continue
+            row = (j - j0) * w
+            for i in range(i0, i1 + 1):
+                px = minx + i * step
+                if px < minx - step or px > maxx + step:
+                    continue
+                if pip_inside(i, j, px):
+                    arr[row + (i - i0)] = 2
+
+    edges = index["edges"]
+    pad = _HG_NECK_PAD
+    band = {}
+    for ax, ay, bx, by in edges:
+        min_ax = ax if ax < bx else bx
+        max_ax = bx if ax < bx else ax
+        min_ay = ay if ay < by else by
+        max_ay = by if ay < by else ay
+        ii0 = int(math.floor((min_ax - pad - minx) / step)) - 1
+        ii1 = int(math.ceil((max_ax + pad - minx) / step)) + 1
+        jj0 = int(math.floor((min_ay - pad - miny) / step)) - 1
+        jj1 = int(math.ceil((max_ay + pad - miny) / step)) + 1
+        if ii0 < i0:
+            ii0 = i0
+        if jj0 < j0:
+            jj0 = j0
+        if ii1 > i1:
+            ii1 = i1
+        if jj1 > j1:
+            jj1 = j1
+        for j in range(jj0, jj1 + 1):
+            py = miny + j * step
+            for i in range(ii0, ii1 + 1):
+                px = minx + i * step
+                if px < min_ax - pad or px > max_ax + pad or py < min_ay - pad or py > max_ay + pad:
+                    continue
+                d = _hg_dist_pt_seg(px, py, ax, ay, bx, by)
+                key = (i, j)
+                prev = band.get(key)
+                if prev is None or d < prev:
+                    band[key] = d
+
+    for (i, j), d in band.items():
+        slot = (j - j0) * w + (i - i0)
+        if d < limit:
+            arr[slot] = 0
+            continue
+        if d >= _HG_NECK_SURE:
+            # Already 2 when the point is inside the outline, else 0.
+            continue
+        px = minx + i * step
+        py = miny + j * step
+        if arr[slot] != 2:
+            arr[slot] = 0
+            continue
+        if _hg_strict_inside(px, py + LIFT_MM, geom) and _hg_dist_point_index(px, py + LIFT_MM, index) >= limit:
+            arr[slot] = 2
+        else:
+            arr[slot] = 1 if _hg_strict_inside(px, py, geom) else 0
+
+    def classify(i, j):
+        ii = i - i0
+        jj = j - j0
+        if ii < 0 or jj < 0 or ii >= w or jj >= h:
+            return 0
+        return arr[jj * w + ii]
+
+    return classify
+
+
 def _hg_neck_lazy(geom, step=None):
     """On-demand cells that are at least 0.5 mm inside. Only visited cells are classified."""
     if step is None:
@@ -2084,6 +2330,18 @@ def _hg_neck_lazy(geom, step=None):
     maxy = max(sh["bbox"][3] for sh in shells)
     index = geom["index"]
     limit = _HEEL_ACCEPT_INSET - 1e-3
+    span_area = (maxx - minx) * (maxy - miny)
+    if span_area >= _HG_NECK_TABLE_AREA:
+        table = _hg_neck_table(geom, step, minx, miny, maxx, maxy, limit)
+        if table is not None:
+            cached = {
+                "step": step,
+                "origin": (minx, miny),
+                "classify": table,
+                "span": (minx, miny, maxx, maxy),
+            }
+            geom[key] = cached
+            return cached
     known = {}
 
     def classify(i, j):
@@ -2094,12 +2352,7 @@ def _hg_neck_lazy(geom, step=None):
         py = miny + j * step
         kind = 0
         if minx - step <= px <= maxx + step and miny - step <= py <= maxy + step:
-            if _hg_strict_inside(px, py, geom) and _hg_dist_point_index(px, py, index) >= limit:
-                kind = 1
-                if _hg_strict_inside(px, py + LIFT_MM, geom) and _hg_dist_point_index(
-                    px, py + LIFT_MM, index
-                ) >= limit:
-                    kind = 2
+            kind = _hg_neck_exact(px, py, geom, index, limit)
         known[(i, j)] = kind
         return kind
 
@@ -3112,20 +3365,145 @@ def collapse_seam_travels(text, TF, seam_map=None, heel_max_route=60.0):
                 out.append((qx + (px - qx) * s, qy + (py - qy) * s))
         return _dedup(out)
 
+    _clr_idx = {}
+
+    def _clr_index(outer_segs):
+        key = id(outer_segs)
+        hit = _clr_idx.get(key)
+        if hit is not None and hit[0] is outer_segs and hit[1] == len(outer_segs):
+            return hit[2]
+        cell = _HG_CELL
+        edges = []
+        grid = {}
+        minx = miny = 1e18
+        maxx = maxy = -1e18
+        for s in outer_segs:
+            ax, ay, bx, by = s[0], s[1], s[2], s[3]
+            ei = len(edges)
+            edges.append((ax, ay, bx, by))
+            if ax < minx:
+                minx = ax
+            if bx < minx:
+                minx = bx
+            if ay < miny:
+                miny = ay
+            if by < miny:
+                miny = by
+            if ax > maxx:
+                maxx = ax
+            if bx > maxx:
+                maxx = bx
+            if ay > maxy:
+                maxy = ay
+            if by > maxy:
+                maxy = by
+            ix0 = int(math.floor(min(ax, bx) / cell))
+            ix1 = int(math.floor(max(ax, bx) / cell))
+            iy0 = int(math.floor(min(ay, by) / cell))
+            iy1 = int(math.floor(max(ay, by) / cell))
+            for ix in range(ix0, ix1 + 1):
+                for iy in range(iy0, iy1 + 1):
+                    grid.setdefault((ix, iy), []).append(ei)
+        if not edges:
+            index = None
+        else:
+            index = {
+                "edges": edges,
+                "grid": grid,
+                "cell": cell,
+                "bbox": (minx, miny, maxx, maxy),
+                "_stamp": [0] * len(edges),
+                "_tick": 0,
+            }
+        _clr_idx[key] = (outer_segs, len(outer_segs), index)
+        return index
+
+    def _clr_at(px, py, index):
+        """Min of ``_dist_pt_seg`` over every outer segment. Same winner as the scan."""
+        edges = index["edges"]
+        grid = index["grid"]
+        cell = index["cell"]
+        ix = int(math.floor(px / cell))
+        iy = int(math.floor(py / cell))
+        minx, miny, maxx, maxy = index["bbox"]
+        span = max(maxx - minx, maxy - miny, cell)
+        max_rad = int(span / cell) + 3
+        best = 1e18
+        stamp = index["_stamp"]
+        tick = index["_tick"] + 1
+        if tick >= 2147483647:
+            stamp = index["_stamp"] = [0] * len(edges)
+            tick = 1
+        index["_tick"] = tick
+        rad = 0
+        while rad <= max_rad:
+            if rad == 0:
+                cells = ((0, 0),)
+            else:
+                cells = [(d, -rad) for d in range(-rad, rad + 1)]
+                cells.extend((d, rad) for d in range(-rad, rad + 1))
+                cells.extend((-rad, d) for d in range(-rad + 1, rad))
+                cells.extend((rad, d) for d in range(-rad + 1, rad))
+            for dx, dy in cells:
+                bucket = grid.get((ix + dx, iy + dy))
+                if not bucket:
+                    continue
+                for ei in bucket:
+                    if stamp[ei] == tick:
+                        continue
+                    stamp[ei] = tick
+                    ax, ay, bx, by = edges[ei]
+                    if ax < bx:
+                        min_ax, max_ax = ax, bx
+                    else:
+                        min_ax, max_ax = bx, ax
+                    if ay < by:
+                        min_ay, max_ay = ay, by
+                    else:
+                        min_ay, max_ay = by, ay
+                    if px < min_ax:
+                        gx = min_ax - px
+                    elif px > max_ax:
+                        gx = px - max_ax
+                    else:
+                        gx = 0.0
+                    if py < min_ay:
+                        gy = min_ay - py
+                    elif py > max_ay:
+                        gy = py - max_ay
+                    else:
+                        gy = 0.0
+                    if (gx if gx > gy else gy) >= best:
+                        continue
+                    d = _dist_pt_seg(px, py, ax, ay, bx, by)
+                    if d < best:
+                        best = d
+            if best <= rad * cell:
+                return best
+            rad += 1
+        return best
+
     def _mean_clearance(pts, outer_segs):
         if not pts:
             return -1e18
         if not outer_segs:
             return 0.0
+        # A short wall is cheaper to scan than to index, and stays on the
+        # original min() path. Dense Arachne walls use the same distances.
+        if len(outer_segs) <= 48:
+            total = 0.0
+            for px, py in pts:
+                best = 1e18
+                for ax, ay, bx, by, *_rest in outer_segs:
+                    if px < min(ax, bx) - best or px > max(ax, bx) + best or py < min(ay, by) - best or py > max(ay, by) + best:
+                        continue
+                    best = min(best, _dist_pt_seg(px, py, ax, ay, bx, by))
+                total += best
+            return total / float(len(pts))
+        index = _clr_index(outer_segs)
         total = 0.0
         for px, py in pts:
-            best = 1e18
-            for ax, ay, bx, by, *_rest in outer_segs:
-                # Skip segments whose bbox cannot beat the current best.
-                if px < min(ax, bx) - best or px > max(ax, bx) + best or py < min(ay, by) - best or py > max(ay, by) + best:
-                    continue
-                best = min(best, _dist_pt_seg(px, py, ax, ay, bx, by))
-            total += best
+            total += _clr_at(px, py, index)
         return total / float(len(pts))
 
     def _inset_loop(pts, half, closed, outer_poly, outer_segs):
