@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Build one ApexCore and one ApexLight PodoPrinter review file.
+"""Outline-only geometry for the dialect. Not a production test print.
+
+The production Apex V2 slice is a 1.0 mm nozzle and 1.0 mm line widths.
+PodoPrinter SOLE is a 1.2 mm nozzle. Those production moves cannot be reused,
+and this script must not be used to invent a replacement toolpath.
 
 The source mesh is validation/test_models/orthocad_sample_top_insole.stl.
 Placement uses the shared orient step (toe-first, X centered on 75, no scale).

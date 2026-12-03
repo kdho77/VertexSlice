@@ -188,9 +188,17 @@ Filament area is `pi * (1.75 / 2)^2`. Validated E/mm already includes each mater
 
 Machine coordinates of a placed point: `X = model X`, `Y = model Z / sin(45°)`, `Z = model Y`. Within a station Z is constant. The next station increases Z by the belt step.
 
+## Production body stop
+
+The production Apex V2 nozzle is **1.0 mm**, not 0.6 mm. `Vertex Apex V2 1.0 nozzle.json` sets `nozzle_diameter` to `1.0`. `fdm_process_apex_insole_common.json` sets outer, inner, infill, solid, top, and initial line width to **1.0 mm**. ApexLight `LINE_WIDTH_MM` is 1.0. Filament diameter is already 1.75 mm. The ApexCore lock sets layer height 0.46 mm and does not override line width, so the 1.0 mm widths remain. The only "0.6" in the ApexLight notes is a gap-void comment (`0.6-3 mm`), not a nozzle.
+
+PodoPrinter SOLE is a confirmed **1.2 mm** nozzle. A production slice bakes centerline spacing and E for a 1.0 mm bead (`e = flow × 1.0 × height / filament_area`). A 1.2 mm orifice cannot reuse that body: the paths are 0.2 mm too close, and the filament is 1.0/1.2 of a 1.2 mm bead. The dialect is allowed to change X centering, start/end, fan index, and absolute-to-relative E. None of those recompute spacing or volume.
+
+A correct file needs a Podo-only reslice at 1.2 mm line width (1.0 × 1.2/1.0) for every width the production profile sets to 1.0, with layer height, flow, walls, gyroid, retraction, and temperatures left on the material. The ApexCore lock must keep the Apex V2 path at 1.0 mm. Editing the shared widths would fail the golden match to `97f117af`. No replacement toolpath was written. `scripts/emit_podoprinter_samples.py` exits 3 and writes nothing while the widths stay below the nozzle.
+
 ## Review files
 
-`experiments/podoprinter/build_test_gcode.py` places `validation/test_models/orthocad_sample_top_insole.stl` (left, toe-first, X center 75, no scale) and writes one outer wall per belt station. These files are for review of the dialect, the temperatures, and the bounds. They are not an Orca gyroid slice.
+`experiments/podoprinter/build_test_gcode.py` places `validation/test_models/orthocad_sample_top_insole.stl` (left, toe-first, X center 75, no scale) and writes one outer wall per belt station. These files are not a production slice and are not a test print. They were left in place so the dialect checks still have an input. They were not replaced.
 
 | | ApexCore | ApexLight |
 | --- | --- | --- |
@@ -240,18 +248,21 @@ Done:
 - PodoPrinter SOLE stays internal. A tenant key is HTTP 403 (`tests.test_podoprinter_sole.AccessTest.test_api_rejects_tenants_and_hides_the_printer`).
 - Confirmed 45° / 1.2 mm / 1.75 mm / 150 mm are in the profile and the loader rejects other values.
 - Start calls `G32` once, does not emit `G28`, and sets `G92 Z0` before the first move.
-- ApexCore and ApexLight review files are in `experiments/podoprinter/` with the sha256s above.
 - `bed.g` and `homeall.g` are committed verbatim and are not emitted.
+- Production-body replacement of the outline files was stopped. The emitter exits 3 and writes nothing.
 
 Open:
 
-- Full Orca slice (gyroid, ApexLight's second wall, gap fill). This environment has no `orca-slicer`.
+- A Podo-only reslice at 1.2 mm line width, with the Apex V2 path left at 1.0 mm, then a body diff against the production file. This environment has no `orca-slicer`, and the current production body cannot be reused anyway.
+- The outline files `79c36ce2` and `9bca43da` are still on the branch. They are not a test print.
 - Filament-switch macros that may still hardcode 270 °C. They were not in the verbatim drop, so switching is not approved.
 - Any print on the machine.
 
 Decisions:
 
-- The 45° engine transform is kept as-is because the confirmed angle is 45°. No second shear.
-- Outer wall width scales by 1.2 / 1.0. Layer height and ApexLight infill width do not. ApexCore does not take the 0.72 foaming flow.
+- Stopped rather than invent a toolpath. Production nozzle 1.0 mm and line width 1.0 mm cannot be mapped onto the 1.2 mm nozzle by start/end and centering alone.
+- The 45° engine transform matches the confirmed angle, so belt math is not the blocker. Filament 1.75 mm is already the production diameter, so filament area is not the blocker.
 - `M107` is not emitted. Part-fan off is `M106 P0 S0`, so Fan 3 stays with `homeall.g`.
 - Draft PR #67 stays a draft. Nothing was merged, deployed, or sent to a printer.
+
+Untested on hardware: a print, `G32` on the Duet, Fan 0 wiring, factory motion limits in `config.g`, filament switching, and any production slice of this insole.

@@ -560,6 +560,22 @@ def _write_box(path: Path, x0: float, y0: float, z0: float, x1: float, y1: float
 
 
 class ReviewFileTest(unittest.TestCase):
+    def test_production_1mm_body_is_not_emitted_for_the_1_2mm_nozzle(self):
+        import importlib.util
+
+        path = REPO / "scripts/emit_podoprinter_samples.py"
+        spec = importlib.util.spec_from_file_location("emit_podoprinter_samples", path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.PRODUCTION_NOZZLE_MM, 1.0)
+        self.assertEqual(module.PRODUCTION_LINE_WIDTH_MM, 1.0)
+        self.assertEqual(module.PODO_NOZZLE_MM, 1.2)
+        reason = module.production_body_block()
+        self.assertIn("not 0.6 mm", reason)
+        self.assertIn("1.2 mm", reason)
+        self.assertEqual(module.main(), 3)
+
     def test_nozzle_math_keeps_the_two_materials_apart(self):
         self.assertAlmostEqual(scaled_line_width_mm(1.0), 1.2)
         core = scaled_e_per_mm(APEXCORE_OUTER_E_PER_MM)

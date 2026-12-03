@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Slice the repo fixture insole for PodoPrinter SOLE and write the sample G-code.
+"""Gate for a PodoPrinter file whose body is the production Apex slice.
 
-Uses the same server path as POST /v1/slice. Requires the orca-slicer binary
-(ORCA_SLICER_BIN or a built binary). This does not talk to a printer.
-
-    python3 scripts/emit_podoprinter_samples.py
+The production Apex V2 nozzle is 1.0 mm and the insole line widths are 1.0 mm.
+PodoPrinter SOLE is 1.2 mm. That body cannot be reused: the paths and the E
+values are for a 1.0 mm bead. This script refuses to write a file until a
+Podo-only reslice at 1.2 mm width exists. It does not invent a toolpath.
 """
 from __future__ import annotations
 
@@ -26,8 +26,35 @@ FIXTURE = REPO / "validation/test_models/insole_sample.stl"
 OUT_DIR = REPO / "docs/podoprinter-samples"
 MATERIALS = ("apex_core", "apex_light")
 
+# Machine "Vertex Apex V2 1.0 nozzle" and fdm_process_apex_insole_common.json.
+PRODUCTION_NOZZLE_MM = 1.0
+PRODUCTION_LINE_WIDTH_MM = 1.0
+PODO_NOZZLE_MM = 1.2
+
+
+def production_body_block() -> str:
+    """Why the current production toolpath is not a PodoPrinter test file."""
+    return (
+        "Stopped. The production nozzle is 1.0 mm, not 0.6 mm "
+        "(resources/profiles/IdeaFormer/machine/Vertex Apex V2 1.0 nozzle.json, "
+        "nozzle_diameter 1.0). Insole line widths are 1.0 mm "
+        "(fdm_process_apex_insole_common.json outer, inner, infill, solid, top, "
+        "and initial; ApexLight LINE_WIDTH_MM = 1.0). Filament is already 1.75 mm. "
+        "PodoPrinter nozzle is 1.2 mm. The production body spaces centerlines and "
+        "computes E for a 1.0 mm bead. A 1.2 mm orifice cannot reuse that body: "
+        "the paths are 0.2 mm too close and the filament is short of a 1.2 mm bead. "
+        "Dialect edits (X center 75, G32 start, temperature re-send, G92 Z0, fan, "
+        "relative E) do not recompute spacing or E. A Podo-only reslice at 1.2 mm "
+        "line width is required. The ApexCore lock must keep the Apex V2 path at "
+        "1.0 mm or the golden match to 97f117af fails. No file was written."
+    )
+
 
 def main() -> int:
+    block = production_body_block()
+    if PRODUCTION_LINE_WIDTH_MM + 1e-9 < PODO_NOZZLE_MM:
+        print(block, file=sys.stderr)
+        return 3
     binary = _slicer_binary()
     print(f"slicer {binary}")
     OUT_DIR.mkdir(parents=True, exist_ok=True)
