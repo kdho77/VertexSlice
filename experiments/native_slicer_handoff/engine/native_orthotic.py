@@ -12,13 +12,15 @@ returned. A failure raises and nothing is written by the caller.
 from __future__ import annotations
 
 import math
+import struct
 import sys
 import tempfile
 from pathlib import Path
 
 import numpy as np
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
+from shapely.prepared import prep
 
 from constants import (
     GYROID_K,
@@ -52,10 +54,20 @@ PROD_FIRST = 10.0
 # Process profile: 3 bottom shells, no top shells, gyroid at 26%.
 BOTTOM_SHELL_LAYERS = 3
 TOP_SHELL_LAYERS = 0
-# Period scale whose volumetric density on a filled rectangle is 0.264.
-# Scale 1 (period 4.2 mm) measures about 0.57 and is not the 26% profile.
+# Period scale for the approved 26% gyroid. Not retuned: the reference print
+# uses this spacing. Other presets are the scale whose volumetric fraction on
+# the same filled rectangle is (percent/26) times the 26% fraction.
 GYROID_DENSITY_SCALE = 2.12
+DENSITY_SCALE = {
+    14: 3.664,
+    20: 3.144,
+    26: GYROID_DENSITY_SCALE,
+    32: 2.018,
+    38: 1.523,
+}
 MIN_AREA = 0.5
+# An open chain longer than this is missing wall, not a coincident vertex.
+OPEN_CHAIN_MAX_MM = 1.0
 # Bead overlap the rectangle planner locks to the wall. Below this the shell
 # does not meet the infill, which is the PR #58 failure.
 BOND_MIN_MM = 0.15
@@ -66,6 +78,17 @@ class NativeValidationError(RuntimeError):
         self.report = report
         failed = [item["check"] for item in report["checks"] if not item["ok"]]
         super().__init__("native ApexCore validation failed: " + ", ".join(failed))
+
+
+class NativeUnsupported(RuntimeError):
+    """The native path will not invent a toolpath for this input."""
+
+
+def scale_for_percent(percent: int) -> float:
+    if int(percent) not in DENSITY_SCALE:
+        allowed = ", ".join(f"{item}%" for item in sorted(DENSITY_SCALE))
+        raise NativeUnsupported(f"unsupported density {percent}% (native presets are {allowed})")
+    return DENSITY_SCALE[int(percent)]
 
 
 def _segments(tris: np.ndarray, c: float, eps: float = 1e-7):
@@ -136,6 +159,13 @@ def _stitch(segments, tol=1e-5):
         else:
             opens.append(loop)
     return loops, opens
+
+
+def _chain_len(points) -> float:
+    total = 0.0
+    for a, b in zip(points, points[1:]):
+        total += float(np.linalg.norm(np.asarray(a, dtype=float) - np.asarray(b, dtype=float)))
+    return total
 
 
 def _key(p, tol):
@@ -248,6 +278,7 @@ def sections_of(triangles: np.ndarray, x_offset: float):
         for loop in loops:
             part_z.extend(float(p[2]) for p in loop)
         thickness = (max(part_z) - min(part_z)) if part_z else 0.0
+        open_mm = sum(_chain_len(chain) for chain in opens)
         sections.append(
             {
                 "index": index,
@@ -255,6 +286,7 @@ def sections_of(triangles: np.ndarray, x_offset: float):
                 "polys": polys,
                 "thickness": thickness,
                 "open_chains": len(opens),
+                "open_mm": open_mm,
                 "loops": len(loops),
             }
         )
@@ -302,11 +334,61 @@ def _concentric(region, wall_w):
     return infill
 
 
-def _plan_layer(section, *, bottom_shell: bool):
-    """Two walls, then 26% gyroid. A thin section that cannot hold infill stays walls only.
+def _components(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom]
+    if geom.geom_type == "MultiPolygon":
+        return [g for g in geom.geoms if g.area >= MIN_AREA]
+    return []
 
-    Bottom shells are the first layers of the print, and only where an interior
-    remains after the walls. Thin toe and heel sections are not filled solid.
+
+def _gyroid_in(region, machine_z, scale):
+    if region is None or region.is_empty or region.area < 1.0:
+        return []
+    kept = []
+    for piece in _components(region) or _rings(region):
+        minx, miny, maxx, maxy = piece.bounds
+        if maxx - minx <= 0.4 or maxy - miny <= 0.3:
+            continue
+        raw = gyroid_chains(
+            (minx, miny, maxx, maxy),
+            machine_z,
+            step=0.45,
+            k=GYROID_K / scale,
+            anchor_rectangle=False,
+        )
+        kept.extend(_clip_chains(raw, piece))
+    return kept
+
+
+def _split_density(region, modifiers):
+    """Cut the infill region into (geometry, percent) pieces. Modifiers must not overlap."""
+    if not modifiers:
+        return [(region, None)]
+    pieces = []
+    remaining = region
+    for poly, percent in modifiers:
+        if poly is None or poly.is_empty or remaining.is_empty:
+            continue
+        overlap = remaining.intersection(poly)
+        if overlap.is_empty or overlap.area < 0.5:
+            continue
+        pieces.append((overlap, percent))
+        remaining = remaining.difference(poly)
+    if not remaining.is_empty and remaining.area >= 0.5:
+        pieces.append((remaining, None))
+    return pieces
+
+
+def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modifiers=None):
+    """Two walls, then gyroid at the requested density. A thin section stays walls only.
+
+    Each loop is its own wall. A hole (a name letter) is walled on its boundary.
+    A separate outer (the leader) is walled on its own. Bottom shells are the
+    first layers, and only where an interior remains. Gyroid is clipped per
+    hardness region so one region does not change another's density.
     """
     polys = section["polys"]
     material = unary_union(polys)
@@ -319,6 +401,9 @@ def _plan_layer(section, *, bottom_shell: bool):
     inner_inset = wall_w / 2.0 + (wall_w - OVERLAP)
     outers = _rings(material.buffer(-outer_inset))
     inners = _rings(material.buffer(-inner_inset))
+    # Largest loop first, so the layer starts and ends on the foot, not the leader.
+    outers.sort(key=lambda poly: poly.area, reverse=True)
+    inners.sort(key=lambda poly: poly.area, reverse=True)
     walls = []
     for poly in outers:
         walls.append(("outer", _rotate_bottom(poly.exterior.coords), wall_w, PROD_OUTER))
@@ -326,6 +411,8 @@ def _plan_layer(section, *, bottom_shell: bool):
             walls.append(("inner", _rotate_bottom(hole.coords), wall_w, PROD_INNER))
     for poly in inners:
         walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, PROD_INNER))
+        for hole in poly.interiors:
+            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, PROD_INNER))
     infill = []
     bond_region = None
     sparse = False
@@ -334,20 +421,13 @@ def _plan_layer(section, *, bottom_shell: bool):
         region = material.buffer(-(inner_inset + gap)).intersection(material)
         bond_region = region
         if not region.is_empty and region.area > 1.0:
-            minx, miny, maxx, maxy = region.bounds
-            if maxx - minx > 0.4 and maxy - miny > 0.3:
-                if bottom_shell:
-                    infill = _concentric(region, wall_w)
-                else:
-                    raw = gyroid_chains(
-                        (minx, miny, maxx, maxy),
-                        section["c"],
-                        step=0.45,
-                        k=GYROID_K / GYROID_DENSITY_SCALE,
-                        anchor_rectangle=False,
-                    )
-                    infill = _clip_chains(raw, region)
-                    sparse = bool(infill)
+            if bottom_shell:
+                infill = _concentric(region, wall_w)
+            else:
+                for piece, percent in _split_density(region, modifiers or []):
+                    use = density_percent if percent is None else percent
+                    infill.extend(_gyroid_in(piece, section["c"], scale_for_percent(use)))
+                sparse = bool(infill)
     return {
         "walls": walls,
         "infill": infill,
@@ -357,36 +437,140 @@ def _plan_layer(section, *, bottom_shell: bool):
         "material": material,
         "bond_region": bond_region,
         "outers": outers,
+        "density_percent": density_percent,
     }
 
 
-def _inside(line: LineString, geom) -> bool:
-    if geom is None or geom.is_empty or line.length < 1e-6:
+def _travel_cache(material, walls=None):
+    """One buffered outline per layer. Buffering it on every hop was the slow step."""
+    if material is None or material.is_empty:
+        grown = None
+        ready = None
+        components = []
+    else:
+        grown = material.buffer(0.15)
+        ready = prep(grown)
+        components = _components(material)
+    return {
+        "material": material,
+        "ready": ready,
+        "components": components,
+        "covers": [(poly, poly.buffer(0.2)) for poly in components],
+        "walls": walls,
+    }
+
+
+def _inside(line: LineString, cache) -> bool:
+    if line.length < 1e-6:
         return True
-    return geom.buffer(0.15).covers(line)
+    ready = None if cache is None else cache.get("ready")
+    if ready is None:
+        return False
+    return bool(ready.covers(line))
 
 
-def _connect(start, end, material, outer_poly):
-    """Straight interior move, else the existing comb, else the heel arc."""
+def _owner(cache, point):
+    if not cache or not cache["covers"]:
+        return None
+    pt = Point(float(point[0]), float(point[1]))
+    for poly, cover in cache["covers"]:
+        if cover.covers(pt):
+            return poly
+    return None
+
+
+def _crosses_hole(line: LineString, poly: Polygon) -> bool:
+    for ring in poly.interiors:
+        hole = Polygon(ring)
+        if hole.is_empty:
+            continue
+        if line.intersection(hole).length > 0.2:
+            return True
+    return False
+
+
+def _wall_lines(plan):
+    lines = []
+    for _feature, pts, _w, _s in plan.get("walls") or []:
+        if len(pts) >= 2:
+            lines.append(LineString(pts))
+    if not lines:
+        return None
+    return unary_union(lines)
+
+
+def _blocked_by_wall(line: LineString, walls) -> bool:
+    """A chord that meets a wall away from its endpoints is a crossing."""
+    if walls is None or walls.is_empty or line.length < 1e-3:
+        return False
+    hit = line.intersection(walls)
+    if hit.is_empty:
+        return False
+
+    def interior(point) -> bool:
+        dist = float(line.project(point))
+        return 0.2 < dist < line.length - 0.2
+
+    if hit.geom_type == "Point":
+        return interior(hit)
+    if hit.geom_type == "MultiPoint":
+        return any(interior(point) for point in hit.geoms)
+    return float(getattr(hit, "length", 0.0)) > 0.05
+
+
+def _connect(start, end, cache, outer_poly=None):
+    """Straight move inside one loop, else comb that loop, else a retracted hop.
+
+    Comb stays in the loop that holds both ends, holes included, so a name
+    stroke is not crossed. A leader is its own loop. The hop between two
+    loops is a straight non-extruding move and only when it does not enter a
+    hole. The 1.5 mm retract is the same hop the reference uses past 2 mm.
+    """
     start = (float(start[0]), float(start[1]))
     end = (float(end[0]), float(end[1]))
     if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-4:
         return [start, end], "same"
     line = LineString([start, end])
-    if _inside(line, material):
+    walls = None if cache is None else cache.get("walls")
+    if _inside(line, cache) and not _blocked_by_wall(line, walls):
         return [start, end], "interior"
-    from comb_travel import _LayerGeom, heel_route, plan_travel, route_in_polygon
+    components = [] if cache is None else cache["components"]
+    home = _owner(cache, start)
+    dest = _owner(cache, end)
+    if home is not None and home is dest:
+        from comb_travel import _LayerGeom, heel_route, plan_travel, route_in_polygon
 
-    geom = _LayerGeom(outer_poly, None)
-    path, kind = plan_travel(start, end, geom, False, False)
-    if path is not None:
-        return path, kind
-    routed = route_in_polygon(start, end, outer_poly)
-    if routed:
-        return routed, "comb"
-    heel = heel_route(start, end, outer_poly)
-    if heel:
-        return heel, "heel"
+        geom = _LayerGeom(home, None)
+        path, kind = plan_travel(start, end, geom, False, False)
+        if path is not None:
+            return path, kind
+        routed = route_in_polygon(start, end, home)
+        if routed:
+            return routed, "comb"
+        heel = heel_route(start, end, home)
+        if heel:
+            return heel, "heel"
+        return [start, end], "unrouted"
+    if home is not None and dest is not None and home is not dest:
+        if any(_crosses_hole(line, poly) for poly in components):
+            return [start, end], "unrouted"
+        return [start, end], "island"
+    # One end is off the part. Keep the old single-loop comb when we still
+    # have one outer, so a seam move that starts just outside can come in.
+    target = home or dest or outer_poly
+    if target is not None and getattr(target, "geom_type", "") == "Polygon":
+        from comb_travel import _LayerGeom, heel_route, plan_travel, route_in_polygon
+
+        geom = _LayerGeom(target, None)
+        path, kind = plan_travel(start, end, geom, False, False)
+        if path is not None:
+            return path, kind
+        routed = route_in_polygon(start, end, target)
+        if routed:
+            return routed, "comb"
+        heel = heel_route(start, end, target)
+        if heel:
+            return heel, "heel"
     return [start, end], "unrouted"
 
 
@@ -408,11 +592,13 @@ def _emit_paths(section, plan):
     outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else material
     if outer.geom_type != "Polygon":
         outer = max(_rings(outer), key=lambda g: g.area)
+    walls = _wall_lines(plan)
+    cache = _travel_cache(material, walls)
     moves = []
     cursor = None
     for feature, pts, width, speed in items:
         if cursor is not None:
-            path, kind = _connect(cursor, pts[0], material, outer)
+            path, kind = _connect(cursor, pts[0], cache, outer)
             moves.append(("travel", path, None, PROD_TRAVEL, kind))
         moves.append((feature, pts, width, speed, "extrude"))
         cursor = pts[-1]
@@ -460,12 +646,16 @@ class _Out:
             self.filament += e
 
 
-def _production_start():
+def _production_start(density_percent: int = 26, region_percents: list[int] | None = None):
     """Executable start of an Orca ApexCore file. Temps, fans, and pressure advance are resolved."""
+    region_note = ""
+    if region_percents:
+        shown = ", ".join(f"{item}%" for item in region_percents)
+        region_note = f" regions {shown}."
     return [
         "; HEADER_BLOCK_START",
         "; native ApexCore. No Orca slice. No post-slice rewrite.",
-        f"; layer height {H:.2f} mm. {TEMP_C} C. sparse infill 26% gyroid. bottom shells {BOTTOM_SHELL_LAYERS}.",
+        f"; layer height {H:.2f} mm. {TEMP_C} C. sparse infill {int(density_percent)}% gyroid.{region_note} bottom shells {BOTTOM_SHELL_LAYERS}.",
         "; CONFIG_BLOCK_START",
         "; print_direction = toe_first",
         f"; slow_down_layer_time = {MIN_LAYER_S:.0f}",
@@ -600,7 +790,7 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
             if len(pts) >= 2:
                 lines.append(LineString(pts))
         toolpaths.append(unary_union(lines) if lines else None)
-    motion = motion_defects(text, zones, toolpaths)
+    motion = motion_defects(text, zones, toolpaths, island_hops=True)
     outside = motion["outside"] + unrouted
     outside_mm = motion["outside_mm"]
     add(
@@ -719,6 +909,7 @@ def _layer_entry(prev, moves, plan):
             break
     if dest is None:
         return None
+    cache = _travel_cache(plan["material"], _wall_lines(plan))
     if math.hypot(dest[0] - prev[0], dest[1] - prev[1]) < 1e-3:
         return None
     material = plan["material"]
@@ -726,8 +917,40 @@ def _layer_entry(prev, moves, plan):
     if outer.geom_type != "Polygon":
         rings = _rings(outer)
         outer = max(rings, key=lambda g: g.area) if rings else material
-    path, kind = _connect(prev, dest, material, outer)
+    path, kind = _connect(prev, dest, cache, outer)
     return ("travel", path, None, PROD_TRAVEL, kind)
+
+
+def _outer_seams(plan):
+    seams = []
+    for feature, pts, _w, _s in plan.get("walls") or []:
+        if feature == "outer" and pts:
+            seams.append((pts[0], None))
+    # Pair each seam with the outer loop that contains it. The largest loop is the foot.
+    paired = []
+    for seam, _poly in seams:
+        owner = None
+        for poly in plan.get("outers") or []:
+            if poly.buffer(0.6).covers(Point(float(seam[0]), float(seam[1]))):
+                if owner is None or poly.area > owner.area:
+                    owner = poly
+        paired.append((seam, owner))
+    return paired
+
+
+def _seam_point(plan, point=None, cache=None):
+    """Bottom seam of the loop the nozzle is on, else the largest loop (the foot)."""
+    paired = _outer_seams(plan)
+    if not paired:
+        return None
+    if point is not None and cache is not None:
+        home = _owner(cache, point)
+        if home is not None:
+            for seam, owner in paired:
+                if owner is home or (owner is not None and home.buffer(0.4).covers(Point(*seam))):
+                    return seam
+    foot = max(paired, key=lambda item: -1.0 if item[1] is None else item[1].area)
+    return foot[0]
 
 
 def _end_point(moves):
@@ -737,14 +960,79 @@ def _end_point(moves):
     return None
 
 
-def build_gcode(triangles: np.ndarray, *, x_offset: float = 0.0) -> tuple[str, dict]:
+def _modifier_layers(sections, regions, x_offset: float):
+    """Per main layer, the modifier polygons and their densities. Overlap refuses."""
+    if not regions:
+        return [[] for _ in sections]
+    prepared = []
+    for region in regions:
+        pattern = (region.get("pattern") or "gyroid").strip().lower()
+        if pattern not in ("gyroid", ""):
+            raise NativeUnsupported(f"unsupported region pattern {pattern}")
+        percent = int(region["percent"])
+        scale_for_percent(percent)
+        tris = np.asarray(region["triangles"], dtype=np.float64)
+        if tris.ndim != 3 or tris.shape[1:] != (3, 3) or len(tris) == 0:
+            raise NativeUnsupported("hardness region has no mesh")
+        try:
+            mod_sections = sections_of(tris, x_offset)
+        except ValueError as exc:
+            raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc
+        prepared.append((mod_sections, percent))
+    by_c = []
+    for section in sections:
+        mods = []
+        for mod_sections, percent in prepared:
+            match = next((item for item in mod_sections if abs(item["c"] - section["c"]) < 1e-6), None)
+            if match is None:
+                continue
+            if match.get("open_mm", 0.0) > OPEN_CHAIN_MAX_MM:
+                raise NativeUnsupported(
+                    f"hardness region is non-manifold ({match['open_mm']:.1f} mm open at Z {section['c']:.3f})"
+                )
+            shape = unary_union(match["polys"])
+            mods.append((shape, percent))
+        for i, (poly_a, pct_a) in enumerate(mods):
+            for poly_b, pct_b in mods[i + 1 :]:
+                if pct_a == pct_b:
+                    continue
+                shared = poly_a.intersection(poly_b)
+                if not shared.is_empty and shared.area > 1.0:
+                    raise NativeUnsupported(
+                        f"overlapping hardness regions {pct_a}% and {pct_b}% at Z {section['c']:.3f}"
+                    )
+        by_c.append(mods)
+    return by_c
+
+
+def build_gcode(
+    triangles: np.ndarray,
+    *,
+    x_offset: float = 0.0,
+    density_percent: int = 26,
+    regions: list | None = None,
+) -> tuple[str, dict]:
+    scale_for_percent(int(density_percent))
     sections = sections_of(triangles, x_offset)
+    open_worst = max((section.get("open_mm", 0.0) for section in sections), default=0.0)
+    if open_worst > OPEN_CHAIN_MAX_MM:
+        raise NativeUnsupported(
+            f"non-manifold or unreadable mesh: {open_worst:.1f} mm open slice chain"
+        )
+    modifiers = _modifier_layers(sections, regions or [], x_offset)
     count = len(sections)
     plans = []
     for ordinal, section in enumerate(sections):
         bottom = ordinal < BOTTOM_SHELL_LAYERS
         top = TOP_SHELL_LAYERS > 0 and ordinal >= count - TOP_SHELL_LAYERS
-        plans.append(_plan_layer(section, bottom_shell=bottom or top))
+        plans.append(
+            _plan_layer(
+                section,
+                bottom_shell=bottom or top,
+                density_percent=int(density_percent),
+                modifiers=modifiers[ordinal],
+            )
+        )
     moves_by_layer = []
     prev = None
     for ordinal, (section, plan) in enumerate(zip(sections, plans)):
@@ -761,14 +1049,30 @@ def build_gcode(triangles: np.ndarray, *, x_offset: float = 0.0) -> tuple[str, d
         entry = _layer_entry(prev, moves, plan)
         if entry is not None:
             moves = [entry] + moves
+        # Finish on this layer's seam. The next belt advance then starts on the
+        # bottom face, which is where the printed reference advances the belt.
+        end = _end_point(moves)
+        cache = _travel_cache(plan["material"], _wall_lines(plan))
+        seam = _seam_point(plan, end, cache)
+        if seam is not None and end is not None and math.hypot(seam[0] - end[0], seam[1] - end[1]) > 0.05:
+            outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else plan["material"]
+            path, kind = _connect(end, seam, cache, outer)
+            moves.append(("travel", path, None, PROD_TRAVEL, kind))
         moves_by_layer.append(moves)
         prev = _end_point(moves) or prev
     out = _Out()
-    for line in _production_start():
+    region_percents = sorted({int(region["percent"]) for region in (regions or [])})
+    for line in _production_start(int(density_percent), region_percents):
         out.add(line)
-    for section, moves in zip(sections, moves_by_layer):
+    for section, plan, moves in zip(sections, plans, moves_by_layer):
         out.add(";LAYER_CHANGE")
         out.add(f";Z:{section['c']:.3f}")
+        if out.x is None:
+            # The reference parks on the first seam before the first belt advance.
+            seam = _seam_point(plan)
+            if seam is not None:
+                out.add(f"G1 X{seam[0]:.3f} Y{seam[1]:.3f} F{feed(PROD_TRAVEL)}")
+                out.x, out.y = seam
         # Bare belt advance at the current nozzle X Y. The seam move is a later travel.
         out.add(f"G1 Z{section['c']:.3f} F{feed(PROD_TRAVEL)}")
         out.z = section["c"]
@@ -788,9 +1092,32 @@ def build_gcode(triangles: np.ndarray, *, x_offset: float = 0.0) -> tuple[str, d
     text = "\n".join(out.lines) + "\n"
     report = _validate(sections, plans, moves_by_layer, text)
     report["filament_mm"] = round(out.filament, 2)
+    report["density_percent"] = int(density_percent)
+    report["regions"] = [
+        {"percent": int(region["percent"]), "pattern": (region.get("pattern") or "gyroid")}
+        for region in (regions or [])
+    ]
+    report["max_loops"] = max(section["loops"] for section in sections)
+    report["layers_with_holes"] = sum(
+        1 for section in sections if any(len(poly.interiors) for poly in section["polys"])
+    )
     return text, report
 
 
-def slice_stl(path: Path, *, x_offset: float = 0.0) -> tuple[str, dict]:
-    triangles = read_stl(Path(path))
-    return build_gcode(triangles, x_offset=x_offset)
+def slice_stl(
+    path: Path,
+    *,
+    x_offset: float = 0.0,
+    density_percent: int = 26,
+    regions: list | None = None,
+) -> tuple[str, dict]:
+    try:
+        triangles = read_stl(Path(path))
+    except (OSError, ValueError, struct.error) as exc:
+        raise NativeUnsupported(f"unreadable mesh: {exc}") from exc
+    return build_gcode(
+        triangles,
+        x_offset=x_offset,
+        density_percent=density_percent,
+        regions=regions,
+    )

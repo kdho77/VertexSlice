@@ -15,7 +15,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Point, Polygon
 from shapely.prepared import prep
 
 ENGINE = Path(__file__).resolve().parent
@@ -65,7 +65,66 @@ def _words(code: str) -> dict:
     return out
 
 
-def motion_defects(text: str, zones, toolpaths) -> dict:
+def _components(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom]
+    if geom.geom_type == "MultiPolygon":
+        return list(geom.geoms)
+    return []
+
+
+_HOP_CACHE: dict = {}
+
+
+def _layer_parts(raw):
+    """Buffered loops for one layer. Cleared at the start of each file check."""
+    key = id(raw)
+    cached = _HOP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    parts = []
+    for poly in _components(raw):
+        holes = []
+        for ring in poly.interiors:
+            hole = Polygon(ring)
+            if not hole.is_empty and hole.area > 0.2:
+                holes.append(hole)
+        parts.append((poly.buffer(0.25), holes))
+    packed = (parts, raw.buffer(0.6))
+    _HOP_CACHE[key] = packed
+    return packed
+
+
+def _island_hop(seg: LineString, raw) -> bool:
+    """Non-extruding hop between two loops that does not enter a hole."""
+    if raw is None or raw.is_empty or raw.geom_type != "MultiPolygon":
+        return False
+    parts, grown = _layer_parts(raw)
+    if len(parts) < 2:
+        return False
+    start = Point(seg.coords[0])
+    end = Point(seg.coords[-1])
+    home = dest = None
+    for cover, _holes in parts:
+        if home is None and cover.covers(start):
+            home = _holes
+        if dest is None and cover.covers(end):
+            dest = _holes
+    if home is None or dest is None or home is dest:
+        return False
+    leaked = seg.difference(grown)
+    if leaked.is_empty:
+        return True
+    for _cover, holes in parts:
+        for hole in holes:
+            if hole.intersection(leaked).length > 0.15:
+                return False
+    return True
+
+
+def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False) -> dict:
     """Check every XY move against that layer's outline.
 
     `zones` and `toolpaths` line up with `;LAYER_CHANGE` blocks. A zone is
@@ -96,6 +155,7 @@ def motion_defects(text: str, zones, toolpaths) -> dict:
             "lead_ins_outside": 0,
             "detail": f"layer_blocks={len(layers)} zones={len(zones)}",
         }
+    _HOP_CACHE.clear()
     prepared = []
     buffered = []
     for zone in zones:
@@ -107,8 +167,9 @@ def motion_defects(text: str, zones, toolpaths) -> dict:
             buffered.append(grown)
             prepared.append(prep(grown))
     pos = None
-    for lines, ready, zone, paths in zip(layers, prepared, buffered, toolpaths):
+    for layer_i, (lines, ready, zone, paths) in enumerate(zip(layers, prepared, buffered, toolpaths)):
         pending_z = False
+        raw_zone = zones[layer_i]
         for line in lines:
             code = line.split(";", 1)[0].strip()
             if not code.startswith("G0") and not code.startswith("G1"):
@@ -141,10 +202,13 @@ def motion_defects(text: str, zones, toolpaths) -> dict:
                 if ready is None or not ready.covers(seg):
                     leaked = length if zone is None else float(seg.difference(zone).length)
                 if leaked > 0.05:
-                    outside += 1
-                    outside_mm += leaked
-                    if pending_z and "E" in words:
-                        lead_outside += 1
+                    extruding = "E" in words
+                    hop = island_hops and not extruding and _island_hop(seg, raw_zone)
+                    if not hop:
+                        outside += 1
+                        outside_mm += leaked
+                        if pending_z and extruding:
+                            lead_outside += 1
                 if pending_z and "E" in words and length > 0.2:
                     # Touching the path at one end is still a lead-in. The
                     # middle of a real wall or infill segment lies on it.

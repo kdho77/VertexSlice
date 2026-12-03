@@ -37,36 +37,69 @@ def _interp(p, q, vp, vq):
 
 
 def marching_squares(xs, ys, values):
-    """Zero-contour segments inside the grid. `values` has shape (ny, nx)."""
+    """Zero-contour segments inside the grid. `values` has shape (ny, nx).
+
+    Same crossings as the cell loop: an exact zero is treated as -1e-12 inside
+    that cell only, edges are visited bottom, right, top, left, and a four-edge
+    cell is paired by the sign of the corner average. Cells are emitted in
+    row-major order.
+    """
+    v00 = np.where(values[:-1, :-1] == 0.0, -1e-12, values[:-1, :-1])
+    v10 = np.where(values[:-1, 1:] == 0.0, -1e-12, values[:-1, 1:])
+    v11 = np.where(values[1:, 1:] == 0.0, -1e-12, values[1:, 1:])
+    v01 = np.where(values[1:, :-1] == 0.0, -1e-12, values[1:, :-1])
+    edge_b = (v00 * v10) < 0.0
+    edge_r = (v10 * v11) < 0.0
+    edge_t = (v11 * v01) < 0.0
+    edge_l = (v01 * v00) < 0.0
+
+    def _t(vp, vq):
+        denom = vq - vp
+        out = np.full(vp.shape, 0.5)
+        ok = np.abs(denom) >= 1e-15
+        np.divide(-vp, denom, out=out, where=ok)
+        np.clip(out, 0.0, 1.0, out=out)
+        return out
+
+    x0 = xs[:-1]
+    x1 = xs[1:]
+    y0 = ys[:-1]
+    y1 = ys[1:]
+    tb = _t(v00, v10)
+    tr = _t(v10, v11)
+    tt = _t(v11, v01)
+    tl = _t(v01, v00)
+    pb_x = x0[None, :] + tb * (x1 - x0)[None, :]
+    pb_y = np.broadcast_to(y0[:, None], tb.shape)
+    pr_x = np.broadcast_to(x1[None, :], tr.shape)
+    pr_y = y0[:, None] + tr * (y1 - y0)[:, None]
+    pt_x = x1[None, :] + tt * (x0 - x1)[None, :]
+    pt_y = np.broadcast_to(y1[:, None], tt.shape)
+    pl_x = np.broadcast_to(x0[None, :], tl.shape)
+    pl_y = y1[:, None] + tl * (y0 - y1)[:, None]
+    count = edge_b.astype(np.int8) + edge_r.astype(np.int8) + edge_t.astype(np.int8) + edge_l.astype(np.int8)
+    js, ixs = np.nonzero((count == 2) | (count == 4))
     segs = []
-    ny, nx = values.shape
-    for j in range(ny - 1):
-        for i in range(nx - 1):
-            corners = (
-                (xs[i], ys[j], values[j, i]),
-                (xs[i + 1], ys[j], values[j, i + 1]),
-                (xs[i + 1], ys[j + 1], values[j + 1, i + 1]),
-                (xs[i], ys[j + 1], values[j + 1, i]),
-            )
-            crosses = []
-            for a, b in ((0, 1), (1, 2), (2, 3), (3, 0)):
-                va, vb = corners[a][2], corners[b][2]
-                if va == 0.0:
-                    va = -1e-12
-                if vb == 0.0:
-                    vb = -1e-12
-                if va * vb < 0.0:
-                    crosses.append(_interp(corners[a], corners[b], va, vb))
-            if len(crosses) == 2:
+    for j, i in zip(js.tolist(), ixs.tolist()):
+        crosses = []
+        if edge_b[j, i]:
+            crosses.append((float(pb_x[j, i]), float(pb_y[j, i])))
+        if edge_r[j, i]:
+            crosses.append((float(pr_x[j, i]), float(pr_y[j, i])))
+        if edge_t[j, i]:
+            crosses.append((float(pt_x[j, i]), float(pt_y[j, i])))
+        if edge_l[j, i]:
+            crosses.append((float(pl_x[j, i]), float(pl_y[j, i])))
+        if len(crosses) == 2:
+            segs.append((crosses[0], crosses[1]))
+        elif len(crosses) == 4:
+            center = (float(v00[j, i]) + float(v10[j, i]) + float(v11[j, i]) + float(v01[j, i])) / 4.0
+            if center > 0.0:
                 segs.append((crosses[0], crosses[1]))
-            elif len(crosses) == 4:
-                center = sum(c[2] for c in corners) / 4.0
-                if center > 0.0:
-                    segs.append((crosses[0], crosses[1]))
-                    segs.append((crosses[2], crosses[3]))
-                else:
-                    segs.append((crosses[1], crosses[2]))
-                    segs.append((crosses[3], crosses[0]))
+                segs.append((crosses[2], crosses[3]))
+            else:
+                segs.append((crosses[1], crosses[2]))
+                segs.append((crosses[3], crosses[0]))
     return segs
 
 
