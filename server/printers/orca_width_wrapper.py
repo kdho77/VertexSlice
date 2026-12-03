@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Hand the production chain's settings to orca-slicer at 1.2 mm.
+"""Hand the production chain's settings to orca-slicer for PodoPrinter.
 
 The production chain writes the flattened machine and process JSON, then
 invokes whatever ``ORCA_SLICER_BIN`` points at. For a PodoPrinter slice that
-path is this wrapper. It sets the nozzle and every line width from the
-PodoPrinter process profile, then replaces itself with the real binary.
+path is this wrapper. It sets the nozzle and every line width to 1.2 mm and
+the wall and infill speeds to 18 mm/s, then replaces itself with the real
+binary. The 1.15 extrusion multiplier is applied after the chain.
 
-It does not edit filament flow, so ApexLight foaming stays and ApexCore does
-not gain it. It does not change the model argument, so the slicer builds no
-leader. It does not rewrite E; the slicer computes extrusion from the width.
+It does not edit filament flow, so ApexLight foaming stays at 0.72 and
+ApexCore does not gain it. It does not emit a firmware flow override or a
+tool mix. It does not change the model argument, so the slicer builds no
+leader. It does not rewrite E; the slicer computes extrusion.
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ _REPO = Path(__file__).resolve().parents[2]
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
-from server.printers.line_width import apply_line_width_file
+from server.printers.line_width import apply_flow_and_speed_file, apply_line_width_file
 
 
 def _settings_paths(argv: list[str]) -> list[Path]:
@@ -49,10 +51,12 @@ def main(argv: list[str]) -> None:
             sys.stderr.write(f"PodoPrinter width wrapper: missing settings {path}\n")
             raise SystemExit(2)
         changed = apply_line_width_file(path, material)
+        changed.extend(apply_flow_and_speed_file(path, material))
         patched.extend(f"{path.name}:{key}" for key in changed)
     sys.stderr.write(
         "PodoPrinter width wrapper: nozzle 1.2 mm, line widths 1.2 mm, "
-        f"material {material}, no leader, slicer computes E ({len(patched)} keys)\n"
+        f"walls and infill 18 mm/s, flow 1.15 after the chain, material {material}, "
+        f"no leader, slicer computes base E ({len(patched)} keys)\n"
     )
     os.execv(real, [real, *argv[1:]])
 

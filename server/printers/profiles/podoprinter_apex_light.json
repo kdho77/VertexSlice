@@ -14,18 +14,28 @@
   },
   "foaming": true,
   "filament_flow_ratio_kept": "0.72",
+  "print_flow_ratio": "1.15",
+  "speeds_mm_s": {
+    "outer_wall_speed": "18",
+    "inner_wall_speed": "18",
+    "sparse_infill_speed": "18",
+    "internal_solid_infill_speed": "18",
+    "gap_infill_speed": "18",
+    "top_surface_speed": "18"
+  },
   "kept_from_production": [
     "layer_height",
-    "speeds",
     "temperatures",
-    "flow ratios",
     "filament_flow_ratio",
+    "feature_flow_ratios",
     "retraction",
     "wall_loops",
     "sparse_infill_pattern",
     "sparse_infill_density",
-    "fan ramp"
+    "fan ramp",
+    "initial_layer_speed",
+    "travel_speed"
   ],
   "leader": false,
-  "note": "Foaming stays the production ApexLight filament (flow 0.72, nozzle 260 C, belt 0 C). The slicer computes extrusion from the 1.2 mm widths. E is not scaled by hand. The input STL is sliced as-is; no leader block is added."
+  "note": "Foaming stays the production ApexLight filament (flow 0.72, nozzle 260 C, belt 0 C). print_flow_ratio 1.15 multiplies the chain's computed extrusion. It is not a firmware flow override and not a tool mix. The slicer still computes the base E. Outer and inner walls are 18 mm/s. Infill speeds that were 26 mm/s are 18 mm/s, the same ratio as the outer wall. Moves that would exceed 14 mm3/s are slowed. The input STL is sliced as-is; no leader block is added."
 }

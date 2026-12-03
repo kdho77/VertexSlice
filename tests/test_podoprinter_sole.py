@@ -131,7 +131,15 @@ def _exec_until_layer(text: str) -> list[str]:
     return out
 
 
-def _adapt(text: str, *, nozzle: int = 225, belt: int = 0, length: float = 50.0, name: str = "ApexCore") -> str:
+def _adapt(
+    text: str,
+    *,
+    nozzle: int = 225,
+    belt: int = 0,
+    length: float = 50.0,
+    name: str = "ApexCore",
+    extrusion_multiplier: float = 1.0,
+) -> str:
     return adapt_podoprinter_gcode(
         text,
         PODOPRINTER_SOLE,
@@ -139,6 +147,7 @@ def _adapt(text: str, *, nozzle: int = 225, belt: int = 0, length: float = 50.0,
         belt_c=belt,
         belt_length_mm=length,
         material_name=name,
+        extrusion_multiplier=extrusion_multiplier,
     )
 
 
@@ -245,6 +254,15 @@ class DialectTest(unittest.TestCase):
         self.assertIn("G1 X75 Y0.3 F24000", body)
         travel = next(line for line in body.splitlines() if "F24000" in line)
         self.assertNotIn("E", travel.split(";", 1)[0])
+
+    def test_profile_multiplier_scales_extrusion_and_not_retracts(self):
+        text = _adapt(_engine_gcode(), extrusion_multiplier=1.15)
+        self.assertIn("extrusion multiplier 1.15", text)
+        self.assertIn("Not M221. Not M567.", text)
+        self.assertNotIn("\nM221", text)
+        self.assertNotIn("\nM567", text)
+        self.assertIn("G1 X80 Y0.4 E0.575", text)
+        self.assertNotIn("E0.5\n", text)
 
     def test_extrusion_math_and_extruder_speed_cap(self):
         text = _adapt(_engine_gcode())
@@ -627,6 +645,24 @@ class LineWidthProfileTest(unittest.TestCase):
         filament = {"filament_flow_ratio": ["0.72"], "nozzle_temperature": ["260"]}
         self.assertEqual(apply_line_width(filament, "apex_light"), [])
         self.assertEqual(filament["filament_flow_ratio"], ["0.72"])
+
+        from server.printers.line_width import SPEED_KEYS, apply_flow_and_speed
+
+        self.assertEqual(core["print_flow_ratio"], "1.15")
+        self.assertEqual(apex_light["print_flow_ratio"], "1.15")
+        for key in SPEED_KEYS:
+            self.assertEqual(core["speeds_mm_s"][key], "18")
+            self.assertEqual(apex_light["speeds_mm_s"][key], "18")
+        flowed = apply_flow_and_speed(process, "apex_core")
+        self.assertEqual(flowed, list(SPEED_KEYS))
+        self.assertEqual(process["outer_wall_speed"], "18")
+        self.assertEqual(process["inner_wall_speed"], "18")
+        self.assertEqual(process["sparse_infill_speed"], "18")
+        self.assertNotIn("print_flow_ratio", process)
+        self.assertEqual(process["filament_flow_ratio"], "1.03")
+        self.assertEqual(apply_flow_and_speed(filament, "apex_light"), [])
+        self.assertEqual(filament["filament_flow_ratio"], ["0.72"])
+        self.assertNotIn("print_flow_ratio", filament)
 
 
 class ReviewFileTest(unittest.TestCase):

@@ -261,6 +261,23 @@ Out of scope for this change. Required before a print:
 
 Wall filament is outer plus inner. Both files have gyroid sparse infill, so they are not outline-only. E was not scaled by hand. ApexLight's ratios sit on 1.2 because its production E/mm targets are the Cura numbers. ApexCore's chain is calibrated near 0.18 E/mm at 1.0 mm width, so its outer 0.230 is about 1.2× that chain, and 1.24× the older Cura 0.1859 figure.
 
+## Flow 115% and 18 mm/s walls
+
+Kendon, 3 Dec 2026: a new file at 115%, and drop the speed. The 1.2 mm test files above stay byte-identical (`a81976b2`, `f52aa966`). The new files are the same STL on the same chain.
+
+`print_flow_ratio` is `1.15` on both PodoPrinter process profiles. The slicer still computes the base extrusion at the production filament flow (ApexCore 1.03, ApexLight 0.72). The dialect then multiplies positive extrusion by 1.15. ApexCore's forefoot match rewrites bead E from width, so putting 1.15 into the slicer preset dropped the toe off 1.15; applying it after the chain keeps every feature, including the toe, at 1.15× the previous file. There is no `M221` and no `M567`.
+
+Outer wall, inner wall, sparse infill, internal solid infill, gap infill, and top surface are 18 mm/s in the slicer. Outer wall and those infill speeds were 26 mm/s, so infill drops by 18/26. Inner wall was 42 mm/s. A move whose volumetric rate would exceed 14 mm³/s after the 1.15 multiplier is given a lower F. First-layer speed, travel, temperatures, layer height, 1.2 mm widths, fan, `G32`, and the absence of `G28` stay as they were. No leader is added. Belt-surface outer walls that the ApexLight post-process holds at 20 mm/s (`F1200`) stay at 20 mm/s.
+
+| | ApexCore | ApexLight |
+| --- | --- | --- |
+| file | `PodoPrinter_ApexCore_flow115.gcode` | `PodoPrinter_ApexLight_flow115.gcode` |
+| sha256 | `c88473597a9c788ab269df278dbd76226ffa75008698c8785d183a6fcc261de1` | `d5bac7ab87b78cb69537ff59099bb9b45958970d9adf6c88c630c45de31837b3` |
+| E/mm vs previous file | outer 1.150, inner 1.150, infill 1.150 | outer 1.150, inner 1.150, infill 1.150 |
+| wall feed | outer mean 17.95 mm/s, 96% at 18; inner mean 17.89 mm/s, 91% at 18 | outer mean 18.11 mm/s, 91% at 18 and 7% at 20; inner mean 17.94 mm/s, 95% at 18 |
+| infill feed | mean 19.02 mm/s, max volumetric 14.00 mm³/s | 18 mm/s, max volumetric 12.97 mm³/s |
+| estimated time | 2h 4m 51s (was 1h 18m 35s) | 2h 5m 7s (was 1h 18m 47s) |
+
 ## Handoff
 
 Done:
@@ -271,6 +288,7 @@ Done:
 - ApexLight keeps flow 0.72 and its fan ramp. ApexCore has no foaming parameters. The slicer header records 1.20 mm widths.
 - The part fan from the engine preamble is emitted on Fan 0 after G32. ApexCore is S127. ApexLight ramps to S89.2.
 - Test files are under `experiments/podoprinter/test-output/`.
+- Flow 115% files use process `print_flow_ratio` 1.15 and 18 mm/s walls and infill. The 1.2 mm files `a81976b2` and `f52aa966` are unchanged. No `M221`, no `M567`, no leader.
 
 Open:
 

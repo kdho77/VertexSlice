@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Slice one production-style insole per PodoPrinter material at 1.2 mm.
+"""Slice one production-style insole per PodoPrinter material.
 
 The production Apex V2 profiles stay at a 1.0 mm nozzle and 1.0 mm line
 widths. ``run_prepared_slice`` points the production chain at the PodoPrinter
-width wrapper, which sets the nozzle and every line width to 1.2 mm before
-orca-slicer runs. The slicer computes E. This script does not scale E and
-does not add a leader.
+wrapper, which sets the nozzle and every line width to 1.2 mm and wall and
+infill speeds to 18 mm/s before orca-slicer runs. The dialect then multiplies
+positive extrusion by the profile's 1.15. This script does not emit a
+firmware flow override and does not add a leader.
+
+The previous test files stay in place. This writes the 115% files beside them.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -28,8 +32,20 @@ FIXTURE = REPO / "validation/test_models/orthocad_sample_top_insole.stl"
 OUT_DIR = REPO / "experiments/podoprinter/test-output"
 MATERIALS = ("apex_core", "apex_light")
 NAMES = {
-    "apex_core": "PodoPrinter_ApexCore_test.gcode",
-    "apex_light": "PodoPrinter_ApexLight_test.gcode",
+    "apex_core": "PodoPrinter_ApexCore_flow115.gcode",
+    "apex_light": "PodoPrinter_ApexLight_flow115.gcode",
+}
+# The 1.2 mm files this pipeline wrote before the 1.15 flow and 18 mm/s speeds.
+# They are the comparison baseline and must not be rewritten.
+PREVIOUS = {
+    "apex_core": (
+        "PodoPrinter_ApexCore_test.gcode",
+        "a81976b2622dcc629e8f290f64a298f05944878e668454527a4e76dfcaba0184",
+    ),
+    "apex_light": (
+        "PodoPrinter_ApexLight_test.gcode",
+        "f52aa9661ae4ec021d8cbb02de27bae84b5af040e55dec0c83ad339d31a1f5ab",
+    ),
 }
 
 # Published production E/mm at a 1.0 mm bead. The ratio below is measured
@@ -87,13 +103,30 @@ def _require_printable(material: str, gcode: str, measured: dict) -> None:
         raise SystemExit(f"{material} is not a printable PodoPrinter file: " + "; ".join(problems))
 
 
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _require_previous() -> None:
+    for material, (name, digest) in PREVIOUS.items():
+        path = OUT_DIR / name
+        if NAMES[material] == name:
+            raise SystemExit(f"{material} would overwrite {name}")
+        got = _sha256(path)
+        if got != digest:
+            raise SystemExit(f"{name} sha {got} != {digest}")
+
+
 def main() -> int:
+    _require_previous()
     for material in MATERIALS:
         load_overlay(material)
         overlay = load_overlay(material)
         for key in WIDTH_KEYS:
             if overlay["line_widths_mm"][key] != "1.2":
                 raise SystemExit(f"{material} {key} is not 1.2")
+        if overlay.get("print_flow_ratio") != "1.15":
+            raise SystemExit(f"{material} print_flow_ratio is not 1.15")
     binary = find_real_orca()
     if binary is None:
         print("orca-slicer binary not found (set ORCA_SLICER_BIN)", file=sys.stderr)
@@ -139,6 +172,7 @@ def main() -> int:
             "e_per_mm_ratio_vs_production_1_0": ratios,
         }
         print(dest.name, json.dumps(summaries[dest.name], default=str))
+    _require_previous()
     (OUT_DIR / "summaries.json").write_text(json.dumps(summaries, indent=2, default=str) + "\n", encoding="utf-8")
     return 0
 

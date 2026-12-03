@@ -13,16 +13,27 @@
     "top_surface_line_width": "1.2"
   },
   "foaming": false,
+  "print_flow_ratio": "1.15",
+  "speeds_mm_s": {
+    "outer_wall_speed": "18",
+    "inner_wall_speed": "18",
+    "sparse_infill_speed": "18",
+    "internal_solid_infill_speed": "18",
+    "gap_infill_speed": "18",
+    "top_surface_speed": "18"
+  },
   "kept_from_production": [
     "layer_height",
-    "speeds",
     "temperatures",
-    "flow ratios",
+    "filament_flow_ratio",
+    "feature_flow_ratios",
     "retraction",
     "wall_loops",
     "sparse_infill_pattern",
-    "sparse_infill_density"
+    "sparse_infill_density",
+    "initial_layer_speed",
+    "travel_speed"
   ],
   "leader": false,
-  "note": "The slicer computes extrusion from these widths. E is not scaled by hand. ApexCore does not receive ApexLight foaming parameters. The input STL is sliced as-is; no leader block is added."
+  "note": "print_flow_ratio 1.15 multiplies the chain's computed extrusion after ApexCore's forefoot width match, which would otherwise rewrite the toe. It is not a firmware flow override and not a tool mix. The slicer still computes the base E. Outer and inner walls are 18 mm/s. Infill speeds that were 26 mm/s are 18 mm/s, the same ratio as the outer wall. Moves that would exceed 14 mm3/s are slowed. The input STL is sliced as-is; no leader block is added."
 }

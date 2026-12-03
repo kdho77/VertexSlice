@@ -282,6 +282,15 @@ def _banner(printer: PrinterProfile, material_name: str, nozzle_c: float, belt_c
             "; Fan 3 is the factory light and is not commanded",
             "; motion limits and pressure advance: factory (M201 M203 M204 M205 M566 M572 are not emitted)",
             f"; X center { _fmt(printer.x_center) } mm from this model's extrusion bounds",
+            *(
+                [
+                    f"; extrusion multiplier {stats['extrusion_multiplier']:.2f} from the PodoPrinter profile, "
+                    "applied to the chain's E. Not M221. Not M567.",
+                    "; outer wall, inner wall, and infill speeds are 18 mm/s",
+                ]
+                if stats.get("extrusion_multiplier", 1.0) != 1.0
+                else []
+            ),
             f"; belt advance { _fmt(stats['belt_advance_mm']) } mm = model belt length { _fmt(stats['belt_length_mm']) } + margin { _fmt(printer.belt_margin_mm) }",
             "; one insole, plain single-E moves, no M567",
             "",
@@ -402,6 +411,22 @@ def preamble_part_fan(text: str) -> list[str]:
     return part or aux
 
 
+# Nominal outer-wall volumetric rate of the 1.2 mm files, in mm^3/s.
+# The 1.15 multiplier raises that rate unless feed is held down with the speed cut.
+FLOW115_VOLUMETRIC_CAP_MM3_S = 14.0
+
+
+def _feed_for_volume(path_mm: float | None, de: float, feed: float | None, diameter_mm: float) -> float | None:
+    """Lower F so extrusion stays at or under the 14 mm^3/s cap. E is unchanged."""
+    if feed is None or path_mm is None or path_mm <= 1e-9 or de <= 1e-12 or diameter_mm <= 0:
+        return feed
+    area = math.pi * (diameter_mm / 2.0) ** 2
+    rate = (de / path_mm) * area * (feed / 60.0)
+    if rate <= FLOW115_VOLUMETRIC_CAP_MM3_S + 1e-6:
+        return feed
+    return FLOW115_VOLUMETRIC_CAP_MM3_S * 60.0 * path_mm / (de * area)
+
+
 def _feed_for_extrusion(
     path_mm: float | None,
     de: float,
@@ -472,7 +497,12 @@ def _preamble_abs_e(text: str) -> bool:
     return absolute
 
 
-def adapt_body(lines: list[str], printer: PrinterProfile, absolute_e: bool) -> tuple[list[str], dict]:
+def adapt_body(
+    lines: list[str],
+    printer: PrinterProfile,
+    absolute_e: bool,
+    extrusion_multiplier: float = 1.0,
+) -> tuple[list[str], dict]:
     xs: list[float] = []
     ys: list[float] = []
     state = _Axis(abs_e=absolute_e)
@@ -524,14 +554,20 @@ def adapt_body(lines: list[str], printer: PrinterProfile, absolute_e: bool) -> t
         )
     center = (min(xs) + max(xs)) / 2.0
     delta = printer.x_center - center
-    emitted, summary = _emit_body(lines, printer, delta, absolute_e)
+    emitted, summary = _emit_body(lines, printer, delta, absolute_e, extrusion_multiplier)
     summary["x_shift_mm"] = delta
     summary["source_x_center_mm"] = center
     summary["source_x_span_mm"] = span
     return emitted, summary
 
 
-def _emit_body(lines: list[str], printer: PrinterProfile, delta_x: float, absolute_e: bool) -> tuple[list[str], dict]:
+def _emit_body(
+    lines: list[str],
+    printer: PrinterProfile,
+    delta_x: float,
+    absolute_e: bool,
+    extrusion_multiplier: float = 1.0,
+) -> tuple[list[str], dict]:
     state = _Axis(abs_e=absolute_e)
     out: list[str] = []
     xs: list[float] = []
@@ -610,6 +646,10 @@ def _emit_body(lines: list[str], printer: PrinterProfile, delta_x: float, absolu
                 rewritten = _replace_word(rewritten, "E", _fmt(de, 5))
             else:
                 de = raw
+            # Positive extrusion only. Retracts stay a length, not a flow.
+            if de is not None and de > 0 and extrusion_multiplier != 1.0:
+                de *= extrusion_multiplier
+                rewritten = _replace_word(rewritten, "E", _fmt(de, 5))
         has_xyz = any(axis in words for axis in ("X", "Y", "Z"))
         nxt = state.copy()
         for axis, attr in (("X", "x"), ("Y", "y"), ("Z", "z")):
@@ -638,6 +678,10 @@ def _emit_body(lines: list[str], printer: PrinterProfile, delta_x: float, absolu
             limited = _feed_for_extrusion(path, de, nxt.f, has_xyz, printer.max_extrusion_mm_s)
             if limited is not None:
                 emit_f = limited
+            if de > 0 and extrusion_multiplier != 1.0 and printer.filament_diameter_mm:
+                vol_f = _feed_for_volume(path, de, emit_f, printer.filament_diameter_mm)
+                if vol_f is not None:
+                    emit_f = vol_f
             if de > 0:
                 filament += de
                 if nxt.x is not None:
@@ -701,6 +745,7 @@ def adapt_podoprinter_gcode(
     belt_c: float,
     belt_length_mm: float,
     material_name: str,
+    extrusion_multiplier: float = 1.0,
 ) -> str:
     if printer.emit_motion_overrides or printer.emit_pressure_advance or printer.emit_mixing:
         raise PrinterLimitError(f"{printer.display_name}: profile asked to override factory motion or mixing")
@@ -717,7 +762,8 @@ def adapt_podoprinter_gcode(
     if not printer.filament_diameter_verified or printer.filament_diameter_mm is None:
         raise PrinterLimitError(f"{printer.display_name}: filament diameter is not confirmed")
     header, body, trailer = _split(text)
-    body_lines, summary = adapt_body(body, printer, _preamble_abs_e(text))
+    body_lines, summary = adapt_body(body, printer, _preamble_abs_e(text), extrusion_multiplier)
+    summary["extrusion_multiplier"] = extrusion_multiplier
     advance = belt_length_mm + printer.belt_margin_mm
     park = _park_y(printer, summary["y_max"])
     summary["belt_length_mm"] = belt_length_mm
@@ -736,7 +782,14 @@ def adapt_podoprinter_gcode(
     chunks.append(render_end(printer, park, advance))
     chunks.append("; EXECUTABLE_BLOCK_END\n")
     if trailer:
-        chunks.append("\n".join(trailer).rstrip() + "\n")
+        trailer_lines = trailer
+        if extrusion_multiplier != 1.0:
+            rendered = f"{extrusion_multiplier:.2f}"
+            trailer_lines = [
+                f"; print_flow_ratio = {rendered}" if line.startswith("; print_flow_ratio =") else line
+                for line in trailer
+            ]
+        chunks.append("\n".join(trailer_lines).rstrip() + "\n")
     rendered = "".join(chunks)
     _assert_clean(rendered, printer)
     return rendered

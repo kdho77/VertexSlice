@@ -1,11 +1,15 @@
-"""PodoPrinter 1.2 mm nozzle and line widths.
+"""PodoPrinter 1.2 mm nozzle, line widths, flow, and speeds.
 
 Production Apex profiles stay at 1.0 mm. This overlay is applied to the
 flattened machine and process JSON the production chain is about to hand to
-orca-slicer, and only when the printer is PodoPrinter SOLE. Flow ratios, layer
-height, speeds, temperatures, retraction, wall count, gyroid, and infill
-density are not written. Filament foaming keys are not written. The model path
-is not changed, so no leader block is added. Extrusion volume is the slicer's.
+orca-slicer, and only when the printer is PodoPrinter SOLE. Line widths and
+the nozzle are 1.2 mm. Outer and inner wall speeds and the infill speeds
+that were 26 mm/s are 18 mm/s. ``print_flow_ratio`` 1.15 is stored on the
+profile and applied to the finished chain's extrusion, because ApexCore's
+forefoot match rewrites bead E from width. Filament flow, feature flow
+ratios, temperatures, layer height, retraction, wall count, gyroid, and
+infill density are not written. The model path is not changed, so no leader
+block is added.
 """
 from __future__ import annotations
 
@@ -27,6 +31,21 @@ WIDTH_KEYS = (
 )
 
 _ENV_KEYS = ("ORCA_SLICER_BIN", "PODO_REAL_ORCA", "PODO_MATERIAL", "PODO_LINE_WIDTH_MM")
+
+PRINT_FLOW_KEY = "print_flow_ratio"
+PRINT_FLOW_RATIO = "1.15"
+WALL_SPEED_MM_S = "18"
+# Outer wall and these infill speeds are 26 mm/s on the production chain.
+# 18/26 keeps infill volumetric flow under the previous outer-wall rate once
+# print_flow_ratio is 1.15. Inner wall was 42 mm/s and is set to 18 as well.
+SPEED_KEYS = (
+    "outer_wall_speed",
+    "inner_wall_speed",
+    "sparse_infill_speed",
+    "internal_solid_infill_speed",
+    "gap_infill_speed",
+    "top_surface_speed",
+)
 
 
 def overlay_path(material: str) -> Path:
@@ -53,6 +72,14 @@ def load_overlay(material: str) -> dict:
         raise ValueError("ApexLight keeps its foaming settings")
     if data.get("leader"):
         raise ValueError("PodoPrinter profiles must not add a leader")
+    if str(data.get("print_flow_ratio")) != PRINT_FLOW_RATIO:
+        raise ValueError("PodoPrinter print_flow_ratio must be 1.15")
+    speeds = data.get("speeds_mm_s") or {}
+    for key in SPEED_KEYS:
+        if str(speeds.get(key)) != WALL_SPEED_MM_S:
+            raise ValueError(f"{material} {key} must be 18")
+    if material == "apex_light" and str(data.get("filament_flow_ratio_kept")) != "0.72":
+        raise ValueError("ApexLight filament flow stays 0.72")
     return data
 
 
@@ -82,6 +109,36 @@ def apply_line_width(data: dict, material: str) -> list[str]:
 def apply_line_width_file(path: Path, material: str) -> list[str]:
     data = json.loads(path.read_text(encoding="utf-8"))
     changed = apply_line_width(data, material)
+    if changed:
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return changed
+
+
+def apply_flow_and_speed(data: dict, material: str) -> list[str]:
+    """Set wall and infill speeds on a process preset. Filament flow is not written.
+
+    A machine or filament dict has no line widths and is left alone, so
+    ApexLight's filament flow 0.72 stays on the filament preset. The profile
+    ``print_flow_ratio`` is not copied into the slicer preset: ApexCore's
+    forefoot match rewrites bead extrusion from width and would drop the toe
+    off 1.15. The dialect applies that multiplier to the finished chain.
+    """
+    spec = load_overlay(material)
+    if "line_width" not in data and "outer_wall_line_width" not in data:
+        return []
+    changed: list[str] = []
+    for key in SPEED_KEYS:
+        _assign(data, key, str(spec["speeds_mm_s"][key]))
+        changed.append(key)
+    # Touch the flow key so a profile without it fails here, not at slice time.
+    if str(spec.get(PRINT_FLOW_KEY)) != PRINT_FLOW_RATIO:
+        raise ValueError("PodoPrinter print_flow_ratio must be 1.15")
+    return changed
+
+
+def apply_flow_and_speed_file(path: Path, material: str) -> list[str]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    changed = apply_flow_and_speed(data, material)
     if changed:
         path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return changed
