@@ -74,6 +74,16 @@ VERTEXSLICE_TEST_DATABASE_URL=... python3 tests/load_chaos_slice_jobs.py
 
 That script submits 100 jobs at once, repeats one idempotency key, and SIGKILLs the worker whose child is the running job. Drill RSS is Python, not orca-slicer.
 
+Real-slicer load regression (PR #65 VM proof — production Dockerfile, orca-slicer, Postgres):
+
+```bash
+# After: docker build -f Dockerfile.server --build-arg SKIP_DOCKER_SLICE_PROOF=1 -t vertexslice:pr-f91b9f14 .
+# and the same at main 97f117af as vertexslice:main-97f117af
+./scripts/run_loadtest_jobs_stack.sh
+```
+
+`scripts/loadtest_jobs.py` is the collector; results land in `docs/loadtest/2026-12-03-pr65-loadtest.md` by default. See that file for counts, timings, sha256 pairs, and gaps (Railway, Vercel edge, OrthoCAD client).
+
 One local drill on this VM (4 CPUs, Postgres on localhost, drill sleep instead of orca-slicer):
 
 | check | result |
