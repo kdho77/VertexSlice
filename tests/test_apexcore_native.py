@@ -207,6 +207,32 @@ class MotionDefectTest(unittest.TestCase):
         crossed = motion_defects(chord, [punched], [None], island_hops=True)
         self.assertGreater(crossed["outside"], 0)
 
+    def test_overlap_unions_and_letter_counter_stays_solid(self):
+        import math
+
+        import native_orthotic
+        from shapely.geometry import Point
+        from shapely.ops import unary_union
+
+        scale = math.sqrt(2)
+
+        def loop(pts):
+            return [(x, 0.0, y / scale) for x, y in pts]
+
+        foot = loop([(0, 0), (80, 0), (80, 40), (0, 40)])
+        # Overlaps the toe side and sticks out past it. That stick-out is the neck.
+        leader = loop([(70, 10), (100, 5), (100, 30), (70, 25)])
+        letter = loop([(10, 10), (30, 10), (30, 28), (10, 28)])
+        counter = loop([(16, 16), (24, 16), (24, 22), (16, 22)])
+        material = unary_union(native_orthotic._nest([foot, leader, letter, counter], 0.0))
+        self.assertTrue(material.covers(Point(75, 18)), "overlap punched out")
+        self.assertTrue(material.covers(Point(90, 18)), "leader neck dropped")
+        self.assertFalse(material.covers(Point(12, 20)), "letter stroke filled")
+        self.assertTrue(material.covers(Point(20, 19)), "letter counter punched out")
+        apart = loop([(120, 0), (140, 0), (140, 12), (120, 12)])
+        separate = native_orthotic._nest([foot, apart], 0.0)
+        self.assertEqual(len(separate), 2)
+
 
 def _orca_standin(body: bytes):
     import subprocess as subprocess_mod
@@ -417,6 +443,24 @@ def _write_stl(path: Path, tris) -> None:
             handle.write(struct.pack("<12fH", *flat, 0))
 
 
+def _prism(ring, z0, z1):
+    """Closed prism. `ring` is an open polygon in raw XY."""
+    count = len(ring)
+    tris = []
+    for index in range(1, count - 1):
+        tris.append(((*ring[0], z0), (*ring[index + 1], z0), (*ring[index], z0)))
+        tris.append(((*ring[0], z1), (*ring[index], z1), (*ring[index + 1], z1)))
+    for index in range(count):
+        nxt = (index + 1) % count
+        a = (*ring[index], z0)
+        b = (*ring[nxt], z0)
+        c = (*ring[nxt], z1)
+        d = (*ring[index], z1)
+        tris.append((a, b, c))
+        tris.append((a, c, d))
+    return tris
+
+
 def _box_tris(x0, y0, z0, x1, y1, z1, *, skip_y=None):
     """Closed box. skip_y drops the face at that Y so two boxes can share a wall."""
     faces = {
@@ -516,6 +560,169 @@ def _infill_in_holes(text: str, sections) -> int:
         if any(void.covers(point) for void in holes_by_z[z]):
             leaked += 1
     return leaked
+
+
+def _ring_area(ring) -> float:
+    from shapely.geometry import Polygon
+
+    hole = Polygon(ring)
+    return 0.0 if hole.is_empty else float(hole.area)
+
+
+def _paths_by_z(text: str):
+    """Extrusion and travel centerlines keyed by the layer Z comment."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+
+    extrude = {}
+    travel = {}
+    z = None
+    pos = None
+    ex_segs = []
+    tr_segs = []
+
+    def flush():
+        nonlocal ex_segs, tr_segs
+        if z is None:
+            return
+        key = round(z, 3)
+
+        def bundle(segs):
+            lines = [LineString(seg) for seg in segs if LineString(seg).length > 1e-6]
+            if not lines:
+                return None
+            return unary_union(lines)
+
+        extrude[key] = bundle(ex_segs)
+        travel[key] = bundle(tr_segs)
+
+    for raw in text.splitlines():
+        if raw.startswith(";LAYER_CHANGE"):
+            flush()
+            ex_segs = []
+            tr_segs = []
+            z = None
+            continue
+        if raw.startswith(";Z:"):
+            z = float(raw.split(":", 1)[1])
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = {}
+        for part in code.split():
+            if len(part) > 1 and part[0] in "XYZE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    continue
+        if "X" not in words and "Y" not in words:
+            continue
+        if pos is None:
+            if "X" in words and "Y" in words:
+                pos = (words["X"], words["Y"])
+            continue
+        nxt = (words.get("X", pos[0]), words.get("Y", pos[1]))
+        if "E" in words and words["E"] > 0:
+            ex_segs.append((pos, nxt))
+        else:
+            tr_segs.append((pos, nxt))
+        pos = nxt
+    flush()
+    return extrude, travel
+
+
+def _outline_leaks(sliced_by, extrude, travel, bridge_by=None, foot_by=None):
+    """Moves more than 0.35 mm outside that layer's material.
+
+    A hop between two islands is allowed when its leak stays more than 2.1 mm
+    from a letter and does not cross the toe/leader overlap. A notch chord and
+    a hop across the neck are not.
+    """
+    from shapely.geometry import Polygon
+    from shapely.prepared import prep
+
+    leaks = 0
+    leak_mm = 0.0
+    extrude_leaks = 0
+    notch_hops = 0
+    neck_hops = 0
+    bridge_by = bridge_by or {}
+    foot_by = foot_by or {}
+    for height, poly in sliced_by.items():
+        if poly is None or poly.is_empty:
+            continue
+        grown = poly.buffer(0.35)
+        ready = prep(grown)
+        holes = []
+        parts = list(poly.geoms) if poly.geom_type == "MultiPolygon" else [poly]
+        for part in parts:
+            for ring in part.interiors:
+                hole = Polygon(ring)
+                if not hole.is_empty and hole.area >= 0.2:
+                    holes.append(hole)
+        neck = None
+        if height in bridge_by and height in foot_by:
+            overlap = foot_by[height].intersection(bridge_by[height])
+            if not overlap.is_empty and overlap.area >= 1.0:
+                neck = overlap
+        for kind, lines in (("extrude", extrude.get(height)), ("travel", travel.get(height))):
+            if lines is None or lines.is_empty:
+                continue
+            geoms = list(lines.geoms) if hasattr(lines, "geoms") else [lines]
+            for line in geoms:
+                if line.geom_type != "LineString" or line.length < 1e-4:
+                    continue
+                if ready.covers(line):
+                    continue
+                leaked = line.difference(grown)
+                length = 0.0 if leaked.is_empty else float(leaked.length)
+                if length <= 0.15:
+                    continue
+                if kind == "extrude":
+                    extrude_leaks += 1
+                    leaks += 1
+                    leak_mm += length
+                    continue
+                near_hole = any(float(leaked.distance(hole)) <= 2.1 for hole in holes)
+                crosses_neck = False
+                if neck is not None and leaked.intersects(neck):
+                    crosses_neck = float(leaked.intersection(neck).length) > 0.15
+                if near_hole:
+                    notch_hops += 1
+                if crosses_neck:
+                    neck_hops += 1
+                if near_hole or crosses_neck:
+                    leaks += 1
+                    leak_mm += length
+    return leaks, leak_mm, extrude_leaks, notch_hops, neck_hops
+
+
+def _feature_feeds(text: str):
+    """Feed numbers on extruding outer-wall and sparse-infill moves."""
+    outer = set()
+    infill = set()
+    feature = ""
+    for raw in text.splitlines():
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        if feature not in ("Outer wall", "Sparse infill"):
+            continue
+        code = raw.split(";", 1)[0]
+        if "E" not in code or ("X" not in code and "Y" not in code):
+            continue
+        for part in code.split():
+            if part.startswith("F") and len(part) > 1:
+                try:
+                    value = int(round(float(part[1:])))
+                except ValueError:
+                    continue
+                if feature == "Outer wall":
+                    outer.add(value)
+                else:
+                    infill.add(value)
+    return outer, infill
 
 
 def _hole_side(section) -> str | None:
@@ -712,6 +919,122 @@ class NativeGeometryTest(unittest.TestCase):
             native_orthotic.scale_for_percent(22)
         start = "\n".join(native_orthotic._production_start(26, [20, 38]))
         self.assertIn("sparse infill 26% gyroid. regions 20%, 38%.", start)
+
+    def test_overlapping_leader_neck_is_printed(self):
+        """Leader overlaps the toe on purpose. The neck and the toe strip print.
+
+        Before the union this OrthoCAD-dimension leader (15x3 bridge, 20 deep,
+        10 high, width 20 to 30) left 94.7 mm² of the toe strip out of the
+        sliced section (3 layers, 41.0 mm² on the worst) and 106.7 mm² of the
+        leader solid. The engraved L stays a hole.
+        """
+        from meshio import read_stl
+        from shapely.ops import unary_union
+
+        import native_orthotic
+
+        tris = read_stl(self.SAMPLE)
+        pts = tris.reshape(-1, 3)
+        toe = float(pts[:, 0].max())
+        cx = float((pts[:, 0].min() + pts[:, 0].max()) / 2.0)
+        # The sample toe tip sits around raw Y -19..-4, not on the centerline.
+        yc = -11.5
+        bridge = [(toe - 3, yc - 7.5), (toe, yc - 7.5), (toe, yc + 7.5), (toe - 3, yc + 7.5)]
+        block = [(toe - 1, yc - 10), (toe + 19, yc - 15), (toe + 19, yc + 15), (toe - 1, yc + 10)]
+        leader = _prism(bridge, 0.05, 10.0) + _prism(block, 0.05, 10.0)
+        cavity = _l_cavity(cx, 1.0, 3.4)
+        foot_n = len(tris)
+        bridge_n = 12
+        leader_n = len(leader)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "order.stl"
+            _write_stl(src, [tuple(map(tuple, tri)) for tri in tris] + leader + cavity)
+            text, report, elapsed = _slice_prepared(src)
+            from server.chains.apex_core import prepare_belt_stl
+
+            prepped, _meta = prepare_belt_stl(src)
+            placed = read_stl(prepped)
+            sections = native_orthotic.sections_of(placed, 0.0)
+            foot = native_orthotic.sections_of(placed[:foot_n], 0.0)
+            bridge_s = native_orthotic.sections_of(placed[foot_n : foot_n + bridge_n], 0.0)
+            lead = native_orthotic.sections_of(placed[foot_n : foot_n + leader_n], 0.0)
+        foot_by = {round(item["c"], 3): unary_union(item["polys"]) for item in foot}
+        bridge_by = {round(item["c"], 3): unary_union(item["polys"]) for item in bridge_s}
+        lead_by = {round(item["c"], 3): unary_union(item["polys"]) for item in lead}
+        sliced_by = {round(item["c"], 3): unary_union(item["polys"]) for item in sections}
+        extrude, travel = _paths_by_z(text)
+        neck_layers = 0
+        unprinted = 0.0
+        worst = 0.0
+        leader_gap = 0.0
+        leader_worst = 0.0
+        for height, neck_bridge in bridge_by.items():
+            foot_poly = foot_by.get(height)
+            if foot_poly is None:
+                continue
+            neck = foot_poly.intersection(neck_bridge)
+            if neck.is_empty or neck.area < 1.0:
+                continue
+            sliced = sliced_by.get(height)
+            gap = neck if sliced is None else neck.difference(sliced)
+            area = 0.0 if gap.is_empty else float(gap.area)
+            unprinted += area
+            worst = max(worst, area)
+            neck_layers += 1
+            self.assertLessEqual(area, 1.0, f"unprinted neck at z {height}: {area:.2f} mm^2")
+            inner = neck.buffer(-0.4)
+            lines = extrude.get(height)
+            if not inner.is_empty and inner.area > 1.0:
+                # A punched neck keeps the wall on the far side of the bead.
+                # A unioned neck has a centerline in the overlap.
+                self.assertIsNotNone(lines, f"no extrusion at neck z {height}")
+                self.assertLess(float(lines.distance(inner)), 0.75, f"neck not tooled at z {height}")
+        for height, leader_poly in lead_by.items():
+            sliced = sliced_by.get(height)
+            gap = leader_poly if sliced is None else leader_poly.difference(sliced)
+            area = 0.0 if gap.is_empty else float(gap.area)
+            leader_gap += area
+            leader_worst = max(leader_worst, area)
+            self.assertLessEqual(area, 1.0, f"leader missing at z {height}: {area:.2f} mm^2")
+        print(
+            f"neck time={elapsed:.3f}s layers={report['layers']} neck_layers={neck_layers} "
+            f"unprinted={unprinted:.2f} worst={worst:.2f} leader_gap={leader_gap:.2f} "
+            f"leader_worst={leader_worst:.2f} "
+            f"holes={report['layers_with_holes']} outside={report['outside_segments']} "
+            f"foot={report['foot']}",
+            flush=True,
+        )
+        self.assertGreater(neck_layers, 0)
+        self.assertLess(elapsed, 15.0)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["outside_segments"], 0)
+        self.assertGreater(report["layers_with_holes"], 0)
+        self.assertEqual(_infill_in_holes(text, sections), 0)
+        self.assertEqual(report["foot"], "LEFT")
+        hole_area = 0.0
+        for poly in sliced_by.values():
+            parts = list(poly.geoms) if poly.geom_type == "MultiPolygon" else [poly]
+            for part in parts:
+                for ring in part.interiors:
+                    hole_area = max(hole_area, _ring_area(ring))
+        self.assertGreater(hole_area, 20.0, "engraved letter did not stay a hole")
+        leaks, leak_mm, extrude_leaks, notch_hops, neck_hops = _outline_leaks(
+            sliced_by, extrude, travel, bridge_by, foot_by
+        )
+        self.assertEqual(extrude_leaks, 0, "extrusion left the outline")
+        self.assertEqual(notch_hops, 0, "a retracted hop cut a letter notch")
+        self.assertEqual(neck_hops, 0, "a hop crossed the unprinted neck")
+        self.assertEqual(leaks, 0, f"travel left the outline ({leak_mm:.2f} mm)")
+        outer_f, infill_f = _feature_feeds(text)
+        self.assertIn(2100, outer_f)
+        self.assertEqual(max(outer_f), 2100)
+        self.assertIn(3600, infill_f)
+        self.assertEqual(max(infill_f), 3600)
+        start = text.split("; EXECUTABLE_BLOCK_START", 1)[1].split("M106 S127", 1)[0]
+        self.assertNotIn("G90", start)
+        self.assertNotIn("M204 S4000", text)
+        self.assertEqual(start.count("M83"), 1)
+        self.assertIn("G1 E-1.5 F1800", text)
 
 
 def _mesh_xml(object_id: int, tris) -> str:
