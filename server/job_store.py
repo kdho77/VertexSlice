@@ -1553,13 +1553,15 @@ class PostgresJobStore(JobStore):
         except ImportError as exc:
             raise RuntimeError("VERTEXSLICE_JOB_STORE=postgres requires the psycopg package") from exc
         self._conn = psycopg.connect(self._url)
-        self._conn.execute(_CREATE_SQL)
-        for statement in _ALTER_SQL:
-            self._conn.execute(statement)
-        self._conn.execute(_CREATE_INDEX_SQL)
-        self._conn.execute(_IDEMPOTENCY_INDEX_SQL)
-        self._conn.execute(_WORKERS_SQL)
-        self._conn.commit()
+        # API and worker processes bootstrap schema at the same time on first boot.
+        with self._conn.transaction():
+            self._conn.execute("SELECT pg_advisory_xact_lock(758293451)")
+            self._conn.execute(_CREATE_SQL)
+            for statement in _ALTER_SQL:
+                self._conn.execute(statement)
+            self._conn.execute(_CREATE_INDEX_SQL)
+            self._conn.execute(_IDEMPOTENCY_INDEX_SQL)
+            self._conn.execute(_WORKERS_SQL)
         self._ready = True
 
     def _purge_tx(self) -> None:
