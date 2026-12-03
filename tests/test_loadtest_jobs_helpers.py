@@ -40,8 +40,10 @@ class LoadtestHelperTests(unittest.TestCase):
             ("apex_light", "R"): (b"y", "b.stl"),
         }
         specs = build_job_matrix(20, fixtures)
-        first = [s.key for s in specs[:10]]
-        replay = [s.key for s in specs[10:20]]
+        creates = [s for s in specs if s.expect_create]
+        dupes = [s for s in specs if not s.expect_create]
+        first = [s.key for s in creates]
+        replay = [s.key for s in dupes]
         self.assertEqual(first, replay)
         self.assertTrue(all(s.expect_create for s in specs[:10]))
         self.assertFalse(any(s.expect_create for s in specs[10:20]))

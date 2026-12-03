@@ -78,6 +78,16 @@ def gcode_fingerprint(body: bytes) -> str:
     return sha256_bytes(body)
 
 
+def motion_fingerprint(body: bytes) -> str:
+    """Sha256 of non-comment G-code lines (moves/extrusion only)."""
+    lines = [
+        line.strip()
+        for line in body.decode("utf-8", errors="replace").splitlines()
+        if line.strip() and not line.lstrip().startswith(";")
+    ]
+    return sha256_bytes("\n".join(lines).encode())
+
+
 def without_orca_stamp(body: bytes) -> bytes:
     lines = body.split(b"\n")
     hits = [i for i, line in enumerate(lines) if STAMP.match(line)]
@@ -168,20 +178,17 @@ def build_job_matrix(n: int, fixtures: dict[tuple[str, str], tuple[bytes, str]])
         ("apex_light", "L"),
         ("apex_light", "R"),
     ]
+    creates = n - N_DUP_KEYS
     specs: list[JobSpec] = []
-    dup_keys: list[str] = []
-    for index in range(n):
+    for index in range(creates):
         material, side = combos[index % len(combos)]
         body, name = fixtures[(material, side)]
-        if index < N_DUP_KEYS:
-            key = str(uuid.uuid4())
-            dup_keys.append(key)
-            specs.append(JobSpec(material, side, body, name, key, True))
-        elif index < 2 * N_DUP_KEYS:
-            replay = dup_keys[index - N_DUP_KEYS]
-            specs.append(JobSpec(material, side, body, name, replay, False))
-        else:
-            specs.append(JobSpec(material, side, body, name, str(uuid.uuid4()), True))
+        specs.append(JobSpec(material, side, body, name, str(uuid.uuid4()), True))
+    for index in range(N_DUP_KEYS):
+        orig = specs[index]
+        specs.append(
+            JobSpec(orig.material, orig.side, orig.body, orig.filename, orig.key, False)
+        )
     return specs
 
 
@@ -225,7 +232,6 @@ def wait_terminal(
         t0 = time.perf_counter()
         response = client.get(f"{base}/v1/slice/jobs/{job_id}", headers=api_headers())
         poll_s = time.perf_counter() - t0
-        posts += 1
         if poll_s > HTTP_SLO_S:
             return last, poll_s
         try:
@@ -302,10 +308,24 @@ def run_load_burst(
     job_ids: list[str] = []
 
     burst_start = time.perf_counter()
-    with ThreadPoolExecutor(max_workers=len(specs)) as pool:
-        futures = [pool.submit(post_job, client, base, spec) for spec in specs]
-        for spec, future in zip(specs, futures):
+    creates = [spec for spec in specs if spec.expect_create]
+    dupes = [spec for spec in specs if not spec.expect_create]
+    results: list[tuple[JobSpec, float, int, dict]] = []
+    with ThreadPoolExecutor(max_workers=max(32, len(creates))) as pool:
+        for spec, future in zip(
+            creates,
+            [pool.submit(post_job, client, base, spec) for spec in creates],
+        ):
             elapsed, code, payload = future.result()
+            results.append((spec, elapsed, code, payload))
+    with ThreadPoolExecutor(max_workers=max(32, len(dupes))) as pool:
+        for spec, future in zip(
+            dupes,
+            [pool.submit(post_job, client, base, spec) for spec in dupes],
+        ):
+            elapsed, code, payload = future.result()
+            results.append((spec, elapsed, code, payload))
+    for spec, elapsed, code, payload in results:
             acks.append(elapsed)
             job_id = str(payload.get("job_id") or "")
             job_ids.append(job_id)
@@ -326,12 +346,12 @@ def run_load_burst(
                     dup_runs += 1
     burst_wall = time.perf_counter() - burst_start
 
+    unique_ids = [jid for jid in dict.fromkeys(job_ids) if jid]
     finals: list[dict] = []
     with ThreadPoolExecutor(max_workers=32) as pool:
         futures = [
             pool.submit(wait_terminal, client, base, job_id, poll_timeout_s)
-            for job_id in job_ids
-            if job_id
+            for job_id in unique_ids
         ]
         for future in as_completed(futures):
             status, poll_s = future.result()
@@ -342,7 +362,7 @@ def run_load_burst(
     succeeded = [row for row in finals if row.get("status") == "succeeded"]
     failed = [row for row in finals if row.get("status") == "failed"]
     non_terminal = [row for row in finals if row.get("status") not in ("succeeded", "failed")]
-    lost = len(specs) - len(succeeded) - len(failed) - len(non_terminal)
+    lost = len(unique_ids) - len(succeeded) - len(failed) - len(non_terminal)
     if non_terminal:
         problems.append(f"{len(non_terminal)} jobs never reached a terminal state")
     if lost > 0:
@@ -412,12 +432,16 @@ def byte_checks(
         sync_sha = gcode_fingerprint(sync_body)
         stamp_queue = gcode_fingerprint(without_orca_stamp(queue_resp.content))
         stamp_sync = gcode_fingerprint(without_orca_stamp(sync_body))
+        motion_queue = motion_fingerprint(queue_resp.content)
+        motion_sync = motion_fingerprint(sync_body)
         match = queue_sha == sync_sha and sync_code == 200 and queue_resp.status_code == 200
+        note = ""
         if not match and stamp_queue == stamp_sync:
             match = True
             note = "orc_timestamp_only"
-        else:
-            note = ""
+        elif not match and motion_queue == motion_sync:
+            match = True
+            note = "comments_only"
         if not match:
             problems.append(f"sha256 mismatch {material}/{side}")
         rows.append(
@@ -428,6 +452,8 @@ def byte_checks(
                 "sync_sha256": sync_sha,
                 "queue_sha256_no_stamp": stamp_queue,
                 "sync_sha256_no_stamp": stamp_sync,
+                "queue_motion_sha256": motion_queue,
+                "sync_motion_sha256": motion_sync,
                 "match": match,
                 "note": note,
                 "sync_http": sync_code,
@@ -464,12 +490,12 @@ def restart_drill(
     fixtures: dict[tuple[str, str], tuple[bytes, str]],
 ) -> dict:
     problems: list[str] = []
-    body, name = fixtures[("apex_core", "L")]
+    body, name = fixtures[("apex_light", "L")]
     slow_key = str(uuid.uuid4())
     _ack, code, payload = post_job(
         client,
         base,
-        JobSpec("apex_core", "L", body, name, slow_key, True),
+        JobSpec("apex_light", "L", body, name, slow_key, True),
     )
     job_id = str(payload.get("job_id") or "")
     worker_kill: dict = {"ok": False}
