@@ -140,6 +140,17 @@ def run_apex_core(
         stats["rework_elapsed_s"] = rework_elapsed
         stats["rework_stopped"] = rework.get("stopped")
         stats["rework_output_sha256"] = rework.get("output_sha256")
+        for key in (
+            "comb_layers",
+            "heel_layers",
+            "interior_layers",
+            "loop_layers",
+            "comb_rerouted",
+            "heel_routed",
+            "interior_routed",
+        ):
+            if key in rework:
+                stats["rework_" + key] = rework[key]
     if owned:
         stats["work_dir"] = str(work)
     return final, stats

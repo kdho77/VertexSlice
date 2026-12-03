@@ -169,8 +169,8 @@ class CensusTest(unittest.TestCase):
         self.assertEqual(census["multi_count"], 0)
 
 
-class MultiLoopStopTest(unittest.TestCase):
-    def test_second_outer_loop_skips_comb_and_keeps_wall_extrusion(self):
+class MultiLoopRouteTest(unittest.TestCase):
+    def test_separate_islands_keep_the_orca_travel_and_the_extrusion(self):
         text = "\n".join(
             [
                 ";LAYER_CHANGE",
@@ -184,9 +184,84 @@ class MultiLoopStopTest(unittest.TestCase):
             ]
         )
         rewritten, report = apply_t3038(text)
-        self.assertIn("comb and heel route were not applied", report["stopped"])
-        self.assertIsNone(report["comb_rerouted"])
-        self.assertEqual(_wall_extrusions(text), _wall_extrusions(rewritten))
+        self.assertIsNone(report["stopped"])
+        self.assertGreater(report["loop_layers"], 0)
+        self.assertEqual(_xy_extrusions(text), _xy_extrusions(rewritten))
+        # The gap between the two islands is not part of either section.
+        self.assertIn("G1 X110.000 Y6.000 E0.20000", rewritten)
+        self.assertIn("G1 X10.000 Y10.000 F12000", rewritten)
+
+    def test_one_loop_matches_comb_and_the_heel_route(self):
+        text = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                _square(0, 0, 40, 20, "Outer wall"),
+                _square(2, 2, 38, 18, "Inner wall"),
+                ";TYPE:Sparse infill",
+                "G1 X6.000 Y2.200 F12000",
+                "G1 X34.000 Y2.200 E0.20000",
+                "",
+            ]
+        )
+        sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"))
+        sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "postprocess"))
+        import comb_travel
+        import continuous_walls
+
+        from server.chains.apex_core_rework import _retract, _rewrite_travels
+
+        walled, _wall_report = continuous_walls.rewrite_text(text, require_closed_wall_loops=False)
+        expected, comb_report = comb_travel.rewrite_text(walled)
+        expected, _heel = comb_travel.rewrite_listed(expected, comb_report.get("unrouted", []))
+        import add_travel_retract_1p5 as retract
+
+        expected, _added = _retract(expected, retract)
+        rewritten, report = apply_t3038(text)
+        self.assertEqual(report["loop_layers"], 0)
+        self.assertEqual(rewritten, expected)
+
+    def test_travel_between_inner_islands_stays_inside_the_outer_wall(self):
+        text = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                _square(0, 0, 100, 30, "Outer wall"),
+                _square(5, 5, 40, 25, "Inner wall"),
+                _square(60, 5, 95, 25, "Inner wall"),
+                ";TYPE:Sparse infill",
+                "G1 X20.000 Y15.000 E0.05000",
+                "G1 X50.000 Y50.000 F12000",
+                "G1 X80.000 Y15.000 F12000",
+                "G1 X81.000 Y15.000 E0.05000",
+                "",
+            ]
+        )
+        rewritten, report = apply_t3038(text)
+        self.assertIsNone(report["stopped"])
+        self.assertGreater(report["loop_layers"], 0)
+        self.assertEqual(_xy_extrusions(text), _xy_extrusions(rewritten))
+        self.assertGreater(report["interior_routed"] + report["heel_routed"] + report["comb_rerouted"], 0)
+        _assert_travels_inside(rewritten, _square_polygon(0, 0, 100, 30))
+
+    def test_travel_across_a_hole_does_not_enter_the_hole(self):
+        text = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                _square(0, 0, 40, 20, "Outer wall"),
+                _square(12, 6, 28, 14, "Outer wall"),
+                ";TYPE:Sparse infill",
+                "G1 X5.000 Y10.000 E0.05000",
+                "G1 X35.000 Y10.000 F12000",
+                "G1 X36.000 Y10.000 E0.05000",
+                "",
+            ]
+        )
+        rewritten, report = apply_t3038(text)
+        self.assertIsNone(report["stopped"])
+        self.assertEqual(_xy_extrusions(text), _xy_extrusions(rewritten))
+        hole = _square_polygon(12, 6, 28, 14)
+        section = _square_polygon(0, 0, 40, 20).difference(hole)
+        _assert_travels_inside(rewritten, section)
+        self.assertEqual(_travel_through(rewritten, hole), 0)
 
 
 class RetractShapeTest(unittest.TestCase):
@@ -283,6 +358,15 @@ class PatientSliceTest(unittest.TestCase):
                     on_bytes = on_path.read_bytes()
                 self.assertNotEqual(off_bytes, on_bytes)
                 self.assertEqual(on_stats.get("rework"), "t3038")
+                self.assertIsNone(on_stats.get("rework_stopped"))
+                off_text = off_bytes.decode("utf-8", "replace")
+                on_text = on_bytes.decode("utf-8", "replace")
+                self.assertEqual(_xy_extrusions(off_text), _xy_extrusions(on_text))
+                self.assertEqual(_leader_present(off_text), _leader_present(on_text))
+                self.assertTrue(_leader_present(on_text))
+                self.assertEqual(_hand(off_bytes), _hand(on_bytes))
+                self.assertIn(_hand(on_bytes), ("LEFT", "RIGHT"))
+                self.assertLessEqual(_outside_travels(on_text), _outside_travels(off_text))
                 report = _patient_report(name, off_bytes, on_bytes, on_stats)
                 print(report, flush=True)
         finally:
@@ -323,17 +407,72 @@ def _patient_report(name: str, off: bytes, on: bytes, stats: dict) -> str:
     layers = sum(1 for line in on_text.splitlines() if line.startswith(";LAYER_CHANGE"))
     leader = _leader_present(on_text)
     name_ok = _wall_extrusion_unchanged(off_text, on_text)
-    hand = _hand(on)
-    outside = _outside_travels(on_text)
+    hand_off = _hand(off)
+    hand_on = _hand(on)
+    outside_off = _outside_travels(off_text)
+    outside_on = _outside_travels(on_text)
     return (
         f"{name} rework_s={stats.get('rework_elapsed_s')} layers={layers} "
-        f"leader={leader} name_walls_unchanged={name_ok} hand={hand} "
-        f"outside_travel_segments={outside} stopped={stats.get('rework_stopped')}"
+        f"leader={leader} extrusions_identical={name_ok} hand={hand_off}/{hand_on} "
+        f"outside_before={outside_off} outside_after={outside_on} "
+        f"loop_layers={stats.get('rework_loop_layers')} "
+        f"comb_layers={stats.get('rework_comb_layers')} "
+        f"heel_layers={stats.get('rework_heel_layers')} "
+        f"interior_layers={stats.get('rework_interior_layers')} "
+        f"comb_rerouted={stats.get('rework_comb_rerouted')} "
+        f"heel_routed={stats.get('rework_heel_routed')} "
+        f"interior_routed={stats.get('rework_interior_routed')} "
+        f"stopped={stats.get('rework_stopped')}"
     )
 
 
 def _wall_extrusion_unchanged(before: str, after: str) -> bool:
-    return _wall_extrusions(before) == _wall_extrusions(after)
+    return _xy_extrusions(before) == _xy_extrusions(after)
+
+
+def _xy_extrusions(text: str) -> list[str]:
+    """Every extruding XY move, walls and infill included."""
+    kept = []
+    for raw in text.splitlines():
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        if "E" in code and ("X" in code or "Y" in code):
+            kept.append(code)
+    return kept
+
+
+def _square_polygon(x0, y0, x1, y1):
+    from shapely.geometry import Polygon
+
+    return Polygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+
+
+def _assert_travels_inside(text: str, section) -> None:
+    sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"))
+    from comb_travel import load
+    from shapely.geometry import LineString
+
+    _layers, chains = load(text.splitlines())
+    zone = section.buffer(0.6)
+    for chain in chains:
+        for start, end in zip(chain["pts"], chain["pts"][1:]):
+            if not zone.covers(LineString([start, end])):
+                raise AssertionError(f"travel {start} -> {end} leaves the section")
+
+
+def _travel_through(text: str, hole) -> int:
+    sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"))
+    from comb_travel import load
+    from shapely.geometry import LineString
+
+    _layers, chains = load(text.splitlines())
+    count = 0
+    for chain in chains:
+        for start, end in zip(chain["pts"], chain["pts"][1:]):
+            if LineString([start, end]).intersects(hole.buffer(-0.05)):
+                count += 1
+    return count
 
 
 def _wall_extrusions(text: str) -> list[str]:
@@ -406,10 +545,19 @@ def _hand(gcode: bytes) -> str:
 
 
 def _outside_travels(text: str) -> int:
+    """Travel segments outside the enclosed outer wall, holes included.
+
+    The zone is the union of the outer-wall faces (a void inside a loop is
+    not part of it), expanded by 0.6 mm so a point on the bead still counts
+    as inside. A layer with no closed outer wall is not scored.
+    """
     sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"))
-    from comb_travel import _as_polygon, load
+    from comb_travel import load
     from shapely.geometry import LineString
+    from shapely.ops import unary_union
     from shapely.prepared import prep
+
+    from server.chains.apex_core_rework import _faces, _material_outers
 
     layers, chains = load(text.splitlines())
     geoms = {}
@@ -418,8 +566,8 @@ def _outside_travels(text: str) -> int:
         index = chain["layer"]
         if index not in geoms:
             layer = layers[index] if 0 <= index < len(layers) else None
-            outer = _as_polygon(layer["outer"]) if layer else None
-            geoms[index] = prep(outer.buffer(0.6)) if outer is not None else None
+            faces = _material_outers(_faces(layer["outer"])) if layer else []
+            geoms[index] = prep(unary_union(faces).buffer(0.6)) if faces else None
         zone = geoms[index]
         if zone is None:
             continue
