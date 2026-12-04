@@ -29,9 +29,86 @@ OPEN_BELT_BAND = 1.6           # open inner paths: split only where they run on 
 _NUM = r"(-?\d*\.?\d+)"
 
 
+def _w_scan(body, letter):
+    """Same capture as ``\\b{letter}(-?\\d*\\.?\\d+)``."""
+    i = 0
+    n = len(body)
+    while i < n:
+        i = body.find(letter, i)
+        if i < 0:
+            return None
+        if i and (body[i - 1].isalnum() or body[i - 1] == "_"):
+            i += 1
+            continue
+        j = i + 1
+        neg = False
+        if j < n and body[j] == "-":
+            neg = True
+            j += 1
+        k = j
+        while k < n and body[k].isdigit():
+            k += 1
+        if k < n and body[k] == ".":
+            d = k + 1
+            while d < n and body[d].isdigit():
+                d += 1
+            if d > k + 1:
+                k = d
+        if k == j and j < n and body[j] == ".":
+            d = j + 1
+            while d < n and body[d].isdigit():
+                d += 1
+            if d > j + 1:
+                k = d
+        if k == j:
+            i += 1
+            continue
+        token = body[j:k]
+        return float("-" + token) if neg else float(token)
+    return None
+
+
 def _w(line, letter):
-    m = re.search(rf"\b{letter}{_NUM}", line.split(";", 1)[0])
-    return float(m.group(1)) if m else None
+    """Word value before ';'. Spaced G0/G1 words take the fast path."""
+    cut = line.find(";")
+    body = line if cut < 0 else line[:cut]
+    if body.startswith(("G0 ", "G1 ")):
+        i = 3
+        n = len(body)
+        while i < n:
+            c = body[i]
+            if c == " ":
+                i += 1
+                continue
+            if c == letter:
+                j = i + 1
+                neg = False
+                if j < n and body[j] == "-":
+                    neg = True
+                    j += 1
+                k = j
+                while k < n and body[k].isdigit():
+                    k += 1
+                if k < n and body[k] == ".":
+                    d = k + 1
+                    while d < n and body[d].isdigit():
+                        d += 1
+                    if d > k + 1:
+                        k = d
+                if k == j and j < n and body[j] == ".":
+                    d = j + 1
+                    while d < n and body[d].isdigit():
+                        d += 1
+                    if d > j + 1:
+                        k = d
+                if k != j:
+                    token = body[j:k]
+                    return float("-" + token) if neg else float(token)
+            while i < n and body[i] != " ":
+                i += 1
+        if letter not in body:
+            return None
+    return _w_scan(body, letter)
 
 
 def _is_move(l):
@@ -3326,7 +3403,7 @@ def collapse_seam_travels(text, TF, seam_map=None, heel_max_route=60.0):
         out.append(_miter_point(pts[-1][0], pts[-1][1], norms[-1], norms[-1], dist))
         return _dedup(out)
 
-    def _nearest_on_poly(poly, px, py, closed):
+    def _nearest_on_poly_linear(poly, px, py, closed):
         n = len(poly)
         if n == 0:
             return None
@@ -3348,6 +3425,146 @@ def collapse_seam_travels(text, TF, seam_map=None, heel_max_route=60.0):
             d = math.hypot(px - qx, py - qy)
             if best is None or d < best[0]:
                 best = (d, i, t, qx, qy)
+        return best
+
+    # Inset clamping asks this once per offset vertex. A long wall is the same
+    # point-to-segment test; the grid only skips edges that cannot be closer.
+    # A tie keeps the earliest edge, which is what the linear scan keeps.
+    _poly_near = {}
+
+    def _poly_near_index(poly, closed):
+        key = (id(poly), len(poly), bool(closed))
+        hit = _poly_near.get(key)
+        if hit is not None and hit[0] is poly:
+            return hit[1]
+        n = len(poly)
+        limit = n if closed else n - 1
+        cell = 2.0
+        edges = []
+        grid = {}
+        minx = miny = 1e18
+        maxx = maxy = -1e18
+        for i in range(limit):
+            ax, ay = poly[i]
+            bx, by = poly[(i + 1) % n]
+            edges.append((i, ax, ay, bx, by))
+            if ax < bx:
+                lo_x, hi_x = ax, bx
+            else:
+                lo_x, hi_x = bx, ax
+            if ay < by:
+                lo_y, hi_y = ay, by
+            else:
+                lo_y, hi_y = by, ay
+            if lo_x < minx:
+                minx = lo_x
+            if lo_y < miny:
+                miny = lo_y
+            if hi_x > maxx:
+                maxx = hi_x
+            if hi_y > maxy:
+                maxy = hi_y
+            ix0 = int(math.floor(lo_x / cell))
+            ix1 = int(math.floor(hi_x / cell))
+            iy0 = int(math.floor(lo_y / cell))
+            iy1 = int(math.floor(hi_y / cell))
+            ei = i
+            for ix in range(ix0, ix1 + 1):
+                for iy in range(iy0, iy1 + 1):
+                    grid.setdefault((ix, iy), []).append(ei)
+        index = {
+            "edges": edges,
+            "grid": grid,
+            "cell": cell,
+            "n": n,
+            "bbox": (minx, miny, maxx, maxy),
+            "_stamp": [0] * limit,
+            "_tick": 0,
+        }
+        if len(_poly_near) > 4096:
+            _poly_near.clear()
+        _poly_near[key] = (poly, index)
+        return index
+
+    def _nearest_on_poly(poly, px, py, closed):
+        n = len(poly)
+        if n == 0:
+            return None
+        limit = n if closed else n - 1
+        if limit <= 48:
+            return _nearest_on_poly_linear(poly, px, py, closed)
+        index = _poly_near_index(poly, closed)
+        edges = index["edges"]
+        grid = index["grid"]
+        cell = index["cell"]
+        ix = int(math.floor(px / cell))
+        iy = int(math.floor(py / cell))
+        minx, miny, maxx, maxy = index["bbox"]
+        span = max(maxx - minx, maxy - miny, cell)
+        max_rad = int(span / cell) + 3
+        best = None
+        stamp = index["_stamp"]
+        tick = index["_tick"] + 1
+        if tick >= 2147483647:
+            stamp = index["_stamp"] = [0] * limit
+            tick = 1
+        index["_tick"] = tick
+        rad = 0
+        while rad <= max_rad:
+            if rad == 0:
+                cells = ((0, 0),)
+            else:
+                cells = [(d, -rad) for d in range(-rad, rad + 1)]
+                cells.extend((d, rad) for d in range(-rad, rad + 1))
+                cells.extend((-rad, d) for d in range(-rad + 1, rad))
+                cells.extend((rad, d) for d in range(-rad + 1, rad))
+            for dx, dy in cells:
+                bucket = grid.get((ix + dx, iy + dy))
+                if not bucket:
+                    continue
+                for ei in bucket:
+                    if stamp[ei] == tick:
+                        continue
+                    stamp[ei] = tick
+                    i, ax, ay, bx, by = edges[ei]
+                    if ax < bx:
+                        lo_x, hi_x = ax, bx
+                    else:
+                        lo_x, hi_x = bx, ax
+                    if ay < by:
+                        lo_y, hi_y = ay, by
+                    else:
+                        lo_y, hi_y = by, ay
+                    if px < lo_x:
+                        gx = lo_x - px
+                    elif px > hi_x:
+                        gx = px - hi_x
+                    else:
+                        gx = 0.0
+                    if py < lo_y:
+                        gy = lo_y - py
+                    elif py > hi_y:
+                        gy = py - hi_y
+                    else:
+                        gy = 0.0
+                    # Box gap is <= the true distance. A strictly larger gap cannot
+                    # win, including a tie, which the earliest edge must keep.
+                    if best is not None and (gx if gx > gy else gy) > best[0]:
+                        continue
+                    abx, aby = bx - ax, by - ay
+                    ab2 = abx * abx + aby * aby
+                    if ab2 < 1e-18:
+                        t = 0.0
+                        qx, qy = ax, ay
+                    else:
+                        t = max(0.0, min(1.0, ((px - ax) * abx + (py - ay) * aby) / ab2))
+                        qx, qy = ax + t * abx, ay + t * aby
+                    d = math.hypot(px - qx, py - qy)
+                    if best is None or d < best[0] or (d == best[0] and i < best[1]):
+                        best = (d, i, t, qx, qy)
+            if best is not None and best[0] <= rad * cell:
+                return best
+            rad += 1
         return best
 
     def _clamp_pts(off, src, closed, dist):
@@ -3372,7 +3589,7 @@ def collapse_seam_travels(text, TF, seam_map=None, heel_max_route=60.0):
         hit = _clr_idx.get(key)
         if hit is not None and hit[0] is outer_segs and hit[1] == len(outer_segs):
             return hit[2]
-        cell = _HG_CELL
+        cell = 2.0
         edges = []
         grid = {}
         minx = miny = 1e18
@@ -3425,57 +3642,85 @@ def collapse_seam_travels(text, TF, seam_map=None, heel_max_route=60.0):
         cell = index["cell"]
         ix = int(math.floor(px / cell))
         iy = int(math.floor(py / cell))
-        minx, miny, maxx, maxy = index["bbox"]
-        span = max(maxx - minx, maxy - miny, cell)
-        max_rad = int(span / cell) + 3
-        best = 1e18
         stamp = index["_stamp"]
         tick = index["_tick"] + 1
         if tick >= 2147483647:
             stamp = index["_stamp"] = [0] * len(edges)
             tick = 1
         index["_tick"] = tick
-        rad = 0
-        while rad <= max_rad:
-            if rad == 0:
-                cells = ((0, 0),)
-            else:
-                cells = [(d, -rad) for d in range(-rad, rad + 1)]
-                cells.extend((d, rad) for d in range(-rad, rad + 1))
-                cells.extend((-rad, d) for d in range(-rad + 1, rad))
-                cells.extend((rad, d) for d in range(-rad + 1, rad))
-            for dx, dy in cells:
-                bucket = grid.get((ix + dx, iy + dy))
-                if not bucket:
+        best = 1e18
+        buckets = []
+        for dy in (-1, 0, 1):
+            gy = iy + dy
+            for dx in (-1, 0, 1):
+                bucket = grid.get((ix + dx, gy))
+                if bucket:
+                    buckets.append(bucket)
+        for bucket in buckets:
+            for ei in bucket:
+                if stamp[ei] == tick:
                     continue
+                stamp[ei] = tick
+                ax, ay, bx, by = edges[ei]
+                abx, aby = bx - ax, by - ay
+                ab2 = abx * abx + aby * aby
+                if ab2 < 1e-18:
+                    d = math.hypot(px - ax, py - ay)
+                else:
+                    t = ((px - ax) * abx + (py - ay) * aby) / ab2
+                    if t < 0.0:
+                        t = 0.0
+                    elif t > 1.0:
+                        t = 1.0
+                    d = math.hypot(px - (ax + t * abx), py - (ay + t * aby))
+                if d < best:
+                    best = d
+        # Radius 1 reaches every edge that can be within one cell.
+        if best <= cell:
+            return best
+        minx, miny, maxx, maxy = index["bbox"]
+        span = max(maxx - minx, maxy - miny, cell)
+        max_rad = int(span / cell) + 3
+        rad = 2
+        while rad <= max_rad:
+            more = []
+            y0 = iy - rad
+            y1 = iy + rad
+            for d in range(-rad, rad + 1):
+                gx = ix + d
+                bucket = grid.get((gx, y0))
+                if bucket:
+                    more.append(bucket)
+                bucket = grid.get((gx, y1))
+                if bucket:
+                    more.append(bucket)
+            x0 = ix - rad
+            x1 = ix + rad
+            for d in range(-rad + 1, rad):
+                gy = iy + d
+                bucket = grid.get((x0, gy))
+                if bucket:
+                    more.append(bucket)
+                bucket = grid.get((x1, gy))
+                if bucket:
+                    more.append(bucket)
+            for bucket in more:
                 for ei in bucket:
                     if stamp[ei] == tick:
                         continue
                     stamp[ei] = tick
                     ax, ay, bx, by = edges[ei]
-                    if ax < bx:
-                        min_ax, max_ax = ax, bx
+                    abx, aby = bx - ax, by - ay
+                    ab2 = abx * abx + aby * aby
+                    if ab2 < 1e-18:
+                        d = math.hypot(px - ax, py - ay)
                     else:
-                        min_ax, max_ax = bx, ax
-                    if ay < by:
-                        min_ay, max_ay = ay, by
-                    else:
-                        min_ay, max_ay = by, ay
-                    if px < min_ax:
-                        gx = min_ax - px
-                    elif px > max_ax:
-                        gx = px - max_ax
-                    else:
-                        gx = 0.0
-                    if py < min_ay:
-                        gy = min_ay - py
-                    elif py > max_ay:
-                        gy = py - max_ay
-                    else:
-                        gy = 0.0
-                    if (gx if gx > gy else gy) >= best:
-                        continue
-                    d = _dist_pt_seg(px, py, ax, ay, bx, by)
+                        t = ((px - ax) * abx + (py - ay) * aby) / ab2
+                        if t < 0.0:
+                            t = 0.0
+                        elif t > 1.0:
+                            t = 1.0
+                        d = math.hypot(px - (ax + t * abx), py - (ay + t * aby))
                     if d < best:
                         best = d
             if best <= rad * cell:
@@ -3893,6 +4138,7 @@ def collapse_seam_travels(text, TF, seam_map=None, heel_max_route=60.0):
                         return True
             return False
 
+        _ensure_insets(lctx)
         loops = lctx.get("inner_loops") or []
         if loops:
             scored = []
@@ -3957,6 +4203,22 @@ def collapse_seam_travels(text, TF, seam_map=None, heel_max_route=60.0):
         # Closed outer exists, but every connector leaves the part or doubles back.
         return None, "no_valid_route", 0.0
 
+    def _ensure_insets(c):
+        if c.get("_insets_ready"):
+            return
+        c["_insets_ready"] = True
+        geom = c.get("geom")
+        outer_poly = c.get("_outer_poly")
+        inset_loops = []
+        if geom is not None:
+            for pts, closed, ww in _chain_polylines(c.get("inner_segs") or [], HEEL_JOIN_TOL):
+                half = 0.5 * (ww if ww > 1e-6 else c.get("inner_width", HEEL_DEF_INNER_W))
+                for op, op_closed in _inset_chains(pts, half, closed, outer_poly, c.get("outer_segs") or [], geom):
+                    op = _dedup(op)
+                    if len(op) >= 2:
+                        inset_loops.append((op, bool(op_closed and len(op) >= 3)))
+        c["inner_loops"] = inset_loops
+
     def _build_layer_ctx(all_lines):
         layer = -1
         role = ""
@@ -4000,14 +4262,11 @@ def collapse_seam_travels(text, TF, seam_map=None, heel_max_route=60.0):
             shells = _hg_shells_from_loops(outer_loops)
             index = _hg_build_edge_index(shells)
             geom = {"shells": shells, "index": index}
-            inset_loops = []
-            for pts, closed, ww in _chain_polylines(c["inner_segs"], HEEL_JOIN_TOL):
-                half = 0.5 * (ww if ww > 1e-6 else c.get("inner_width", HEEL_DEF_INNER_W))
-                for op, op_closed in _inset_chains(pts, half, closed, outer_poly, c["outer_segs"], geom):
-                    op = _dedup(op)
-                    if len(op) >= 2:
-                        inset_loops.append((op, bool(op_closed and len(op) >= 3)))
-            c["inner_loops"] = inset_loops
+            # Inset walks are built on the first travel that needs them. A layer
+            # with no heel crossing never pays for that offset.
+            c["inner_loops"] = None
+            c["_outer_poly"] = outer_poly
+            c["_insets_ready"] = False
             widths = [seg[2] for seg in c["inner_segs"]]
             c["inner_width"] = _hg_mode_width(widths, HEEL_DEF_INNER_W)
             c["shells"] = shells

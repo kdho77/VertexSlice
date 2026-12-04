@@ -2,8 +2,10 @@
 
 The fixtures are G-code the post step already sees (walls plus seam travels).
 L and R are one foot and its X mirror. The dense fixture is a 480-point wall
-that drives heel routing. Each sha256 is postprocess_C, then efix.fix, then
-finalize_apex_light, measured on pp_d.py at 97f117af1c48.
+that drives heel routing. The many-layer fixture is 24 closed walls, the shape
+of the per-layer inset that dominates a real foot. Each sha256 is
+postprocess_C, then efix.fix, then finalize_apex_light, measured on pp_d.py
+at 97f117af1c48.
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ EXPECTED = {
     "apexlight_post_L.gcode": "398a870640403e2f07d6a0aca36d082e75c817816448e21a256d4e91bd2d7298",
     "apexlight_post_R.gcode": "64559b6c9f5ac9cf5f616afec4690cf348f345670f45974aaaeb3dc01ea35cb1",
     "apexlight_dense_heel.gcode": "32909c7071f6ac99a0fac0f26a8a488d4ad722580433bca649f7ebb99539e88f",
+    "apexlight_many_layer.gcode": "3ab5e52dfc8a61a1e768c2cf408b56168a520212a526e3c59558c4324bc0166c",
 }
 
 
