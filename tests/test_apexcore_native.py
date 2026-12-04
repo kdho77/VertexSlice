@@ -1036,6 +1036,258 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertEqual(start.count("M83"), 1)
         self.assertIn("G1 E-1.5 F1800", text)
 
+    def test_shallow_notch_is_walked_and_island_hop_stays_straight(self):
+        """A 0.12 mm scallop used to pass the 0.15 mm cover as a straight chord."""
+        from shapely.geometry import LineString, Polygon
+        from shapely.ops import unary_union
+
+        import native_orthotic
+
+        # Mouth is 3 mm wide and 0.12 mm deep. The chord sits 0.07 mm into the void.
+        ring = [(0, 0), (40, 0), (40, 20), (22, 20), (22, 19.88), (19, 19.88), (19, 20), (0, 20)]
+        foot = Polygon(ring)
+        cache = native_orthotic._travel_cache(foot, None)
+        start, end = (18.5, 19.95), (22.5, 19.95)
+        straight = LineString([start, end]).difference(foot.buffer(0.05))
+        straight_mm = 0.0 if straight.is_empty else float(straight.length)
+        # The straight mouth is a real leak. A cover of 0.15 mm used to keep it.
+        self.assertGreater(straight_mm, 0.5, "notch fixture no longer crosses the outline")
+        path, _kind = native_orthotic._connect(start, end, cache, foot)
+        leaked = LineString(path).difference(foot.buffer(0.05))
+        outside = 0.0 if leaked.is_empty else float(leaked.length)
+        self.assertLess(outside, 0.05, f"notch chord left the outline by {outside:.3f} mm")
+        leader = Polygon([(50, 5), (70, 5), (70, 15), (50, 15)])
+        both = unary_union([foot, leader])
+        hop_cache = native_orthotic._travel_cache(both, None)
+        hop, kind = native_orthotic._connect((35, 10), (55, 10), hop_cache, foot)
+        self.assertEqual(kind, "island")
+        self.assertEqual(len(hop), 2)
+
+    def test_order_like_slice_fits_budget_and_notches_stay_inside(self):
+        """126k-triangle stand-in for a named order, both feet.
+
+        Quiet 4-vCPU measurement after the section and travel-cache work was
+        7.8 s (12.2 s before it). The bound is 12 s: about 1.5x that quiet
+        measurement, the CI target, and still under the 14 s production
+        fallback. A run that lands between 12 and 14 would fall back on the
+        line; this gate fails it.
+
+        Travel is checked against the outline grown by 0.05 mm. A segment
+        whose ends lie in two disjoint loops is an island hop and is allowed.
+        A leak that only touches an endpoint already outside the outline is
+        the offset-corner stub the 0.55 mm loop ownership allows; this mesh
+        has 30 of those, 3.49 mm, on both the old and new slicer. A chord
+        through a notch is not that stub. The shallow-notch test above is
+        the one that fails if the 0.15 mm cover comes back.
+        """
+        from meshio import read_stl
+
+        import native_orthotic
+
+        sample = read_stl(self.SAMPLE)
+        tris = _order_like_tris(sample)
+        self.assertGreater(len(tris), 120_000)
+        self.assertLess(len(tris), 140_000)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "order.stl"
+            _write_stl(src, tris)
+            text, report, elapsed = _slice_prepared(src)
+            from server.chains.apex_core import prepare_belt_stl
+
+            prepped, _meta = prepare_belt_stl(src)
+            sections = native_orthotic.sections_of(read_stl(prepped), 0.0)
+            mirrored = Path(td) / "order_right.stl"
+            _y_mirror_stl(src, mirrored)
+            text_r, report_r, elapsed_r = _slice_prepared(mirrored)
+            prepped_r, _meta_r = prepare_belt_stl(mirrored)
+            sections_r = native_orthotic.sections_of(read_stl(prepped_r), 0.0)
+        notches, millimetres, islands, extrude_leaks = _strict_travel_outside(text, sections)
+        notches_r, millimetres_r, islands_r, extrude_leaks_r = _strict_travel_outside(text_r, sections_r)
+        print(
+            f"order_like tris={len(tris)} L time={elapsed:.3f}s notches={notches} "
+            f"mm={millimetres:.3f} islands={islands} extrude={extrude_leaks} "
+            f"holes={report['layers_with_holes']} outside={report['outside_segments']} "
+            f"R time={elapsed_r:.3f}s notches={notches_r} mm={millimetres_r:.3f} "
+            f"islands={islands_r} foot={report_r['foot']}",
+            flush=True,
+        )
+        self.assertLess(elapsed, 12.0, "synthetic order slice missed the 12 s CI target")
+        self.assertLess(elapsed_r, 12.0, "mirrored order slice missed the 12 s CI target")
+        self.assertEqual(report["foot"], "LEFT")
+        self.assertEqual(report_r["foot"], "RIGHT")
+        self.assertEqual(report["outside_segments"], 0)
+        self.assertEqual(report_r["outside_segments"], 0)
+        self.assertGreater(report["layers_with_holes"], 0)
+        self.assertGreater(report_r["layers_with_holes"], 0)
+        self.assertEqual(notches, 0, f"left travel left the outline ({millimetres:.2f} mm)")
+        self.assertEqual(notches_r, 0, f"right travel left the outline ({millimetres_r:.2f} mm)")
+        self.assertEqual(extrude_leaks, 0)
+        self.assertEqual(extrude_leaks_r, 0)
+        self.assertGreater(islands, 0, "leader-to-insole hops were removed")
+        self.assertGreater(islands_r, 0, "leader-to-insole hops were removed")
+        self.assertIn("G1 E-1.5 F1800", text)
+        self.assertIn("G1 E-1.5 F1800", text_r)
+        outer_f, infill_f = _feature_feeds(text)
+        self.assertIn(2100, outer_f)
+        self.assertIn(3600, infill_f)
+
+
+def _subdivide(tris, levels: int):
+    """Midpoint split. Four levels turn the 24-triangle leader into 6,144."""
+    tris = [tuple(tuple(float(v) for v in point) for point in tri) for tri in tris]
+    for _level in range(levels):
+        nxt = []
+        for a, b, c in tris:
+            ab = tuple((a[i] + b[i]) / 2.0 for i in range(3))
+            bc = tuple((b[i] + c[i]) / 2.0 for i in range(3))
+            ca = tuple((c[i] + a[i]) / 2.0 for i in range(3))
+            nxt.extend(((a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)))
+        tris = nxt
+    return tris
+
+
+def _order_like_tris(sample_tris):
+    """Sample insole, overlapping OrthoCAD leader, engraved E. About 126k triangles."""
+    pts = sample_tris.reshape(-1, 3)
+    toe = float(pts[:, 0].max())
+    cx = float((pts[:, 0].min() + pts[:, 0].max()) / 2.0)
+    yc = -11.5
+    bridge = [(toe - 3, yc - 7.5), (toe, yc - 7.5), (toe, yc + 7.5), (toe - 3, yc + 7.5)]
+    block = [(toe - 1, yc - 10), (toe + 19, yc - 15), (toe + 19, yc + 15), (toe - 1, yc + 10)]
+    leader = _subdivide(_prism(bridge, 0.05, 10.0) + _prism(block, 0.05, 10.0), 4)
+    x = cx - 20.0
+    letter = [
+        (x, -6),
+        (x + 14, -6),
+        (x + 14, -2),
+        (x + 4, -2),
+        (x + 4, -1),
+        (x + 10, -1),
+        (x + 10, 3),
+        (x + 4, 3),
+        (x + 4, 4),
+        (x + 14, 4),
+        (x + 14, 8),
+        (x, 8),
+    ]
+    engraved = _subdivide(_prism(letter, 1.0, 3.2), 5)
+    foot = [tuple(tuple(float(v) for v in point) for point in tri) for tri in sample_tris]
+    return foot + leader + engraved
+
+
+def _strict_travel_outside(text: str, sections):
+    """Travel outside the outline by more than 0.05 mm, island hops aside.
+
+    An island hop has its ends in two disjoint loops, each end within 0.55 mm
+    of a different component. Those are the leader-to-insole travels. Returns
+    (notch_count, millimetres, island_hops, extrude_leaks).
+    """
+    from collections import defaultdict
+
+    from shapely.geometry import LineString, Point
+    from shapely.ops import unary_union
+
+    z = None
+    pos = None
+    segs = defaultdict(list)
+    extrude = defaultdict(list)
+    for raw in text.splitlines():
+        if raw.startswith(";Z:"):
+            z = round(float(raw.split(":", 1)[1]), 3)
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = {}
+        for part in code.split():
+            if len(part) > 1 and part[0] in "XYZE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    continue
+        if "X" not in words and "Y" not in words:
+            continue
+        if pos is None:
+            if "X" in words and "Y" in words:
+                pos = (words["X"], words["Y"])
+            continue
+        nxt = (words.get("X", pos[0]), words.get("Y", pos[1]))
+        if z is not None:
+            if "E" in words and words["E"] > 0:
+                extrude[z].append((pos, nxt))
+            else:
+                segs[z].append((pos, nxt))
+        pos = nxt
+    by_z = {round(section["c"], 3): unary_union(section["polys"]) for section in sections}
+    notches = 0
+    millimetres = 0.0
+    islands = 0
+    extrude_leaks = 0
+    for height, poly in by_z.items():
+        if poly is None or poly.is_empty:
+            continue
+        grown = poly.buffer(0.05)
+        parts = list(poly.geoms) if poly.geom_type == "MultiPolygon" else [poly]
+        covers = [part.buffer(0.55) for part in parts]
+
+        def owner(pt, covers=covers):
+            point = Point(pt)
+            for index, cover in enumerate(covers):
+                if cover.covers(point):
+                    return index
+            return None
+
+        for start, end in extrude.get(height, ()):
+            line = LineString([start, end])
+            if line.length < 1e-4 or grown.covers(line):
+                continue
+            leaked = line.difference(grown)
+            if not leaked.is_empty and float(leaked.length) > 0.05:
+                extrude_leaks += 1
+        for start, end in segs.get(height, ()):
+            line = LineString([start, end])
+            if line.length < 1e-4 or grown.covers(line):
+                continue
+            leaked = line.difference(grown)
+            if leaked.is_empty or float(leaked.length) <= 0.05:
+                continue
+            left = owner(start)
+            right = owner(end)
+            if left is not None and right is not None and left != right:
+                islands += 1
+                continue
+            start_out = float(Point(start).distance(poly)) > 0.02
+            end_out = float(Point(end).distance(poly)) > 0.02
+            kept = 0.0
+            for piece in _line_pieces(leaked):
+                if piece.length <= 0.05:
+                    continue
+                if start_out and float(piece.distance(Point(start))) <= 0.05:
+                    continue
+                if end_out and float(piece.distance(Point(end))) <= 0.05:
+                    continue
+                kept += float(piece.length)
+            if kept <= 0.05:
+                continue
+            notches += 1
+            millimetres += kept
+    return notches, millimetres, islands, extrude_leaks
+
+
+def _line_pieces(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "LineString":
+        return [geom]
+    if geom.geom_type == "MultiLineString":
+        return list(geom.geoms)
+    if geom.geom_type == "GeometryCollection":
+        pieces = []
+        for part in geom.geoms:
+            pieces.extend(_line_pieces(part))
+        return pieces
+    return []
+
 
 def _mesh_xml(object_id: int, tris) -> str:
     verts = []
