@@ -139,6 +139,66 @@ def _island_hop(seg: LineString, raw) -> bool:
     return True
 
 
+# Same rim as the travel planner. A same-island chord that leaves the raw
+# outline by more than this is a letter notch, not an offset corner.
+RIM_OUTSIDE_MM = 0.501
+
+
+def _line_parts(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "LineString":
+        return [geom] if geom.length > 1e-6 else []
+    if geom.geom_type == "MultiLineString":
+        return [part for part in geom.geoms if part.length > 1e-6]
+    if geom.geom_type == "GeometryCollection":
+        parts = []
+        for part in geom.geoms:
+            parts.extend(_line_parts(part))
+        return parts
+    return []
+
+
+def _shares_loop(raw, start: Point, end: Point, tol=0.55) -> bool:
+    """Both ends lie within `tol` of one loop. A counter does not hide the foot."""
+    for poly in _components(raw):
+        if float(start.distance(poly)) <= tol and float(end.distance(poly)) <= tol:
+            return True
+    return False
+
+
+def _raw_same_island_notch(seg: LineString, raw) -> bool:
+    """Middle of a same-island travel leaves the raw outline by more than the rim.
+
+    `motion_defects` grows the outline by 0.6 mm, so a letter stroke the chord
+    crosses is inside that buffer and the slice used to pass. The gap between
+    two real islands is most of the segment and stays allowed.
+    """
+    # The six production chords are 15–32 mm. A 2 mm travel that clips an
+    # offset corner is the rim the 0.6 mm buffer already allows.
+    if raw is None or raw.is_empty or seg.length < 8.0:
+        return False
+    leaked = seg.difference(raw)
+    if leaked.is_empty:
+        return False
+    start = Point(seg.coords[0])
+    end = Point(seg.coords[-1])
+    start_out = float(start.distance(raw)) > 0.02
+    end_out = float(end.distance(raw)) > 0.02
+    kept = 0.0
+    for piece in _line_parts(leaked):
+        if piece.length <= 0.05:
+            continue
+        if start_out and float(piece.distance(start)) <= 0.05:
+            continue
+        if end_out and float(piece.distance(end)) <= 0.05:
+            continue
+        kept += float(piece.length)
+    if kept <= RIM_OUTSIDE_MM or kept >= 0.7 * seg.length:
+        return False
+    return _shares_loop(raw, start, end)
+
+
 def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False) -> dict:
     """Check every XY move against that layer's outline.
 
@@ -231,11 +291,26 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False) ->
             extruding, was_z = moves[index][4], moves[index][5]
             seg = LineString([(moves[index][0], moves[index][1]), (moves[index][2], moves[index][3])])
             hop = island_hops and not extruding and _island_hop(seg, raw_zone)
-            if not hop:
+            # A counter-to-counter chord is exempt as a hop and is also inside
+            # the 0.6 mm buffer when the stroke is thin. It still leaves the
+            # raw outline through the foot's notches.
+            notch = (not extruding) and _raw_same_island_notch(seg, raw_zone)
+            if not hop or notch:
                 outside += 1
-                outside_mm += float(leaked[index])
+                outside_mm += float(leaked[index]) if not hop else float(seg.difference(raw_zone).length)
                 if was_z and extruding:
                     lead_outside += 1
+        # Long travels the 0.6 mm buffer covers. The raw outline still sees
+        # the letter stroke.
+        covered = np.flatnonzero((lengths > 2.0) & (leaked <= 0.05))
+        for index in covered:
+            if moves[index][4]:
+                continue
+            seg = LineString([(moves[index][0], moves[index][1]), (moves[index][2], moves[index][3])])
+            if not _raw_same_island_notch(seg, raw_zone):
+                continue
+            outside += 1
+            outside_mm += float(seg.difference(raw_zone).length)
         if paths is not None and not paths.is_empty:
             for index, move in enumerate(moves):
                 extruding, was_z = move[4], move[5]

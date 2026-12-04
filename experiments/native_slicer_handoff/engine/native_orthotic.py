@@ -1117,8 +1117,9 @@ def _snap_boundary(point, poly):
     place = Point(float(point[0]), float(point[1]))
     if poly.covers(place):
         return (float(point[0]), float(point[1])), False
-    boundary = poly.boundary
-    hit = boundary.interpolate(boundary.project(place))
+    # boundary of a holed loop is several rings. project/interpolate walks
+    # that collection in ring order and can land millimetres from the point.
+    hit, _other = nearest_points(poly.boundary, place)
     return (float(hit.x), float(hit.y)), True
 
 
@@ -1211,6 +1212,69 @@ def _same_island(cache, start, end):
     return home
 
 
+# A rim stub already left by the wall offset. Longer than this, a same-island
+# chord has left the raw outline through a letter notch. Matches the check in
+# native_validate.motion_defects.
+RIM_OUTSIDE_MM = 0.501
+
+
+def _outside_mm(path, material) -> float:
+    if material is None or material.is_empty or not path or len(path) < 2:
+        return 0.0
+    leaked = LineString(path).difference(material)
+    if leaked.is_empty:
+        return 0.0
+    return float(leaked.length)
+
+
+def _shared_loop(cache, start, end, tol=0.55):
+    """Largest loop within `tol` of both ends.
+
+    `_owner` returns the first 0.2 mm cover. A letter counter wins that test
+    and the foot the counter is cut into is never asked. Both ends of a notch
+    chord still lie on that foot.
+    """
+    if not cache:
+        return None
+    best = None
+    start_pt = Point(float(start[0]), float(start[1]))
+    end_pt = Point(float(end[0]), float(end[1]))
+    for poly in cache.get("components") or []:
+        if float(start_pt.distance(poly)) > tol or float(end_pt.distance(poly)) > tol:
+            continue
+        if best is None or poly.area > best.area:
+            best = poly
+    return best
+
+
+def _walk_raw_notch(start, end, cache):
+    """Walk the shared foot when the straight chord leaves the raw outline.
+
+    An island-hop return never reaches the notch walk: the two ends are owned
+    by two counters, so the hop is left straight. The 0.15 mm cover does the
+    same for a thin stroke. The outline that matters is the raw section, the
+    polygon `motion_defects` is given, not that cover.
+    """
+    material = None if cache is None else cache.get("material")
+    if material is None or material.is_empty:
+        return None
+    if _outside_mm([start, end], material) <= RIM_OUTSIDE_MM:
+        return None
+    loop = _shared_loop(cache, start, end)
+    if loop is None:
+        return None
+    grown, _ready = _notch_zone(cache)
+    routed = _route_segment(start, end, loop, grown)
+    if routed is None:
+        return None
+    # The stubs from a counter onto the foot are short. A single segment
+    # longer than the rim is the notch the walk failed to go around.
+    for left, right in zip(routed, routed[1:]):
+        if _outside_mm([left, right], material) > RIM_OUTSIDE_MM:
+            return None
+    return routed
+
+
 def _seal_notches(path, cache):
     """Replace a chord across a concave notch with the outline around that notch.
 
@@ -1245,7 +1309,14 @@ def _seal_notches(path, cache):
             if island is not None and island is not material:
                 routed = _route_segment(start, end, island, grown)
         if routed is None or _notch_leak(routed, material, grown):
-            return None
+            # Counters own the ends, so the island retry above does not see
+            # the foot. The raw outline still has the notch. The 0.02 mm
+            # leak test would reject the stub onto that foot; the rim
+            # tolerance is what accepts the walk.
+            walked = _walk_raw_notch(start, end, cache)
+            if walked is None:
+                return None
+            routed = walked
         changed = True
         sealed.extend(routed[1:])
     if not changed:
@@ -1253,15 +1324,49 @@ def _seal_notches(path, cache):
     return _dedupe_path(sealed)
 
 
+def _seal_raw_segments(path, cache):
+    """Replace any segment that leaves the raw outline by more than the rim.
+
+    A door route can still contain one long chord between two counters. That
+    chord is one segment of a longer path, so the two-point hop check never
+    sees it.
+    """
+    material = None if cache is None else cache.get("material")
+    if material is None or not path or len(path) < 2:
+        return None
+    out = [path[0]]
+    changed = False
+    for start, end in zip(path, path[1:]):
+        if _outside_mm([start, end], material) <= RIM_OUTSIDE_MM:
+            out.append(end)
+            continue
+        walked = _walk_raw_notch(start, end, cache)
+        if walked is None:
+            out.append(end)
+            continue
+        changed = True
+        out.extend(walked[1:])
+    if not changed:
+        return None
+    return _dedupe_path(out)
+
+
 def _finish_travel(path, kind, cache):
-    if kind in ("island", "same") or not path:
+    if kind == "same" or not path:
         return path, kind
-    sealed = _seal_notches(path, cache)
-    if sealed is None:
-        return path, kind
-    if kind == "unrouted":
-        kind = "notch"
-    return sealed, kind
+    # A counter-to-counter chord is marked as an island hop before any notch
+    # walk. The ends are still on one foot. Walk that foot when the straight
+    # segment leaves the raw outline.
+    if kind != "island":
+        sealed = _seal_notches(path, cache)
+        if sealed is not None:
+            path = sealed
+            if kind == "unrouted":
+                kind = "notch"
+    raw = _seal_raw_segments(path, cache)
+    if raw is not None:
+        return raw, "notch" if kind == "island" else kind
+    return path, kind
 
 
 def _comb(start, end, poly, cache):

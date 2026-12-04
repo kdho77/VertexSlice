@@ -1291,6 +1291,65 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertLess(elapsed, 15.0)
         self.assertLess(elapsed_r, 15.0)
 
+    def test_inner_wall_row_notch_is_not_an_island_hop(self):
+        """Production-class chord: both ends on the inner-wall row, across letter notches.
+
+        The ends sit on two letter counters, so the planner marks the chord as
+        an island hop and never walks it. The counters are engraved in one
+        foot, and the straight segment leaves that foot. Letters are frames,
+        not a name. The travel cache is warmed before the connect, the same
+        order a later travel on the layer sees. The chord is long enough to
+        retract.
+        """
+        from shapely.geometry import LineString, Point, box
+        from shapely.ops import unary_union
+
+        import native_orthotic
+        from native_validate import motion_defects
+
+        material = _inner_wall_notch_polygon()
+        # Layer 352 and layer 204, belt frame. Both ends are on counters.
+        chords = (
+            ((114.274, 1.27), (146.003, 1.27)),
+            ((119.741, 0.50), (144.916, 1.27)),
+        )
+        cache = native_orthotic._travel_cache(material, None)
+        native_orthotic._notch_zone(cache)
+        native_orthotic._notch_zone(cache)
+        foot = max(cache["components"], key=lambda poly: poly.area)
+        for start, end in chords:
+            straight = LineString([start, end])
+            raw = straight.difference(material)
+            raw_mm = 0.0 if raw.is_empty else float(raw.length)
+            self.assertGreater(raw_mm, 0.501, "chord no longer leaves the raw outline")
+            self.assertGreater(straight.length, native_orthotic.TRAVEL_LIMIT_MM)
+            self.assertLess(float(Point(start).distance(foot)), 0.55)
+            self.assertLess(float(Point(end).distance(foot)), 0.55)
+            self.assertIsNot(
+                native_orthotic._owner(cache, start),
+                native_orthotic._owner(cache, end),
+                "ends are no longer on two counters",
+            )
+            path, kind = native_orthotic._connect(start, end, cache, foot)
+            leaked = LineString(path).difference(material)
+            outside = 0.0 if leaked.is_empty else float(leaked.length)
+            print(
+                f"inner_wall ({start[0]:.3f},{start[1]:.2f})->({end[0]:.3f},{end[1]:.2f}) "
+                f"straight_out={raw_mm:.3f} kind={kind} n={len(path)} out={outside:.3f}",
+                flush=True,
+            )
+            self.assertGreater(len(path), 2, "same-foot notch chord was left as one segment")
+            self.assertLessEqual(outside, 0.501, f"walked chord left the outline by {outside:.3f} mm")
+            self.assertEqual(motion_defects(_one_move(path), [material], [None], island_hops=True)["outside"], 0)
+            straight_motion = motion_defects(_one_move([start, end]), [material], [None], island_hops=True)
+            self.assertGreater(straight_motion["outside"], 0)
+        hopped = unary_union([material, box(200, 2, 216, 12)])
+        hop_cache = native_orthotic._travel_cache(hopped, None)
+        native_orthotic._notch_zone(hop_cache)
+        hop, hop_kind = native_orthotic._connect((208.0, 7.0), (100.0, 40.0), hop_cache)
+        self.assertEqual(hop_kind, "island")
+        self.assertEqual(len(hop), 2, "a leader hop was walked")
+
     def test_order_like_slice_fits_budget_and_notches_stay_inside(self):
         """126k-triangle stand-in for a named order, both feet.
 
@@ -1399,6 +1458,42 @@ def _stroke_boxes(x0, y0, x1, y1, thick, z0, z1):
         + _box_tris(x0, y0, z0, x0 + thick, y1, z1)
         + _box_tris(x1 - thick, y0, z0, x1, y1, z1)
     )
+
+
+def _inner_wall_notch_polygon():
+    """Right-foot outline, letters ABCDEFG, notches 2 mm deep on the belt face.
+
+    The production inner-wall chord (114.274, 1.27)->(146.003, 1.27) and the
+    diagonal (119.741, 0.50)->(144.916, 1.27) each end on a letter counter,
+    0.18 mm from the foot. Middle slits are the other letters. No patient name.
+    """
+    from shapely.geometry import box
+    from shapely.ops import unary_union
+
+    sole = box(90, 0, 190, 80)
+    notches = [
+        box(114.274 - 0.18, -0.01, 117.2, 2.0),
+        box(119.741 - 0.18, -0.01, 122.6, 2.0),
+        box(125.2, -0.01, 125.7, 2.0),
+        box(129.2, -0.01, 129.7, 2.0),
+        box(133.2, -0.01, 133.7, 2.0),
+        box(137.2, -0.01, 137.7, 2.0),
+        box(144.916 - 0.18, -0.01, 146.003 + 0.18, 2.0),
+    ]
+    foot = sole.difference(unary_union(notches))
+    counters = [
+        box(114.274, 1.05, 116.9, 1.55),
+        box(119.741, 0.30, 122.3, 0.85),
+        box(144.916, 1.05, 146.003, 1.55),
+    ]
+    return unary_union([foot] + counters)
+
+
+def _one_move(path) -> str:
+    lines = [";LAYER_CHANGE", "G1 Z1.000 F12720"]
+    for x, y in path:
+        lines.append(f"G1 X{x:.3f} Y{y:.3f} F12720")
+    return "\n".join(lines)
 
 
 def _belt_face_letter_tris():
