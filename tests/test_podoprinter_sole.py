@@ -659,6 +659,54 @@ class LineWidthProfileTest(unittest.TestCase):
         self.assertEqual(filament["filament_flow_ratio"], ["0.72"])
         self.assertNotIn("print_flow_ratio", filament)
 
+    def test_sparse_infill_override_widens_only_the_infill_bead(self):
+        import json
+        from tempfile import TemporaryDirectory
+
+        from server.printers.line_width import apply_line_width_file
+
+        process = {
+            "line_width": "1.0",
+            "outer_wall_line_width": "1.0",
+            "inner_wall_line_width": "1.0",
+            "sparse_infill_line_width": "1.0",
+            "initial_layer_line_width": "1.0",
+            "internal_solid_infill_line_width": "1.0",
+            "top_surface_line_width": "1.0",
+            "sparse_infill_pattern": "gyroid",
+            "layer_height": "0.46",
+        }
+        override = json.loads(
+            (REPO / "experiments/podoprinter/podoprinter_apexlight_thickline_override.json").read_text()
+        )
+        self.assertEqual(
+            set(override["process_overrides"]),
+            {"sparse_infill_pattern", "sparse_infill_line_width"},
+        )
+        self.assertEqual(override["process_overrides"]["sparse_infill_pattern"], "line")
+        self.assertEqual(override["process_overrides"]["sparse_infill_line_width"], "1.46016")
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "process.json"
+            path.write_text(json.dumps(process), encoding="utf-8")
+            written = apply_line_width_file(path, "apex_light")
+            plain = json.loads(path.read_text())
+            self.assertEqual(plain["sparse_infill_line_width"], "1.2")
+            self.assertEqual(plain["outer_wall_line_width"], "1.2")
+            self.assertEqual(plain["sparse_infill_pattern"], "gyroid")
+            self.assertIn("sparse_infill_line_width", written)
+            os.environ["VS_EXTRA_PO"] = json.dumps(override["process_overrides"])
+            try:
+                apply_line_width_file(path, "apex_light")
+            finally:
+                os.environ.pop("VS_EXTRA_PO", None)
+            thick = json.loads(path.read_text())
+        self.assertEqual(thick["sparse_infill_line_width"], "1.46016")
+        self.assertEqual(thick["outer_wall_line_width"], "1.2")
+        self.assertEqual(thick["inner_wall_line_width"], "1.2")
+        self.assertEqual(thick["line_width"], "1.2")
+        self.assertEqual(thick["layer_height"], "0.552")
+        self.assertEqual(thick["sparse_infill_pattern"], "gyroid")
+
     def test_belt_step_follows_the_scaled_layer_height(self):
         import io
         import zipfile

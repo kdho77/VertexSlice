@@ -112,9 +112,32 @@ def apply_line_width(data: dict, material: str) -> list[str]:
     return changed
 
 
+def _sparse_infill_width_override() -> str | None:
+    """Wider infill bead for one slice. Unset on a normal PodoPrinter slice.
+
+    The production chain reads ``VS_EXTRA_PO`` before this wrapper runs. The
+    1.2 mm pass would otherwise put the infill width back to the wall width.
+    """
+    raw = os.environ.get("VS_EXTRA_PO", "").strip()
+    if not raw:
+        return None
+    extra = json.loads(raw)
+    if not isinstance(extra, dict):
+        raise ValueError("VS_EXTRA_PO must be a JSON object")
+    width = extra.get("sparse_infill_line_width")
+    if width is None or str(width).strip() == "":
+        return None
+    return str(width)
+
+
 def apply_line_width_file(path: Path, material: str) -> list[str]:
     data = json.loads(path.read_text(encoding="utf-8"))
     changed = apply_line_width(data, material)
+    width = _sparse_infill_width_override()
+    if width is not None and ("line_width" in data or "outer_wall_line_width" in data):
+        _assign(data, "sparse_infill_line_width", width)
+        if "sparse_infill_line_width" not in changed:
+            changed.append("sparse_infill_line_width")
     if changed:
         path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return changed
