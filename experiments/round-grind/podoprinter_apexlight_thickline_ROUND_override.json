@@ -1,0 +1,14 @@
+{
+    "name": "podoprinter-apexlight-thickline-round",
+    "base_profile": "apex-v2-insole-95a",
+    "base_material": "apex_light",
+    "printer": "podoprinter-sole",
+    "stl": "orthocad_sample_top_insole_ROUND.stl",
+    "source_recipe": "experiments/apexlight-thickline/apexlight_v2_thickline_override.json",
+    "source_printer_gcode": "PodoPrinter_ApexLight_v2match.gcode",
+    "note": "PodoPrinter ApexLight v2match path (run_prepared_slice, 1.2 mm walls, 0.552 mm layers, G32, no G28/M562/M567) plus the thick straight-line infill recipe. Sparse infill stays 26% and pattern line. The infill line width is 1.2168 x 1.2 = 1.46 mm, applied after the printer wrapper sets every width to 1.2 mm. The mesh is SAMPLE_Top left, Round grind, scale 1, no leader.",
+    "process_overrides": {
+        "sparse_infill_pattern": "line",
+        "sparse_infill_line_width": "1.46"
+    }
+}
