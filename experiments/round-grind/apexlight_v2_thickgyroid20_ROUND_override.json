@@ -1,0 +1,13 @@
+{
+    "name": "apexlight-v2-thickgyroid-20-round",
+    "base_profile": "apex-v2-insole-medium",
+    "base_material": "apex_light",
+    "stl": "orthocad_sample_top_insole_ROUND.stl",
+    "source_recipe": "experiments/apexlight-thickline/apexlight_v2_thickgyroid_override.json",
+    "note": "Same production ApexLight path as the straight-wall thick-gyroid file: golden_env + h_curaE (Orca, pp_d, efix), then finalize_apex_light and fill_forefoot_hollow. VS_EXTRA_PO carries these three keys. VS_SPARSE_INFILL_DENSITY is set from sparse_infill_density because h_curaE writes density after VS_EXTRA_PO. The mesh is SAMPLE_Top left, Round grind, scale 1, no leader.",
+    "process_overrides": {
+        "sparse_infill_pattern": "gyroid",
+        "sparse_infill_density": "20%",
+        "sparse_infill_line_width": "1.2188"
+    }
+}
