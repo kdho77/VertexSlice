@@ -1206,6 +1206,91 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertLess(elapsed, 15.0)
         self.assertLess(elapsed_r, 15.0)
 
+    def test_belt_face_same_island_notch_stays_inside(self):
+        """Same-island chords across belt-face letter counters.
+
+        The production right-foot leaks are straight retracted travels whose
+        ends sit on one island, so the island walk never runs. The 0.15 mm
+        cover treats the thin stroke as inside, and the union walk cannot
+        bridge a gap whose ends lie on the sole and the counter. Letters are
+        generic frames (ABCDEFG) with counters, on the belt face, no name.
+        A Y mirror puts that band at machine X about 110-146. Drawn straight,
+        the inner-wall row crosses the strokes. Routed, it stays in the island.
+        """
+        from shapely.geometry import LineString
+        from shapely.ops import unary_union
+
+        from meshio import read_stl
+
+        import native_orthotic
+
+        from server.chains.apex_core import prepare_belt_stl
+
+        tris = _belt_face_letter_tris()
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "belt.stl"
+            _write_stl(src, tris)
+            text, report, elapsed = _slice_prepared(src)
+            prepped, _meta = prepare_belt_stl(src)
+            sections = native_orthotic.sections_of(read_stl(prepped), 0.0)
+            mirrored = Path(td) / "belt_right.stl"
+            _y_mirror_stl(src, mirrored)
+            text_r, report_r, elapsed_r = _slice_prepared(mirrored)
+            prepped_r, _meta_r = prepare_belt_stl(mirrored)
+            sections_r = native_orthotic.sections_of(read_stl(prepped_r), 0.0)
+        _notches, _mm, islands, extrude_leaks = _strict_travel_outside(text, sections)
+        _notches_r, _mm_r, islands_r, extrude_leaks_r = _strict_travel_outside(text_r, sections_r)
+        same, same_mm = _same_island_leaks(text, sections)
+        same_r, same_mm_r = _same_island_leaks(text_r, sections_r)
+        band = _letter_band_box(sections_r)
+        print(
+            f"belt_face L time={elapsed:.3f}s same={same} mm={same_mm:.3f} "
+            f"islands={islands} extrude={extrude_leaks} foot={report['foot']} "
+            f"R time={elapsed_r:.3f}s same={same_r} mm={same_mm_r:.3f} "
+            f"islands={islands_r} extrude={extrude_leaks_r} foot={report_r['foot']} "
+            f"band_x={band[0]:.1f}-{band[1]:.1f} band_y={band[2]:.2f}-{band[3]:.2f}",
+            flush=True,
+        )
+        self.assertEqual(report["foot"], "LEFT")
+        self.assertEqual(report_r["foot"], "RIGHT")
+        self.assertGreater(report["layers_with_holes"], 0)
+        self.assertGreater(report_r["layers_with_holes"], 0)
+        self.assertGreater(band[1] - band[0], 30.0, "letter band is not wide enough")
+        self.assertLess(band[0], 115.0)
+        self.assertGreater(band[1], 140.0)
+        self.assertLess(band[2], 0.5, "letters are not on the belt face")
+        self.assertGreater(band[3], 1.27, "letters do not cross the inner-wall row")
+        layer = _letter_layer(sections_r)
+        material = unary_union(layer["polys"])
+        parts = list(material.geoms) if material.geom_type == "MultiPolygon" else [material]
+        foot = max(parts, key=lambda poly: poly.area)
+        self.assertGreaterEqual(len(parts), 8, "letter counters did not stay separate")
+        xs = [coord[0] for ring in foot.interiors for coord in ring.coords]
+        start, end = (min(xs) - 6.0, 1.27), (max(xs) + 6.0, 1.27)
+        straight = LineString([start, end]).difference(material.buffer(0.05))
+        straight_mm = 0.0 if straight.is_empty else float(straight.length)
+        self.assertGreater(straight_mm, 0.5, "inner-wall chord no longer crosses the strokes")
+        cache = native_orthotic._travel_cache(material, None)
+        self.assertIs(native_orthotic._owner(cache, start), native_orthotic._owner(cache, end))
+        path, kind = native_orthotic._connect(start, end, cache, foot)
+        print(
+            f"belt_face chord straight_out={straight_mm:.3f} mm routed_n={len(path)} kind={kind}",
+            flush=True,
+        )
+        self.assertNotEqual(kind, "island", "a same-island chord was hopped")
+        self.assertGreater(len(path), 2, "same-island notch chord was left straight")
+        leaked = LineString(path).difference(material.buffer(0.05))
+        outside = 0.0 if leaked.is_empty else float(leaked.length)
+        self.assertLess(outside, 0.05, f"routed chord left the outline by {outside:.3f} mm")
+        self.assertEqual(same, 0, f"left same-island travel left the outline ({same_mm:.2f} mm)")
+        self.assertEqual(same_r, 0, f"right same-island travel left the outline ({same_mm_r:.2f} mm)")
+        self.assertEqual(extrude_leaks, 0)
+        self.assertEqual(extrude_leaks_r, 0)
+        self.assertGreater(islands, 0, "leader-to-insole hops were removed")
+        self.assertGreater(islands_r, 0, "leader-to-insole hops were removed")
+        self.assertLess(elapsed, 15.0)
+        self.assertLess(elapsed_r, 15.0)
+
     def test_order_like_slice_fits_budget_and_notches_stay_inside(self):
         """126k-triangle stand-in for a named order, both feet.
 
@@ -1314,6 +1399,68 @@ def _stroke_boxes(x0, y0, x1, y1, thick, z0, z1):
         + _box_tris(x0, y0, z0, x0 + thick, y1, z1)
         + _box_tris(x1 - thick, y0, z0, x1, y1, z1)
     )
+
+
+def _belt_face_letter_tris():
+    """Sole, heel, one-sided arch, separate leader, seven letters on the belt face.
+
+    Each letter is a frame (ABCDEFG, not a name). The counter is the sole left
+    inside the frame. The side stroke is 0.22 mm, thin enough that a 0.15 mm
+    cover hides it, and the frame is tall enough that the stroke loop survives
+    the 0.5 mm² section filter. Raw Y is chosen so a Y mirror lands the band
+    near machine X 110-146, at machine Y 0.30-2.60. Nothing here is a patient.
+    """
+    import math
+
+    sole = _subdivide(_box_tris(0.0, 0.0, 0.2, 120.0, 80.0, 6.4), 2)
+    heel = _box_tris(2.0, 2.0, 6.6, 24.0, 70.0, 12.0)
+    arch = _box_tris(40.0, 0.4, 6.5, 70.0, 12.0, 10.5)
+    leader = _box_tris(90.0, 86.0, 0.5, 112.0, 100.0, 5.2)
+    letters = []
+    raw_y = 20.0
+    stroke = 0.22
+    thick_z = stroke / math.sqrt(2)
+    z_lo = 0.30 / math.sqrt(2) + 0.2
+    z_hi = 2.60 / math.sqrt(2) + 0.2
+    for _letter in "ABCDEFG":
+        raw_y1 = raw_y + 4.2
+        letters.extend(_box_tris(26.0, raw_y, z_lo, 40.0, raw_y1, z_lo + thick_z))
+        letters.extend(_box_tris(26.0, raw_y, z_hi - thick_z, 40.0, raw_y1, z_hi))
+        letters.extend(_box_tris(26.0, raw_y, z_lo, 40.0, raw_y + stroke, z_hi))
+        letters.extend(_box_tris(26.0, raw_y1 - stroke, z_lo, 40.0, raw_y1, z_hi))
+        raw_y = raw_y1 + 1.15
+    return sole + heel + arch + leader + letters
+
+
+def _letter_layer(sections):
+    """A belt layer whose foot polygon has every letter hole and the counters."""
+    from shapely.ops import unary_union
+
+    found = None
+    for section in sections:
+        material = unary_union(section["polys"])
+        parts = list(material.geoms) if material.geom_type == "MultiPolygon" else [material]
+        if len(parts) < 8:
+            continue
+        foot = max(parts, key=lambda poly: poly.area)
+        if len(foot.interiors) >= 7:
+            found = section
+    if found is None:
+        raise AssertionError("belt-face letters did not section as holes with counters")
+    return found
+
+
+def _letter_band_box(sections):
+    """Machine bounds of the letter holes on the foot. (min_x, max_x, min_y, max_y)."""
+    from shapely.ops import unary_union
+
+    layer = _letter_layer(sections)
+    material = unary_union(layer["polys"])
+    parts = list(material.geoms) if material.geom_type == "MultiPolygon" else [material]
+    foot = max(parts, key=lambda poly: poly.area)
+    xs = [coord[0] for ring in foot.interiors for coord in ring.coords]
+    ys = [coord[1] for ring in foot.interiors for coord in ring.coords]
+    return min(xs), max(xs), min(ys), max(ys)
 
 
 def _name_band_tris():
@@ -1525,6 +1672,82 @@ def _strict_travel_outside(text: str, sections):
             notches += 1
             millimetres += kept
     return notches, millimetres, islands, extrude_leaks
+
+
+def _same_island_leaks(text: str, sections):
+    """Same-island travels that leave the outline, using the planner's owner.
+
+    A 0.55 mm cover swallows a 0.22 mm letter stroke, so the two ends of a
+    hop across that stroke look like one island. The planner's owner does
+    not: 0.2 mm cover, else the nearest loop within 0.55 mm. Those hops stay
+    straight. This counts only a chord whose ends the planner puts on one loop.
+    """
+    import native_orthotic
+    from collections import defaultdict
+
+    from shapely.geometry import LineString, Point
+    from shapely.ops import unary_union
+
+    z = None
+    pos = None
+    segs = defaultdict(list)
+    for raw in text.splitlines():
+        if raw.startswith(";Z:"):
+            z = round(float(raw.split(":", 1)[1]), 3)
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = {}
+        for part in code.split():
+            if len(part) > 1 and part[0] in "XYZE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    continue
+        if "X" not in words and "Y" not in words:
+            continue
+        if pos is None:
+            if "X" in words and "Y" in words:
+                pos = (words["X"], words["Y"])
+            continue
+        nxt = (words.get("X", pos[0]), words.get("Y", pos[1]))
+        if z is not None and not ("E" in words and words["E"] > 0):
+            segs[z].append((pos, nxt))
+        pos = nxt
+    by_z = {round(section["c"], 3): unary_union(section["polys"]) for section in sections}
+    count = 0
+    millimetres = 0.0
+    for height, poly in by_z.items():
+        if poly is None or poly.is_empty:
+            continue
+        grown = poly.buffer(0.05)
+        cache = native_orthotic._travel_cache(poly, None)
+        for start, end in segs.get(height, ()):
+            line = LineString([start, end])
+            if line.length < 1e-4 or grown.covers(line):
+                continue
+            if native_orthotic._same_island(cache, start, end) is None:
+                continue
+            leaked = line.difference(grown)
+            if leaked.is_empty:
+                continue
+            start_out = float(Point(start).distance(poly)) > 0.02
+            end_out = float(Point(end).distance(poly)) > 0.02
+            kept = 0.0
+            for piece in _line_pieces(leaked):
+                if piece.length <= 0.05:
+                    continue
+                if start_out and float(piece.distance(Point(start))) <= 0.05:
+                    continue
+                if end_out and float(piece.distance(Point(end))) <= 0.05:
+                    continue
+                kept += float(piece.length)
+            if kept <= 0.05:
+                continue
+            count += 1
+            millimetres += kept
+    return count, millimetres
 
 
 def _line_pieces(geom):

@@ -1202,11 +1202,23 @@ def _notch_leak(path, material, grown):
     return False
 
 
+def _same_island(cache, start, end):
+    """The loop that holds both ends. None when the ends are different islands."""
+    home = _owner(cache, start)
+    dest = _owner(cache, end)
+    if home is None or home is not dest:
+        return None
+    return home
+
+
 def _seal_notches(path, cache):
     """Replace a chord across a concave notch with the outline around that notch.
 
     An island hop is not sealed. A point that sits a few tenths outside because
     the wall offset corner does is left as a stub; only a leak in the middle moves.
+    A thin stroke between the sole and a letter counter is two rings. The union
+    walk cannot bridge that gap. Both ends are still on one island, so the walk
+    is retried on that island and the chord goes around the letter hole.
     """
     material = None if cache is None else cache.get("material")
     if material is None or material.is_empty or not path or len(path) < 2:
@@ -1228,6 +1240,10 @@ def _seal_notches(path, cache):
             sealed.append(end)
             continue
         routed = _route_segment(start, end, material, grown)
+        if routed is None or _notch_leak(routed, material, grown):
+            island = _same_island(cache, start, end)
+            if island is not None and island is not material:
+                routed = _route_segment(start, end, island, grown)
         if routed is None or _notch_leak(routed, material, grown):
             return None
         changed = True
