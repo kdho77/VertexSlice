@@ -93,9 +93,10 @@ def run_apex_core(
             native_fallback = str(exc)
         else:
             elapsed = time.perf_counter() - t0
-            if elapsed > NATIVE_TIME_LIMIT_S:
+            limit = native_time_limit_s()
+            if elapsed > limit:
                 native_fallback = (
-                    f"native slice {elapsed:.2f}s exceeded {NATIVE_TIME_LIMIT_S:.0f}s"
+                    f"native slice {elapsed:.2f}s exceeded {limit:.0f}s"
                 )
             else:
                 final.write_text(text, encoding="utf-8")
@@ -188,8 +189,27 @@ def run_apex_core(
     return final, stats
 
 
-# A typical insole on this path is under this. Longer, and the Orca chain runs.
-NATIVE_TIME_LIMIT_S = 14.0
+# Default native budget. A launch slice of 17–18 s stays on this path.
+# `VS_APEX_CORE_NATIVE_TIMEOUT_S` overrides it. Longer than the limit, and the Orca chain runs.
+NATIVE_TIME_LIMIT_S = 25.0
+
+
+def native_time_limit_s() -> float:
+    """Seconds before a native slice falls back to Orca.
+
+    Unset, empty, or unreadable `VS_APEX_CORE_NATIVE_TIMEOUT_S` keeps
+    `NATIVE_TIME_LIMIT_S`. The flag-off path never reads this.
+    """
+    raw = os.environ.get("VS_APEX_CORE_NATIVE_TIMEOUT_S", "").strip()
+    if not raw:
+        return NATIVE_TIME_LIMIT_S
+    try:
+        limit = float(raw)
+    except ValueError:
+        return NATIVE_TIME_LIMIT_S
+    if limit < 0:
+        return NATIVE_TIME_LIMIT_S
+    return limit
 
 
 def _slice_native(prepped: Path, prep_meta: dict, process_overrides: dict | None):

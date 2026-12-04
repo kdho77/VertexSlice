@@ -362,6 +362,61 @@ class NativeFallbackTest(unittest.TestCase):
         ):
             return run_apex_core(stl, work_dir=work / "out")
 
+    def test_native_timeout_env_overrides_the_default(self):
+        """VS_APEX_CORE_NATIVE_TIMEOUT_S sets the fallback. Unset stays 25 s."""
+        from server.chains.apex_core import native_time_limit_s
+
+        key = "VS_APEX_CORE_NATIVE_TIMEOUT_S"
+        old_limit = os.environ.get(key)
+        old_native = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        report = {
+            "layers": 1,
+            "foot": "RIGHT",
+            "leaders": 0,
+            "max_loops": 1,
+            "layers_with_holes": 0,
+            "density_percent": 26,
+            "regions": [],
+        }
+
+        def keep(*_a, **_k):
+            return "; native fixture\nG1 X0.000 Y0.000 E0.01000\n", report
+
+        try:
+            os.environ.pop(key, None)
+            self.assertEqual(native_time_limit_s(), 25.0)
+            os.environ[key] = "18"
+            self.assertEqual(native_time_limit_s(), 18.0)
+            os.environ[key] = "nope"
+            self.assertEqual(native_time_limit_s(), 25.0)
+            os.environ[key] = "-1"
+            self.assertEqual(native_time_limit_s(), 25.0)
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                stl = self._stl(work)
+                os.environ[key] = "25"
+                _path, kept = self._patched(stl, work, keep)
+                self.assertEqual(kept["native"], "1")
+                self.assertNotIn("native_fallback", kept)
+                self.assertEqual(kept["native_foot"], "RIGHT")
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                stl = self._stl(work)
+                os.environ[key] = "0"
+                _path, stats = self._patched(stl, work, keep)
+                self.assertIn("exceeded 0s", stats["native_fallback"])
+                self.assertNotIn("native", stats)
+        finally:
+            if old_limit is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old_limit
+            if old_native is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old_native
+
     def test_overlapping_regions_fall_back(self):
         import numpy as np
 
@@ -751,7 +806,7 @@ def _hole_side(section) -> str | None:
 
 
 class NativeGeometryTest(unittest.TestCase):
-    """Real meshes. Each slice is timed. The 14 s budget is the native attempt."""
+    """Real meshes. Each slice is timed. The production fallback default is 25 s."""
 
     SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
     PHASE1 = REPO / "experiments" / "native_slicer_handoff" / "phase1" / "ApexCore_Single_Insole.stl"
@@ -765,8 +820,8 @@ class NativeGeometryTest(unittest.TestCase):
             f"regions={len(report['regions'])}",
             flush=True,
         )
-        # The chain falls back at 14 s. A little over that on one file is still the
-        # same budget; a jump well past it means a step got too expensive.
+        # Production falls back at VS_APEX_CORE_NATIVE_TIMEOUT_S (default 25 s).
+        # This 15 s check is the existing per-file regression.
         self.assertLess(elapsed, 15.0, name)
         self.assertEqual(report["foot"], foot)
         self.assertEqual(report["outside_segments"], 0)
@@ -1067,10 +1122,9 @@ class NativeGeometryTest(unittest.TestCase):
         """126k-triangle stand-in for a named order, both feet.
 
         Quiet 4-vCPU measurement after the section and travel-cache work was
-        7.8 s (12.2 s before it). The bound is 12 s: about 1.5x that quiet
-        measurement, the CI target, and still under the 14 s production
-        fallback. A run that lands between 12 and 14 would fall back on the
-        line; this gate fails it.
+        7.8 s (12.2 s before it). The bound is 12 s, the existing speed
+        regression. Launch accepts 17–18 s: the production fallback default
+        is 25 s (`VS_APEX_CORE_NATIVE_TIMEOUT_S`), not this assert.
 
         Travel is checked against the outline grown by 0.05 mm. A segment
         whose ends lie in two disjoint loops is an island hop and is allowed.
