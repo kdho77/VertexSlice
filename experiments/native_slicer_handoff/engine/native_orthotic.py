@@ -1,0 +1,2103 @@
+"""STL to ApexCore G-code for an arbitrary orthotic section.
+
+The Phase 1 planner only fills an axis-aligned rectangle and rejects a second
+loop. A patient insole is a curved section, and a name or a leader is another
+loop. This module keeps the engine's belt map, bead area, gyroid field, comb,
+and heel route, and uses shapely for the offset and the clip.
+
+No Orca slice and no later rewrite. Validation runs before the text is
+returned. A failure raises and nothing is written by the caller.
+"""
+
+from __future__ import annotations
+
+import math
+import struct
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import nearest_points, unary_union
+from shapely.prepared import prep
+
+from constants import (
+    BELT_Y,
+    GYROID_K,
+    H,
+    OVERLAP,
+    SPARSE_WALL_W,
+    SQRT2,
+    TEMP_C,
+    feed,
+    plane_z,
+)
+from extrusion import extrusion_length
+from gyroid import gyroid_chains
+from meshio import read_stl
+
+ENGINE = Path(__file__).resolve().parent
+REPO = ENGINE.parents[2]
+
+# Approved t3038 retract. Not a new value.
+RETRACT_MM = 1.5
+RETRACT_F = 1800
+TRAVEL_LIMIT_MM = 2.0
+MIN_LAYER_S = 4.0
+# Production ApexCore profile feeds (mm/s). The ramp planner keeps its own.
+# Travel 212 (F12720), inner wall 42 (F2520), first layer 10 (F600).
+# Outer wall and sparse infill match the approved t3038 print: 35 mm/s
+# (F2100) and 60 mm/s (F3600). The t3038 start block's extra G90, second
+# M83, and M204 S4000 are not part of this profile.
+PROD_TRAVEL = 212.0
+PROD_OUTER = 35.0
+PROD_INNER = 42.0
+PROD_INFILL = 60.0
+PROD_FIRST = 10.0
+# Process profile: 3 bottom shells, no top shells, gyroid at 26%.
+BOTTOM_SHELL_LAYERS = 3
+TOP_SHELL_LAYERS = 0
+# Period scale for the approved 26% gyroid. Not retuned: the reference print
+# uses this spacing. Other presets are the scale whose volumetric fraction on
+# the same filled rectangle is (percent/26) times the 26% fraction.
+GYROID_DENSITY_SCALE = 2.12
+DENSITY_SCALE = {
+    14: 3.664,
+    20: 3.144,
+    26: GYROID_DENSITY_SCALE,
+    32: 2.018,
+    38: 1.523,
+}
+MIN_AREA = 0.5
+# An open chain longer than this is missing wall, not a coincident vertex.
+OPEN_CHAIN_MAX_MM = 1.0
+# Bead overlap the rectangle planner locks to the wall. Below this the shell
+# does not meet the infill, which is the PR #58 failure.
+BOND_MIN_MM = 0.15
+
+
+class NativeValidationError(RuntimeError):
+    def __init__(self, report):
+        self.report = report
+        failed = [item["check"] for item in report["checks"] if not item["ok"]]
+        super().__init__("native ApexCore validation failed: " + ", ".join(failed))
+
+
+class NativeUnsupported(RuntimeError):
+    """The native path will not invent a toolpath for this input."""
+
+
+def scale_for_percent(percent: int) -> float:
+    if int(percent) not in DENSITY_SCALE:
+        allowed = ", ".join(f"{item}%" for item in sorted(DENSITY_SCALE))
+        raise NativeUnsupported(f"unsupported density {percent}% (native presets are {allowed})")
+    return DENSITY_SCALE[int(percent)]
+
+
+def _segments(tris: np.ndarray, c: float, eps: float = 1e-7):
+    """One chord per triangle. Same points, in the same triangle order, as the edge walk."""
+    if len(tris) == 0:
+        return []
+    f0 = tris[:, :, 1] + tris[:, :, 2] - c
+    p1 = np.roll(tris, -1, axis=1)
+    f1 = np.roll(f0, -1, axis=1)
+    both = (np.abs(f0) <= eps) & (np.abs(f1) <= eps)
+    cross = ((f0 * f1 < 0) | (np.abs(f0) <= eps) | (np.abs(f1) <= eps)) & ~both
+    denom = f0 - f1
+    t = np.divide(f0, denom, out=np.zeros_like(f0), where=np.abs(denom) > 1e-15)
+    np.clip(t, 0.0, 1.0, out=t)
+    hit = tris + t[:, :, None] * (p1 - tris)
+    counts = np.count_nonzero(cross, axis=1)
+    idx = np.flatnonzero(counts >= 2)
+    if len(idx) == 0:
+        return []
+    edge = np.arange(3, dtype=np.int16)
+    big = np.int16(3)
+    first = np.min(np.where(cross, edge, big), axis=1)
+    cross2 = cross.copy()
+    rows = np.flatnonzero(first < 3)
+    cross2[rows, first[rows]] = False
+    second = np.min(np.where(cross2, edge, big), axis=1)
+    two = (counts == 2) & (second < 3)
+    tri2 = np.flatnonzero(two)
+    pa = hit[tri2, first[tri2]]
+    pb = hit[tri2, second[tri2]]
+    delta = pa - pb
+    far = np.einsum("ij,ij->i", delta, delta) > 1e-12
+    two_ids = tri2[far]
+    pa = pa[far]
+    pb = pb[far]
+    slot = np.full(len(tris), -1, dtype=np.int32)
+    if len(two_ids):
+        slot[two_ids] = np.arange(len(two_ids), dtype=np.int32)
+    triple_segs = {}
+    for tri in np.flatnonzero(counts >= 3).tolist():
+        pts = hit[tri, cross[tri]]
+        if len(pts) < 2:
+            continue
+        kept0 = pts[0]
+        kept1 = None
+        for point in pts[1:]:
+            if kept1 is not None:
+                break
+            diff = point - kept0
+            if float(diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]) > 1e-12:
+                kept1 = point
+        if kept1 is not None:
+            triple_segs[tri] = (kept0, kept1)
+    segments = []
+    for tri in idx.tolist():
+        chosen = slot[tri]
+        if chosen >= 0:
+            segments.append((pa[chosen], pb[chosen]))
+        else:
+            seg = triple_segs.get(tri)
+            if seg is not None:
+                segments.append(seg)
+    return segments
+
+
+def _stitch(segments, tol=1e-5):
+    """Closed loops. Open chains are returned separately and not extruded."""
+    if not segments:
+        return [], []
+    count = len(segments)
+    packed = np.empty((count, 2, 3), dtype=np.float64)
+    for index, (start, end) in enumerate(segments):
+        packed[index, 0] = start
+        packed[index, 1] = end
+    rounded = np.round(packed / tol).astype(np.int64).reshape(-1, 3)
+    xs = rounded[:, 0].tolist()
+    ys = rounded[:, 1].tolist()
+    zs = rounded[:, 2].tolist()
+    endkey = [(xs[i], ys[i], zs[i]) for i in range(count * 2)]
+    unused = set(range(count))
+    ends = {}
+    for index in range(count):
+        ends.setdefault(endkey[2 * index], []).append(index)
+        ends.setdefault(endkey[2 * index + 1], []).append(index)
+
+    def other(index, key):
+        if endkey[2 * index] == key:
+            return packed[index, 1], endkey[2 * index + 1]
+        return packed[index, 0], endkey[2 * index]
+
+    loops = []
+    opens = []
+    while unused:
+        start = min(unused)
+        unused.remove(start)
+        loop = [packed[start, 0], packed[start, 1]]
+        start_key = endkey[2 * start]
+        cur = endkey[2 * start + 1]
+        guard = 0
+        while cur != start_key and guard < count + 2:
+            guard += 1
+            nxt = None
+            for cand in ends.get(cur, ()):
+                if cand in unused:
+                    nxt = cand
+                    break
+            if nxt is None:
+                break
+            unused.remove(nxt)
+            point, cur = other(nxt, cur)
+            loop.append(point)
+        if cur == start_key and len(loop) >= 4:
+            loops.append(loop[:-1])
+        else:
+            opens.append(loop)
+    return loops, opens
+
+
+def _chain_len(points) -> float:
+    total = 0.0
+    for a, b in zip(points, points[1:]):
+        total += float(np.linalg.norm(np.asarray(a, dtype=float) - np.asarray(b, dtype=float)))
+    return total
+
+
+def _key(p, tol):
+    return (int(round(float(p[0]) / tol)), int(round(float(p[1]) / tol)), int(round(float(p[2]) / tol)))
+
+
+def _machine(p, x_offset):
+    x, _y, z = (float(p[0]), float(p[1]), float(p[2]))
+    return (x + x_offset, SQRT2 * z)
+
+
+def _loop_shapes(loops, x_offset):
+    """One shapely polygon per closed loop, in machine XY."""
+    shapes = []
+    for loop in loops:
+        xy = [_machine(p, x_offset) for p in loop]
+        if len(xy) < 3:
+            continue
+        cleaned = [xy[0]]
+        for point in xy[1:]:
+            if math.hypot(point[0] - cleaned[-1][0], point[1] - cleaned[-1][1]) > 1e-4:
+                cleaned.append(point)
+        if len(cleaned) < 3:
+            continue
+        poly = Polygon(cleaned)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        if poly.is_empty or poly.area < MIN_AREA:
+            continue
+        if poly.geom_type == "MultiPolygon":
+            shapes.extend(geom for geom in poly.geoms if geom.area >= MIN_AREA)
+        elif poly.geom_type == "Polygon":
+            shapes.append(poly)
+    return shapes
+
+
+def _poly_parts(geom):
+    """Polygons in a boolean result. Lines and points are dropped."""
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom] if geom.area >= MIN_AREA else []
+    if geom.geom_type == "MultiPolygon":
+        return [geom for geom in geom.geoms if geom.area >= MIN_AREA]
+    if geom.geom_type == "GeometryCollection":
+        parts = []
+        for geom in geom.geoms:
+            parts.extend(_poly_parts(geom))
+        return parts
+    return []
+
+
+def _shells(tris: np.ndarray, tol: float = 1e-4):
+    """Triangle groups that share vertices. Each group is one closed shell.
+
+    The root of a component is the same triangle the sequential union-find
+    kept: a later triangle is linked onto the earlier one that already owned
+    the vertex. Group order follows the first time each root is seen.
+    """
+    count = len(tris)
+    if count == 0:
+        return []
+    parent = np.arange(count, dtype=np.int32)
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = int(parent[index])
+        return index
+
+    quantized = np.round(tris.reshape(-1, 3) / tol).astype(np.int64)
+    xs = quantized[:, 0].tolist()
+    ys = quantized[:, 1].tolist()
+    zs = quantized[:, 2].tolist()
+    buckets = {}
+    for flat, index in enumerate(np.repeat(np.arange(count, dtype=np.int32), 3).tolist()):
+        key = (xs[flat], ys[flat], zs[flat])
+        hit = buckets.get(key)
+        if hit is None:
+            buckets[key] = index
+        else:
+            left, right = find(hit), find(index)
+            if left != right:
+                parent[right] = left
+    groups = {}
+    for index in range(count):
+        groups.setdefault(find(index), []).append(index)
+    return [tris[np.fromiter(ids, dtype=np.int64)] for ids in groups.values()]
+
+
+def _point_in_shell(point, tris) -> bool:
+    """Odd number of +X ray hits. A probe in a void is even."""
+    if len(tris) == 0:
+        return False
+    origin = np.asarray(point, dtype=float)
+    v0 = tris[:, 0, :]
+    v1 = tris[:, 1, :]
+    v2 = tris[:, 2, :]
+    edge1 = v1 - v0
+    edge2 = v2 - v0
+    # dir (1, 0, 0) × edge2
+    pvec = np.stack((np.zeros(len(tris)), -edge2[:, 2], edge2[:, 1]), axis=1)
+    det = np.einsum("ij,ij->i", edge1, pvec)
+    ok = np.abs(det) > 1e-9
+    inv = np.zeros(len(tris), dtype=float)
+    inv[ok] = 1.0 / det[ok]
+    tvec = origin - v0
+    u = np.einsum("ij,ij->i", tvec, pvec) * inv
+    qvec = np.cross(tvec, edge1)
+    v = qvec[:, 0] * inv
+    dist = np.einsum("ij,ij->i", edge2, qvec) * inv
+    hit = ok & (u >= 0.0) & (v >= 0.0) & (u + v <= 1.0) & (dist > 1e-7)
+    return bool(int(np.count_nonzero(hit)) % 2)
+
+
+def _probe_inside(poly, dist=0.4):
+    """A point a short step in from the longest edge. Falls back to the interior."""
+    coords = list(poly.exterior.coords)
+    best = None
+    best_len = -1.0
+    for start, end in zip(coords, coords[1:]):
+        length = math.hypot(end[0] - start[0], end[1] - start[1])
+        if length > best_len:
+            best = (start, end, length)
+            best_len = length
+    if best is None or best_len < 1e-6:
+        point = poly.representative_point()
+        return (float(point.x), float(point.y))
+    start, end, length = best
+    mid = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0)
+    normal = (-(end[1] - start[1]) / length, (end[0] - start[0]) / length)
+    for sign in (1.0, -1.0):
+        candidate = (mid[0] + normal[0] * dist * sign, mid[1] + normal[1] * dist * sign)
+        if poly.covers(Point(candidate)):
+            return candidate
+    point = poly.representative_point()
+    return (float(point.x), float(point.y))
+
+
+def _placed_from_machine(xy, plane):
+    """Inverse of `_machine` on this belt plane. x_offset is 0 after placement."""
+    machine_x, machine_y = float(xy[0]), float(xy[1])
+    placed_z = machine_y / SQRT2
+    return (machine_x, plane - placed_z, placed_z)
+
+
+class _Solids:
+    """Whether a section probe sits in material. Shells are built on first use."""
+
+    def __init__(self, tris: np.ndarray):
+        self.tris = tris
+        self.shells = None
+
+    def contains(self, xy, plane) -> bool:
+        if self.shells is None:
+            self.shells = _shells(self.tris)
+            self.shells.sort(key=len, reverse=True)
+        point = _placed_from_machine(xy, plane)
+        for shell in self.shells:
+            if _point_in_shell(point, shell):
+                return True
+        return False
+
+
+def _strictly_inside(child, parent) -> bool:
+    """True when `child` is a cavity of `parent`, not a shell that only overlaps it.
+
+    A vertex that lands 0.05 mm outside from section noise is still inside.
+    A leader that sticks out of the toe is not: its leftover area is the neck.
+    """
+    leftover = child.difference(parent)
+    if leftover.is_empty:
+        return True
+    if float(leftover.area) < 0.2 and float(leftover.distance(parent)) <= 0.05:
+        return True
+    return False
+
+
+def _nest(loops, x_offset, solids=None, plane=None):
+    """Union overlapping shells. A hole is only a true cavity.
+
+    A leader that overlaps the toe, or whose outline happens to contain the
+    toe tip, is the same solid as the insole. A name letter is a cavity: a
+    point just inside that loop is not in the mesh. The solid counter of an
+    O is in the mesh and stays material. Without a mesh, even depth is solid,
+    which is the same rule for loops that do not come from overlapping shells.
+    A leader that does not touch the insole stays its own outer.
+    """
+    shapes = _loop_shapes(loops, x_offset)
+    if len(shapes) <= 1:
+        return shapes
+    bounds = [shape.bounds for shape in shapes]
+    parent = [-1] * len(shapes)
+    for index, shape in enumerate(shapes):
+        best = -1
+        best_area = None
+        for other_i, other in enumerate(shapes):
+            if other_i == index or other.area <= shape.area:
+                continue
+            box = bounds[other_i]
+            child = bounds[index]
+            if (
+                box[0] > child[0] + 0.05
+                or box[1] > child[1] + 0.05
+                or box[2] < child[2] - 0.05
+                or box[3] < child[3] - 0.05
+            ):
+                continue
+            if best_area is not None and other.area >= best_area:
+                continue
+            if _strictly_inside(shape, other):
+                best = other_i
+                best_area = other.area
+        parent[index] = best
+
+    def depth_of(index):
+        depth = 0
+        seen = 0
+        while parent[index] != -1 and seen < len(shapes):
+            index = parent[index]
+            depth += 1
+            seen += 1
+        return depth
+
+    depths = [depth_of(index) for index in range(len(shapes))]
+    by_depth = {}
+    for index, depth in enumerate(depths):
+        by_depth.setdefault(depth, []).append(shapes[index])
+    material = unary_union(by_depth[0])
+    for depth in range(1, max(by_depth) + 1):
+        voids = []
+        fills = []
+        for shape in by_depth[depth]:
+            # A contained solid (the toe tip inside the leader, the counter of
+            # an O) is material. A cavity is not in the mesh.
+            if solids is not None and plane is not None:
+                void = not solids.contains(_probe_inside(shape), plane)
+            else:
+                void = bool(depth % 2)
+            if void:
+                voids.append(shape)
+            else:
+                fills.append(shape)
+        if voids:
+            material = material.difference(unary_union(voids))
+        if fills:
+            material = material.union(unary_union(fills))
+    if material is None or material.is_empty:
+        return []
+    if not material.is_valid:
+        material = material.buffer(0)
+    return _poly_parts(material)
+
+
+def _rings(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom]
+    if geom.geom_type == "MultiPolygon":
+        return [g for g in geom.geoms if g.area >= MIN_AREA]
+    return []
+
+
+def _rotate_bottom(coords):
+    """Start at the lowest machine-Y vertex. Direction is unchanged."""
+    pts = [(float(x), float(y)) for x, y in coords]
+    if len(pts) >= 2 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 1e-6:
+        pts = pts[:-1]
+    if len(pts) < 3:
+        return pts
+    index = min(range(len(pts)), key=lambda i: (pts[i][1], pts[i][0]))
+    spun = pts[index:] + pts[:index]
+    return spun + [spun[0]]
+
+
+def _length(pts):
+    return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+
+
+def _shell_is_cavity(shell: np.ndarray, others) -> bool:
+    """A shell whose vertices all sit inside a larger shell is an engraved cavity.
+
+    The leader fails this: it sticks out of the insole, so a slice where the
+    toe tip is inside the leader outline is still two solids, not a hole.
+    """
+    verts = shell.reshape(-1, 3)
+    step = max(1, len(verts) // 24)
+    sample = verts[::step][:24]
+    for other in others:
+        if len(other) <= len(shell):
+            continue
+        if all(_point_in_shell(vert, other) for vert in sample):
+            return True
+    return False
+
+
+def _cut_shell(shell: np.ndarray, plane: float, yz_min, yz_max):
+    mask = (yz_min <= plane + 1e-6) & (yz_max >= plane - 1e-6)
+    if not np.any(mask):
+        return [], []
+    segments = _segments(shell[mask], plane)
+    if not segments:
+        return [], []
+    return _stitch(segments)
+
+
+def sections_of(triangles: np.ndarray, x_offset: float):
+    yz = triangles[:, :, 1] + triangles[:, :, 2]
+    zmax = float(yz.max())
+    yz_min = yz.min(axis=1)
+    yz_max = yz.max(axis=1)
+    shells = _shells(triangles)
+    cavity = [_shell_is_cavity(shell, shells) for shell in shells]
+    # One solid tester per shell, built only if that shell has a loop inside a loop.
+    shell_solids = [_Solids(shell) for shell in shells]
+    shell_yz = []
+    for shell in shells:
+        belt = shell[:, :, 1] + shell[:, :, 2]
+        shell_yz.append((belt.min(axis=1), belt.max(axis=1)))
+    sections = []
+    for index in range(1, 500):
+        c = plane_z(index)
+        if c > zmax + 1e-4:
+            break
+        if not np.any((yz_min <= c + 1e-6) & (yz_max >= c - 1e-6)):
+            if sections:
+                break
+            continue
+        solids = []
+        holes = []
+        opens = []
+        loop_count = 0
+        part_z = []
+        for shell, is_cavity, tester, (shell_min, shell_max) in zip(shells, cavity, shell_solids, shell_yz):
+            loops, open_chains = _cut_shell(shell, c, shell_min, shell_max)
+            if not loops and not open_chains:
+                continue
+            loop_count += len(loops)
+            opens.extend(open_chains)
+            for loop in loops:
+                part_z.extend(float(point[2]) for point in loop)
+            if is_cavity:
+                holes.extend(_loop_shapes(loops, x_offset))
+            elif loops:
+                solids.extend(_nest(loops, x_offset, tester, c))
+        shapes = solids
+        if holes and solids:
+            material = unary_union(solids).difference(unary_union(holes))
+            if not material.is_valid:
+                material = material.buffer(0)
+            shapes = _poly_parts(material)
+        elif holes and not solids:
+            shapes = []
+        if not shapes:
+            continue
+        thickness = (max(part_z) - min(part_z)) if part_z else 0.0
+        sections.append(
+            {
+                "index": index,
+                "c": c,
+                "polys": shapes,
+                "thickness": thickness,
+                "open_chains": len(opens),
+                "open_mm": sum(_chain_len(chain) for chain in opens),
+                "loops": loop_count,
+            }
+        )
+    if not sections:
+        raise ValueError("mesh does not intersect any belt layer plane")
+    return sections
+
+
+def _clip_chains(chains, region: Polygon):
+    kept = []
+    for chain in chains:
+        if len(chain) < 2:
+            continue
+        piece = LineString(chain).intersection(region)
+        geoms = []
+        if piece.is_empty:
+            continue
+        if piece.geom_type == "LineString":
+            geoms = [piece]
+        elif piece.geom_type == "MultiLineString":
+            geoms = list(piece.geoms)
+        elif piece.geom_type == "GeometryCollection":
+            geoms = [g for g in piece.geoms if g.geom_type == "LineString"]
+        for geom in geoms:
+            coords = [(float(x), float(y)) for x, y in geom.coords]
+            if len(coords) >= 2 and geom.length > 0.2:
+                kept.append(coords)
+    return kept
+
+
+def _concentric(region, wall_w):
+    """Rings inside an already-inset region. Used only for bottom shells."""
+    spacing = max(wall_w - OVERLAP, 0.2)
+    cursor = region
+    infill = []
+    guard = 0
+    while guard < 8 and cursor is not None and not cursor.is_empty and cursor.area > 0.4:
+        guard += 1
+        ring_geom = cursor.buffer(-wall_w / 2.0)
+        if ring_geom.is_empty:
+            break
+        for poly in _rings(ring_geom):
+            infill.append(_rotate_bottom(poly.exterior.coords))
+        cursor = cursor.buffer(-spacing)
+    return infill
+
+
+def _components(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom]
+    if geom.geom_type == "MultiPolygon":
+        return [g for g in geom.geoms if g.area >= MIN_AREA]
+    return []
+
+
+def _gyroid_in(region, machine_z, scale):
+    if region is None or region.is_empty or region.area < 1.0:
+        return []
+    kept = []
+    for piece in _components(region) or _rings(region):
+        minx, miny, maxx, maxy = piece.bounds
+        if maxx - minx <= 0.4 or maxy - miny <= 0.3:
+            continue
+        raw = gyroid_chains(
+            (minx, miny, maxx, maxy),
+            machine_z,
+            step=0.45,
+            k=GYROID_K / scale,
+            anchor_rectangle=False,
+        )
+        kept.extend(_clip_chains(raw, piece))
+    return kept
+
+
+def _split_density(region, modifiers):
+    """Cut the infill region into (geometry, percent) pieces. Modifiers must not overlap."""
+    if not modifiers:
+        return [(region, None)]
+    pieces = []
+    remaining = region
+    for poly, percent in modifiers:
+        if poly is None or poly.is_empty or remaining.is_empty:
+            continue
+        overlap = remaining.intersection(poly)
+        if overlap.is_empty or overlap.area < 0.5:
+            continue
+        pieces.append((overlap, percent))
+        remaining = remaining.difference(poly)
+    if not remaining.is_empty and remaining.area >= 0.5:
+        pieces.append((remaining, None))
+    return pieces
+
+
+def _on_belt(material, tol=0.02) -> bool:
+    """The section still touches the belt face. The ramp planner uses the same test."""
+    if material is None or material.is_empty:
+        return False
+    return float(material.bounds[1]) <= tol
+
+
+def _pin_belt_edge(coords, on_belt: bool):
+    """Drop the outer centerline that the half-bead inset parked at Y=0.5 onto BELT_Y.
+
+    Only the points on that minimum row move. A letter notch turns up off the
+    row, and its back wall and the counter stay where the inset put them.
+    """
+    if not on_belt or len(coords) < 2:
+        return [(float(x), float(y)) for x, y in coords]
+    pts = [(float(x), float(y)) for x, y in coords]
+    min_y = min(y for _x, y in pts)
+    # wall/2 above a belt face at Y=0. A ring whose lowest edge is somewhere
+    # else has left the belt, even when another loop on the layer has not.
+    if abs(min_y - SPARSE_WALL_W / 2.0) > 0.08:
+        return pts
+    pinned = []
+    for x, y in pts:
+        if y <= min_y + 0.01:
+            pinned.append((x, float(BELT_Y)))
+        else:
+            pinned.append((x, y))
+    return pinned
+
+
+def _trim_centerline(line: LineString, margin: float):
+    """Shorten a bead so its ends sit half a width inside the section."""
+    coords = [(float(x), float(y)) for x, y in line.coords]
+    if line.length <= margin * 2.0 + 0.05 or margin <= 0:
+        return coords
+    kept = [line.interpolate(margin)]
+    for x, y in coords[1:-1]:
+        dist = float(line.project(Point(x, y)))
+        if margin < dist < line.length - margin:
+            kept.append(Point(x, y))
+    kept.append(line.interpolate(line.length - margin))
+    return [(float(point.x), float(point.y)) for point in kept]
+
+
+def _belt_beads(part):
+    """One centerline at BELT_Y where the half-bead inset erased a belt section.
+
+    The chord is the part of the existing section that crosses Y=BELT_Y.
+    Nothing is added past the outline CAD supplied.
+    """
+    if part is None or part.is_empty or not _on_belt(part):
+        return []
+    minx, _miny, maxx, maxy = (float(value) for value in part.bounds)
+    if maxy < BELT_Y:
+        return []
+    line = LineString([(minx - 1.0, BELT_Y), (maxx + 1.0, BELT_Y)])
+    beads = []
+    for piece in _line_parts(part.intersection(line)):
+        coords = _trim_centerline(piece, SPARSE_WALL_W / 2.0)
+        if len(coords) >= 2 and _length(coords) >= 0.2:
+            beads.append(coords)
+    return beads
+
+
+def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modifiers=None):
+    """Two walls, then gyroid at the requested density. A thin section stays walls only.
+
+    Each loop is its own wall. A hole (a name letter) is walled on its boundary.
+    A separate outer (the leader) is walled on its own. Bottom shells are the
+    first layers, and only where an interior remains. Gyroid is clipped per
+    hardness region so one region does not change another's density.
+    """
+    polys = section["polys"]
+    material = unary_union(polys)
+    wall_w = SPARSE_WALL_W
+    gyroid_w = SPARSE_WALL_W
+    # Outer centerline is half a bead inside the STL surface. The next wall
+    # steps by one bead minus the locked overlap. Gyroid is clipped so it
+    # enters that wall by OVERLAP, which is the rectangle planner's bond.
+    outer_inset = wall_w / 2.0
+    inner_inset = wall_w / 2.0 + (wall_w - OVERLAP)
+    outers = _rings(material.buffer(-outer_inset))
+    inners = _rings(material.buffer(-inner_inset))
+    # Largest loop first, so the layer starts and ends on the foot, not the leader.
+    outers.sort(key=lambda poly: poly.area, reverse=True)
+    inners.sort(key=lambda poly: poly.area, reverse=True)
+    # The ramp planner pins a belt-facing centerline at BELT_Y. The half-bead
+    # inset parks that row at Y=0.5, and a section thinner than one bead
+    # (the leader wedge at the first belt step) disappears entirely.
+    touching = _on_belt(material)
+    walls = []
+    for poly in outers:
+        walls.append(("outer", _rotate_bottom(_pin_belt_edge(poly.exterior.coords, touching)), wall_w, PROD_OUTER))
+        for hole in poly.interiors:
+            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, PROD_INNER))
+    for part in _components(material):
+        if _rings(part.buffer(-outer_inset)):
+            continue
+        for bead in _belt_beads(part):
+            walls.append(("outer", bead, wall_w, PROD_OUTER))
+    for poly in inners:
+        walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, PROD_INNER))
+        for hole in poly.interiors:
+            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, PROD_INNER))
+    infill = []
+    bond_region = None
+    sparse = False
+    if inners:
+        gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
+        region = material.buffer(-(inner_inset + gap)).intersection(material)
+        bond_region = region
+        if not region.is_empty and region.area > 1.0:
+            if bottom_shell:
+                infill = _concentric(region, wall_w)
+            else:
+                for piece, percent in _split_density(region, modifiers or []):
+                    use = density_percent if percent is None else percent
+                    infill.extend(_gyroid_in(piece, section["c"], scale_for_percent(use)))
+                sparse = bool(infill)
+    return {
+        "walls": walls,
+        "infill": infill,
+        "sparse": sparse,
+        "wall_w": wall_w,
+        "gyroid_w": gyroid_w if sparse else None,
+        "material": material,
+        "bond_region": bond_region,
+        "outers": outers,
+        "density_percent": density_percent,
+    }
+
+
+def _travel_cache(material, walls=None):
+    """One buffered outline per layer. Buffering it on every hop was the slow step."""
+    if material is None or material.is_empty:
+        grown = None
+        ready = None
+        components = []
+    else:
+        grown = material.buffer(0.15)
+        ready = prep(grown)
+        components = _components(material)
+    return {
+        "material": material,
+        "ready": ready,
+        "components": components,
+        "covers": [(poly, poly.buffer(0.2)) for poly in components],
+        "walls": walls,
+        "notch_grown": None,
+        "notch_ready": None,
+    }
+
+
+def _notch_zone(cache):
+    """Outline grown by 0.02 mm. A name-letter scallop is outside this; a roundoff is not."""
+    if cache is None:
+        return None, None
+    ready = cache.get("notch_ready")
+    if ready is not None or cache.get("notch_grown") is not None:
+        return cache.get("notch_grown"), ready
+    material = cache.get("material")
+    if material is None or material.is_empty:
+        cache["notch_grown"] = None
+        cache["notch_ready"] = None
+        return None, None
+    grown = material.buffer(0.02)
+    cache["notch_grown"] = grown
+    cache["notch_ready"] = prep(grown)
+    return grown, cache["notch_ready"]
+
+
+def _inside(line: LineString, cache) -> bool:
+    if line.length < 1e-6:
+        return True
+    ready = None if cache is None else cache.get("ready")
+    if ready is None:
+        return False
+    return bool(ready.covers(line))
+
+
+def _owner(cache, point):
+    """Loop that holds a point. A bead center within 0.55 mm still belongs to it.
+
+    The outer centerline is half a bead inside, and a sharp corner of the
+    offset can sit a few tenths outside the section. The next layer's outline
+    has also moved. Those points are on that loop, not off the part.
+    """
+    if not cache or not cache["covers"]:
+        return None
+    pt = Point(float(point[0]), float(point[1]))
+    nearest = None
+    nearest_d = None
+    for poly, cover in cache["covers"]:
+        if cover.covers(pt):
+            return poly
+        dist = float(pt.distance(poly))
+        if dist <= 0.55 and (nearest_d is None or dist < nearest_d):
+            nearest = poly
+            nearest_d = dist
+    return nearest
+
+
+def _crosses_hole(line: LineString, poly: Polygon) -> bool:
+    for ring in poly.interiors:
+        hole = Polygon(ring)
+        if hole.is_empty:
+            continue
+        if line.intersection(hole).length > 0.2:
+            return True
+    return False
+
+
+def _wall_lines(plan):
+    if plan.get("_walls_ready"):
+        return plan.get("_walls")
+    lines = []
+    for _feature, pts, _w, _s in plan.get("walls") or []:
+        if len(pts) >= 2:
+            lines.append(LineString(pts))
+    plan["_walls"] = unary_union(lines) if lines else None
+    plan["_walls_ready"] = True
+    return plan["_walls"]
+
+
+def _plan_cache(plan):
+    """One travel cache per layer. The seam move and the layer entry were rebuilding it."""
+    cached = plan.get("_travel")
+    if cached is None:
+        cached = _travel_cache(plan.get("material"), _wall_lines(plan))
+        plan["_travel"] = cached
+    return cached
+
+
+def _blocked_by_wall(line: LineString, walls) -> bool:
+    """A chord that meets a wall away from its endpoints is a crossing."""
+    if walls is None or walls.is_empty or line.length < 1e-3:
+        return False
+    hit = line.intersection(walls)
+    if hit.is_empty:
+        return False
+
+    def interior(point) -> bool:
+        dist = float(line.project(point))
+        return 0.2 < dist < line.length - 0.2
+
+    if hit.geom_type == "Point":
+        return interior(hit)
+    if hit.geom_type == "MultiPoint":
+        return any(interior(point) for point in hit.geoms)
+    return float(getattr(hit, "length", 0.0)) > 0.05
+
+
+def _hole_rings(cache):
+    if cache is None:
+        return []
+    cached = cache.get("holes")
+    if cached is not None:
+        return cached
+    holes = []
+    for poly in cache.get("components") or []:
+        for ring in poly.interiors:
+            hole = Polygon(ring)
+            if not hole.is_empty and hole.area >= 0.2:
+                holes.append(hole)
+    cache["holes"] = holes
+    return holes
+
+
+def _outside_piece(line: LineString, cache):
+    """The part of a travel more than 0.30 mm outside the material.
+
+    None when the move stays in the outline. The 0.15 mm cover is the fast
+    path; the 0.30 mm buffer is built once per layer, and only if a move
+    misses that cover.
+    """
+    if line is None or line.length < 1e-6 or cache is None:
+        return None
+    ready = cache.get("ready")
+    if ready is not None and ready.covers(line):
+        return None
+    grown = cache.get("leak_grown")
+    if grown is None:
+        material = cache.get("material")
+        if material is None or material.is_empty:
+            return line
+        grown = material.buffer(0.30)
+        cache["leak_grown"] = grown
+    leaked = line.difference(grown)
+    if leaked.is_empty or float(leaked.length) < 0.15:
+        return None
+    return leaked
+
+
+def _leak_near_hole(leaked, cache, pad=2.1) -> bool:
+    """A notch hop leaves the silhouette within a couple of millimetres of a letter."""
+    if leaked is None:
+        return False
+    for hole in _hole_rings(cache):
+        if float(leaked.distance(hole)) <= pad:
+            return True
+    return False
+
+
+def _stays_inside(path, cache) -> bool:
+    if not path or len(path) < 2:
+        return False
+    line = LineString(path)
+    if line.length < 1e-6:
+        return True
+    return _outside_piece(line, cache) is None
+
+
+def _line_parts(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "LineString":
+        return [geom] if geom.length > 1e-6 else []
+    if geom.geom_type == "MultiLineString":
+        return [part for part in geom.geoms if part.length > 1e-6]
+    if geom.geom_type == "GeometryCollection":
+        parts = []
+        for part in geom.geoms:
+            parts.extend(_line_parts(part))
+        return parts
+    return []
+
+
+def _material_rings(poly):
+    if poly is None or poly.is_empty:
+        return []
+    if poly.geom_type == "Polygon":
+        return [poly.exterior, *list(poly.interiors)]
+    if poly.geom_type == "MultiPolygon":
+        rings = []
+        for part in poly.geoms:
+            rings.append(part.exterior)
+            rings.extend(part.interiors)
+        return rings
+    return []
+
+
+def _dedupe_path(path):
+    cleaned = [(float(path[0][0]), float(path[0][1]))]
+    for point in path[1:]:
+        x, y = float(point[0]), float(point[1])
+        if math.hypot(x - cleaned[-1][0], y - cleaned[-1][1]) > 1e-4:
+            cleaned.append((x, y))
+    return cleaned
+
+
+def _locate_on_ring(ring, point):
+    coords = [(float(x), float(y)) for x, y in ring.coords]
+    if len(coords) >= 2 and math.hypot(coords[0][0] - coords[-1][0], coords[0][1] - coords[-1][1]) < 1e-9:
+        coords = coords[:-1]
+    count = len(coords)
+    if count < 2:
+        return None
+    best = None
+    px, py = float(point[0]), float(point[1])
+    for index in range(count):
+        ax, ay = coords[index]
+        bx, by = coords[(index + 1) % count]
+        dx, dy = bx - ax, by - ay
+        length2 = dx * dx + dy * dy
+        if length2 < 1e-18:
+            hit = (ax, ay)
+            dist = math.hypot(px - ax, py - ay)
+            param = 0.0
+        else:
+            param = ((px - ax) * dx + (py - ay) * dy) / length2
+            if param < 0.0:
+                param = 0.0
+            elif param > 1.0:
+                param = 1.0
+            hit = (ax + param * dx, ay + param * dy)
+            dist = math.hypot(px - hit[0], py - hit[1])
+        if best is None or dist < best[0]:
+            best = (dist, index, param, hit, coords)
+    return best
+
+
+def _walk_ring(coords, ia, pa, ib, pb, step):
+    """Vertices from `pa` to `pb`. `step` is +1 along the ring or -1 against it."""
+    count = len(coords)
+    path = [pa]
+    index = ia
+    for _ in range(count + 1):
+        if index == ib:
+            path.append(pb)
+            return path
+        if step > 0:
+            path.append(coords[(index + 1) % count])
+            index = (index + 1) % count
+        else:
+            path.append(coords[index])
+            index = (index - 1) % count
+    path.append(pb)
+    return path
+
+
+def _shorter_ring_arc(ring, start, end, tol=0.08):
+    left = _locate_on_ring(ring, start)
+    right = _locate_on_ring(ring, end)
+    if left is None or right is None or left[0] > tol or right[0] > tol:
+        return None
+    coords = left[4]
+    forward = _walk_ring(coords, left[1], left[3], right[1], right[3], 1)
+    backward = _walk_ring(coords, left[1], left[3], right[1], right[3], -1)
+    return forward if _length(forward) <= _length(backward) else backward
+
+
+def _bay_cores(cache, poly):
+    """Small concave bites of one loop. A letter scallop is one; the arch is not.
+
+    Cached per loop. The arch of a foot is tens of millimetres across, so a bay
+    larger than a letter is ignored and a clean leader hop is left straight.
+    """
+    if cache is None or poly is None or poly.is_empty:
+        return []
+    store = cache.setdefault("bay_cores", {})
+    key = id(poly)
+    cached = store.get(key)
+    if cached is not None:
+        return cached
+    cores = []
+    bay = poly.convex_hull.difference(poly)
+    parts = []
+    if bay.geom_type == "Polygon":
+        parts = [bay]
+    elif bay.geom_type == "MultiPolygon":
+        parts = list(bay.geoms)
+    elif bay.geom_type == "GeometryCollection":
+        parts = [geom for geom in bay.geoms if geom.geom_type == "Polygon"]
+    for part in parts:
+        if part.is_empty or part.area < 0.04 or part.area > 40.0:
+            continue
+        core = part.buffer(-0.015)
+        if not core.is_empty and core.area >= 0.01:
+            cores.append(core)
+    store[key] = cores
+    return cores
+
+
+def _cuts_bay(line, poly, cache) -> bool:
+    """True when the chord runs through a letter-sized scallop of this loop."""
+    if poly is None or line is None or line.is_empty or line.length < 0.2:
+        return False
+    for core in _bay_cores(cache, poly):
+        hit = line.intersection(core)
+        if not hit.is_empty and float(getattr(hit, "length", 0.0)) > 0.12:
+            return True
+    return False
+
+
+def _island_clips_letter(line, home, dest, cache) -> bool:
+    """A hop between two loops that cuts a hole or a letter scallop.
+
+    The open gap from the insole to a separate leader does neither, and stays
+    a straight hop. A chord that reaches the other loop by crossing a name
+    notch does not.
+    """
+    for poly in cache.get("components") or []:
+        if _crosses_hole(line, poly):
+            return True
+    if _leak_near_hole(_outside_piece(line, cache), cache):
+        return True
+    return _cuts_bay(line, home, cache) or _cuts_bay(line, dest, cache)
+
+
+def _facing_doors(home, dest):
+    """Closest points of the two loops. The segment between them is the gap."""
+    left, right = nearest_points(home, dest)
+    return (float(left.x), float(left.y)), (float(right.x), float(right.y))
+
+
+def _door_route(start, end, home, dest, cache):
+    """Inside each island to the facing edge, then the gap between those edges.
+
+    The walks stay in their own loops. The only outside piece is the gap, so a
+    name notch on the way across is not cut. None when either walk still leaks.
+    """
+    door_home, door_dest = _facing_doors(home, dest)
+    grown, _ready = _notch_zone(cache)
+    material = cache.get("material")
+    left = _route_segment(start, door_home, home, grown)
+    right = _route_segment(door_dest, end, dest, grown)
+    if left is None or right is None:
+        return None
+    if _notch_leak(left, material, grown) or _notch_leak(right, material, grown):
+        return None
+    path = _dedupe_path(list(left) + list(right))
+    if len(path) < 2:
+        return None
+    return path, "island"
+
+
+def _bridge_boundary(start, end, poly):
+    """Shorter vertex chain on the ring that holds both points. The chain is the notch."""
+    best = None
+    best_len = None
+    for ring in _material_rings(poly):
+        arc = _shorter_ring_arc(ring, start, end)
+        if arc is None:
+            continue
+        length = _length(arc)
+        if best_len is None or length < best_len:
+            best = arc
+            best_len = length
+    return best
+
+
+def _snap_boundary(point, poly):
+    place = Point(float(point[0]), float(point[1]))
+    if poly.covers(place):
+        return (float(point[0]), float(point[1])), False
+    # boundary of a holed loop is several rings. project/interpolate walks
+    # that collection in ring order and can land millimetres from the point.
+    hit, _other = nearest_points(poly.boundary, place)
+    return (float(hit.x), float(hit.y)), True
+
+
+def _route_segment(start, end, poly, grown):
+    """Straight where the segment is inside; walk the outline around each concave notch."""
+    if poly is None or poly.is_empty:
+        return None
+    line = LineString([start, end])
+    # A belt-row endpoint sits 0.41 mm below the old half-bead inset. The
+    # 0.02 mm cover still accepts the straight chord while it clips the raw
+    # outline on the way down. That clip is walked. Other chords keep the cover.
+    belt_end = abs(float(start[1]) - BELT_Y) <= 0.02 or abs(float(end[1]) - BELT_Y) <= 0.02
+    if grown is not None and grown.covers(line):
+        if not belt_end or _outside_mm([start, end], poly) <= RIM_OUTSIDE_MM:
+            return [start, end]
+    snapped_start, start_out = _snap_boundary(start, poly)
+    snapped_end, end_out = _snap_boundary(end, poly)
+    if start_out and math.hypot(snapped_start[0] - start[0], snapped_start[1] - start[1]) > 0.6:
+        return None
+    if end_out and math.hypot(snapped_end[0] - end[0], snapped_end[1] - end[1]) > 0.6:
+        return None
+    inner = LineString([snapped_start, snapped_end])
+    if grown is not None and grown.covers(inner):
+        if not belt_end or _outside_mm([snapped_start, snapped_end], poly) <= RIM_OUTSIDE_MM:
+            path = [start, snapped_start, snapped_end, end]
+            return _dedupe_path(path)
+    def _keep_gap(gap):
+        if grown is None or not grown.covers(gap):
+            return False
+        if not belt_end:
+            return True
+        coords = [(float(x), float(y)) for x, y in gap.coords]
+        return _outside_mm(coords, poly) <= RIM_OUTSIDE_MM
+
+    pieces = _line_parts(poly.intersection(inner))
+    path = [start]
+    if start_out:
+        path.append(snapped_start)
+    cursor = snapped_start
+    if not pieces:
+        bridge = _bridge_boundary(snapped_start, snapped_end, poly)
+        if bridge is None:
+            return None
+        path.extend(bridge)
+        path.append(end)
+        return _dedupe_path(path)
+    pieces.sort(key=lambda geom: inner.project(Point(geom.coords[0])))
+    for piece in pieces:
+        enter = (float(piece.coords[0][0]), float(piece.coords[0][1]))
+        leave = (float(piece.coords[-1][0]), float(piece.coords[-1][1]))
+        if math.hypot(cursor[0] - enter[0], cursor[1] - enter[1]) > 1e-4:
+            gap = LineString([cursor, enter])
+            if _keep_gap(gap):
+                path.append(enter)
+            else:
+                bridge = _bridge_boundary(cursor, enter, poly)
+                if bridge is None:
+                    return None
+                path.extend(bridge[1:])
+        path.extend((float(pt[0]), float(pt[1])) for pt in list(piece.coords)[1:])
+        cursor = leave
+    if math.hypot(cursor[0] - snapped_end[0], cursor[1] - snapped_end[1]) > 1e-4:
+        gap = LineString([cursor, snapped_end])
+        if _keep_gap(gap):
+            path.append(snapped_end)
+        else:
+            bridge = _bridge_boundary(cursor, snapped_end, poly)
+            if bridge is None:
+                return None
+            path.extend(bridge[1:])
+    path.append(end)
+    return _dedupe_path(path)
+
+
+def _notch_leak(path, material, grown):
+    """Outside pieces that are not the stub onto an endpoint already off the outline."""
+    if not path or len(path) < 2:
+        return False
+    line = LineString(path)
+    if grown is not None and grown.covers(line):
+        return False
+    leaked = line.difference(grown if grown is not None else material)
+    start = Point(path[0])
+    end = Point(path[-1])
+    start_out = float(start.distance(material)) > 0.02
+    end_out = float(end.distance(material)) > 0.02
+    for piece in _line_parts(leaked):
+        if piece.length <= 0.05:
+            continue
+        if start_out and float(piece.distance(start)) <= 0.05:
+            continue
+        if end_out and float(piece.distance(end)) <= 0.05:
+            continue
+        return True
+    return False
+
+
+def _same_island(cache, start, end):
+    """The loop that holds both ends. None when the ends are different islands."""
+    home = _owner(cache, start)
+    dest = _owner(cache, end)
+    if home is None or home is not dest:
+        return None
+    return home
+
+
+# A rim stub already left by the wall offset. Longer than this, a same-island
+# chord has left the raw outline through a letter notch. Matches the check in
+# native_validate.motion_defects.
+RIM_OUTSIDE_MM = 0.501
+
+
+def _outside_mm(path, material) -> float:
+    if material is None or material.is_empty or not path or len(path) < 2:
+        return 0.0
+    leaked = LineString(path).difference(material)
+    if leaked.is_empty:
+        return 0.0
+    return float(leaked.length)
+
+
+def _shared_loop(cache, start, end, tol=0.55):
+    """Largest loop within `tol` of both ends.
+
+    `_owner` returns the first 0.2 mm cover. A letter counter wins that test
+    and the foot the counter is cut into is never asked. Both ends of a notch
+    chord still lie on that foot.
+    """
+    if not cache:
+        return None
+    best = None
+    start_pt = Point(float(start[0]), float(start[1]))
+    end_pt = Point(float(end[0]), float(end[1]))
+    for poly in cache.get("components") or []:
+        if float(start_pt.distance(poly)) > tol or float(end_pt.distance(poly)) > tol:
+            continue
+        if best is None or poly.area > best.area:
+            best = poly
+    return best
+
+
+def _walk_raw_notch(start, end, cache):
+    """Walk the shared foot when the straight chord leaves the raw outline.
+
+    An island-hop return never reaches the notch walk: the two ends are owned
+    by two counters, so the hop is left straight. The 0.15 mm cover does the
+    same for a thin stroke. The outline that matters is the raw section, the
+    polygon `motion_defects` is given, not that cover.
+    """
+    material = None if cache is None else cache.get("material")
+    if material is None or material.is_empty:
+        return None
+    if _outside_mm([start, end], material) <= RIM_OUTSIDE_MM:
+        return None
+    loop = _shared_loop(cache, start, end)
+    if loop is None:
+        return None
+    grown, _ready = _notch_zone(cache)
+    routed = _route_segment(start, end, loop, grown)
+    if routed is None:
+        return None
+    # The stubs from a counter onto the foot are short. A single segment
+    # longer than the rim is the notch the walk failed to go around.
+    for left, right in zip(routed, routed[1:]):
+        if _outside_mm([left, right], material) > RIM_OUTSIDE_MM:
+            return None
+    return routed
+
+
+def _seal_notches(path, cache):
+    """Replace a chord across a concave notch with the outline around that notch.
+
+    An island hop is not sealed. A point that sits a few tenths outside because
+    the wall offset corner does is left as a stub; only a leak in the middle moves.
+    A thin stroke between the sole and a letter counter is two rings. The union
+    walk cannot bridge that gap. Both ends are still on one island, so the walk
+    is retried on that island and the chord goes around the letter hole.
+    """
+    material = None if cache is None else cache.get("material")
+    if material is None or material.is_empty or not path or len(path) < 2:
+        return None
+    grown, ready = _notch_zone(cache)
+    line = LineString(path)
+    if ready is not None and ready.covers(line):
+        return None
+    if not _notch_leak(path, material, grown):
+        return None
+    sealed = [path[0]]
+    changed = False
+    for start, end in zip(path, path[1:]):
+        segment = LineString([start, end])
+        if ready is not None and ready.covers(segment):
+            sealed.append(end)
+            continue
+        if not _notch_leak([start, end], material, grown):
+            sealed.append(end)
+            continue
+        routed = _route_segment(start, end, material, grown)
+        if routed is None or _notch_leak(routed, material, grown):
+            island = _same_island(cache, start, end)
+            if island is not None and island is not material:
+                routed = _route_segment(start, end, island, grown)
+        if routed is None or _notch_leak(routed, material, grown):
+            # Counters own the ends, so the island retry above does not see
+            # the foot. The raw outline still has the notch. The 0.02 mm
+            # leak test would reject the stub onto that foot; the rim
+            # tolerance is what accepts the walk.
+            walked = _walk_raw_notch(start, end, cache)
+            if walked is None:
+                return None
+            routed = walked
+        changed = True
+        sealed.extend(routed[1:])
+    if not changed:
+        return None
+    return _dedupe_path(sealed)
+
+
+def _seal_raw_segments(path, cache):
+    """Replace any segment that leaves the raw outline by more than the rim.
+
+    A door route can still contain one long chord between two counters. That
+    chord is one segment of a longer path, so the two-point hop check never
+    sees it.
+    """
+    material = None if cache is None else cache.get("material")
+    if material is None or not path or len(path) < 2:
+        return None
+    out = [path[0]]
+    changed = False
+    for start, end in zip(path, path[1:]):
+        if _outside_mm([start, end], material) <= RIM_OUTSIDE_MM:
+            out.append(end)
+            continue
+        walked = _walk_raw_notch(start, end, cache)
+        if walked is None:
+            out.append(end)
+            continue
+        changed = True
+        out.extend(walked[1:])
+    if not changed:
+        return None
+    return _dedupe_path(out)
+
+
+def _finish_travel(path, kind, cache):
+    if kind == "same" or not path:
+        return path, kind
+    # A counter-to-counter chord is marked as an island hop before any notch
+    # walk. The ends are still on one foot. Walk that foot when the straight
+    # segment leaves the raw outline.
+    if kind != "island":
+        sealed = _seal_notches(path, cache)
+        if sealed is not None:
+            path = sealed
+            if kind == "unrouted":
+                kind = "notch"
+    raw = _seal_raw_segments(path, cache)
+    if raw is not None:
+        return raw, "notch" if kind == "island" else kind
+    return path, kind
+
+
+def _comb(start, end, poly, cache):
+    """A path that stays inside one loop, or None when every candidate leaks."""
+    from comb_travel import _LayerGeom, heel_route, plan_travel, route_in_polygon
+
+    grown, _ready = _notch_zone(cache)
+    # A notch-free route is the straight chord when that chord stays in the
+    # outline, and the outline walk when it does not. The heavy inset search
+    # is only for a route that still leaves the part.
+    if poly is not None and grown is not None:
+        routed = _route_segment(start, end, poly, grown)
+        if routed is not None and not _notch_leak(routed, cache.get("material"), grown):
+            return routed, "comb"
+    geoms = None if cache is None else cache.setdefault("geoms", {})
+    geom = None if geoms is None else geoms.get(id(poly))
+    if geom is None:
+        geom = _LayerGeom(poly, None)
+        if geoms is not None:
+            geoms[id(poly)] = geom
+    path, _kind = plan_travel(start, end, geom, False, False)
+    if path is not None and _stays_inside(path, cache):
+        return path, _kind
+    routed = route_in_polygon(start, end, poly)
+    if routed and _stays_inside(routed, cache):
+        return routed, "comb"
+    heel = heel_route(start, end, poly)
+    if heel and _stays_inside(heel, cache):
+        return heel, "heel"
+    return None
+
+
+def _connect(start, end, cache, outer_poly=None):
+    path, kind = _connect_raw(start, end, cache, outer_poly)
+    return _finish_travel(path, kind, cache)
+
+
+def _connect_raw(start, end, cache, outer_poly=None):
+    """Straight move inside one loop, else comb that loop, else a retracted hop.
+
+    Comb stays in the loop that holds both ends, holes included, so a name
+    stroke is not crossed and a chord across a letter notch is not cut.
+    A hop between two loops that do not touch (the insole and a separate
+    leader) is straight when the chord does not enter a hole or shave a
+    letter scallop. A chord that does is walked inside each loop to the
+    facing edge, and only the gap between those edges is hopped. The 1.5 mm
+    retract is the same hop the reference uses past 2 mm.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-4:
+        return [start, end], "same"
+    line = LineString([start, end])
+    walls = None if cache is None else cache.get("walls")
+    if _inside(line, cache) and not _blocked_by_wall(line, walls):
+        return [start, end], "interior"
+    home = _owner(cache, start)
+    dest = _owner(cache, end)
+    if home is not None and home is dest:
+        combed = _comb(start, end, home, cache)
+        if combed is not None:
+            return combed
+        return [start, end], "unrouted"
+    if home is not None and dest is not None and home is not dest:
+        if _island_clips_letter(line, home, dest, cache):
+            routed = _door_route(start, end, home, dest, cache)
+            if routed is not None:
+                return routed
+            for target in (home, dest):
+                combed = _comb(start, end, target, cache)
+                if combed is not None:
+                    return combed
+            return [start, end], "unrouted"
+        return [start, end], "island"
+    # One end is off the part. Keep the old single-loop comb when we still
+    # have one outer, so a seam move that starts just outside can come in.
+    target = home or dest or outer_poly
+    if target is not None and getattr(target, "geom_type", "") == "Polygon":
+        combed = _comb(start, end, target, cache)
+        if combed is not None:
+            return combed
+    return [start, end], "unrouted"
+
+
+def _is_belt_bead(pts) -> bool:
+    """The single centerline used when a belt section is thinner than one bead."""
+    if not pts or len(pts) < 2:
+        return False
+    return max(point[1] for point in pts) <= BELT_Y + 0.02 and min(point[1] for point in pts) >= BELT_Y - 0.02
+
+
+def _emit_paths(section, plan):
+    """One sequence: walls as closed loops, then infill, travels between them."""
+    items = []
+    for feature, pts, width, speed in plan["walls"]:
+        if len(pts) >= 4 or _is_belt_bead(pts):
+            items.append((feature, pts, width, speed))
+    feature = "gyroid" if plan["sparse"] else "solid"
+    width = plan["gyroid_w"] if plan["sparse"] else plan["wall_w"]
+    speed = PROD_INFILL
+    for pts in plan["infill"]:
+        if len(pts) >= 2 and width:
+            items.append((feature, pts, width, speed))
+    if not items:
+        return []
+    material = plan["material"]
+    outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else material
+    if outer.geom_type != "Polygon":
+        outer = max(_rings(outer), key=lambda g: g.area)
+    cache = _plan_cache(plan)
+    moves = []
+    cursor = None
+    for feature, pts, width, speed in items:
+        if cursor is not None:
+            path, kind = _connect(cursor, pts[0], cache, outer)
+            moves.append(("travel", path, None, PROD_TRAVEL, kind))
+        moves.append((feature, pts, width, speed, "extrude"))
+        cursor = pts[-1]
+    return moves
+
+
+class _Out:
+    def __init__(self):
+        self.lines = []
+        self.x = self.y = self.z = None
+        self.feature = None
+        self.filament = 0.0
+
+    def add(self, text):
+        self.lines.append(text)
+
+    def travel(self, pts, kind):
+        length = _length(pts)
+        if length > TRAVEL_LIMIT_MM and kind != "same":
+            self.add(f"G1 E-{RETRACT_MM:.1f} F{RETRACT_F}")
+        for x, y in pts:
+            if self.x is not None and abs(x - self.x) < 5e-4 and abs(y - self.y) < 5e-4:
+                continue
+            self.add(f"G1 X{x:.3f} Y{y:.3f} F{feed(PROD_TRAVEL)}")
+            self.x, self.y = x, y
+        if length > TRAVEL_LIMIT_MM and kind != "same":
+            self.add(f"G1 E{RETRACT_MM:.2f} F{RETRACT_F}")
+
+    def extrude(self, pts, width, speed, feature):
+        if feature != self.feature:
+            self.add(f";TYPE:{feature}")
+            self.feature = feature
+        self.add(f";WIDTH:{width:.5f}")
+        for x, y in pts:
+            if self.x is None:
+                self.add(f"G1 X{x:.3f} Y{y:.3f} F{feed(PROD_TRAVEL)}")
+                self.x, self.y = x, y
+                continue
+            dist = math.hypot(x - self.x, y - self.y)
+            if dist < 5e-4:
+                continue
+            e = extrusion_length(width, dist)
+            self.add(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f} F{feed(speed)}")
+            self.x, self.y = x, y
+            self.filament += e
+
+
+def _production_start(density_percent: int = 26, region_percents: list[int] | None = None):
+    """Executable start of an Orca ApexCore file. Temps, fans, and pressure advance are resolved."""
+    region_note = ""
+    if region_percents:
+        shown = ", ".join(f"{item}%" for item in region_percents)
+        region_note = f" regions {shown}."
+    return [
+        "; HEADER_BLOCK_START",
+        "; native ApexCore. No Orca slice. No post-slice rewrite.",
+        f"; layer height {H:.2f} mm. {TEMP_C} C. sparse infill {int(density_percent)}% gyroid.{region_note} bottom shells {BOTTOM_SHELL_LAYERS}.",
+        "; CONFIG_BLOCK_START",
+        "; print_direction = toe_first",
+        f"; slow_down_layer_time = {MIN_LAYER_S:.0f}",
+        "; CONFIG_BLOCK_END",
+        "; HEADER_BLOCK_END",
+        "",
+        "; EXECUTABLE_BLOCK_START",
+        "M73 P0 R0",
+        "M201 X5000 Y5000 Z100 E5000",
+        "M203 X500 Y500 Z20 E60",
+        "M204 P10000 R1000 T10000",
+        "M205 X10.00 Y10.00 Z0.40 E2.50 ; sets the jerk limits, mm/sec",
+        ";TYPE:Custom",
+        "PRINT_START",
+        f"M104 S{TEMP_C}",
+        "M105",
+        f"M109 S{TEMP_C}",
+        "SET_PRESSURE_ADVANCE ADVANCE=0.05",
+        "M82 ;absolute extrusion mode",
+        "",
+        "M83 ;relative extrusion mode",
+        "M106 S127",
+        "M106 P1 S63",
+    ]
+
+
+def _production_end(filament, layers):
+    """Fan-off prelude plus the machine end block, verbatim."""
+    sys.path.insert(0, str(REPO / "validation"))
+    from apex_gcode_bookends import MACHINE_END_GCODE
+
+    lines = [
+        "M106 S0",
+        "M106 P1 S0",
+        ";TYPE:Custom",
+        "; filament end gcode ",
+        ";M106 P3 S0",
+    ]
+    lines.extend(MACHINE_END_GCODE.splitlines())
+    lines.extend(
+        [
+            "M73 P100 R0",
+            "; EXECUTABLE_BLOCK_END",
+            f"; filament used [mm] = {filament:.2f}",
+            f"; total layer number: {layers}",
+        ]
+    )
+    return lines
+
+
+def _slow(moves, floor_s):
+    """Scale extrusion speeds so the layer lasts at least the production minimum."""
+    busy = 0.0
+    for kind, pts, _w, speed, _tag in moves:
+        if kind == "travel":
+            continue
+        busy += _length(pts) / speed if speed else 0.0
+    if busy <= 1e-6 or busy >= floor_s:
+        return moves, 1.0
+    scale = busy / floor_s
+    slowed = []
+    for kind, pts, width, speed, tag in moves:
+        if kind == "travel":
+            slowed.append((kind, pts, width, speed, tag))
+        else:
+            slowed.append((kind, pts, width, speed * scale, tag))
+    return slowed, scale
+
+
+def _bond_gap(plan):
+    """How far the infill stops short of the wall centerline. Overlap is bead sum/2 minus this."""
+    if not plan["sparse"] or not plan["infill"] or not plan["walls"]:
+        return None
+    wall_lines = []
+    for feature, pts, _w, _s in plan["walls"]:
+        if feature == "inner" and len(pts) >= 2:
+            wall_lines.append(LineString(pts))
+    if not wall_lines:
+        for _f, pts, _w, _s in plan["walls"]:
+            if len(pts) >= 2:
+                wall_lines.append(LineString(pts))
+    if not wall_lines:
+        return None
+    walls = unary_union(wall_lines)
+    gaps = []
+    for pts in plan["infill"]:
+        line = LineString(pts)
+        gaps.append(float(line.distance(walls)))
+    if not gaps:
+        return None
+    return min(gaps)
+
+
+def _validate(sections, plans, moves_by_layer, text: str) -> dict:
+    checks = []
+
+    def add(name, ok, detail):
+        checks.append({"check": name, "ok": bool(ok), "detail": detail})
+
+    add("layer_count", len(sections) > 0, f"{len(sections)} layers")
+    open_walls = 0
+    seam_off = 0
+    for plan in plans:
+        for feature, pts, _w, _s in plan["walls"]:
+            if _is_belt_bead(pts):
+                continue
+            if len(pts) < 4:
+                open_walls += 1
+                continue
+            if math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) > 0.05:
+                open_walls += 1
+            if feature == "outer":
+                min_y = min(p[1] for p in pts)
+                if pts[0][1] > min_y + 0.5:
+                    seam_off += 1
+    add("wall_continuity", open_walls == 0, f"open_walls={open_walls}")
+    add("seam_bottom", seam_off == 0, f"outer_seams_off_bottom={seam_off}")
+    unrouted = 0
+    for moves in moves_by_layer:
+        for kind, pts, _w, _s, tag in moves:
+            if kind == "travel" and tag == "unrouted":
+                unrouted += 1
+    from native_validate import belt_start_defects, motion_defects
+
+    zones = []
+    toolpaths = []
+    for plan in plans:
+        zones.append(plan["material"])
+        lines = []
+        for _feature, pts, _w, _s in plan["walls"]:
+            if len(pts) >= 2:
+                lines.append(LineString(pts))
+        for pts in plan["infill"]:
+            if len(pts) >= 2:
+                lines.append(LineString(pts))
+        toolpaths.append(unary_union(lines) if lines else None)
+    motion = motion_defects(text, zones, toolpaths, island_hops=True)
+    belt = belt_start_defects(text, sections)
+    add("belt_start", belt["ok"], belt["detail"])
+    outside = motion["outside"] + unrouted
+    outside_mm = motion["outside_mm"]
+    add(
+        "travel_inside",
+        outside == 0 and motion["extruding_lead_ins"] == 0,
+        motion["detail"] + f" unrouted={unrouted}",
+    )
+    bad_e = 0
+    for line in text.splitlines():
+        code = line.split(";", 1)[0]
+        if not code.startswith("G1") or "E" not in code:
+            continue
+        if "X" not in code and "Y" not in code:
+            continue
+        for word in code.split():
+            if word.startswith("E"):
+                value = float(word[1:])
+                if value <= 0 or value > 20:
+                    bad_e += 1
+    add("e_sanity", bad_e == 0, f"bad_extrusions={bad_e}")
+    gaps = []
+    for plan in plans:
+        gap = _bond_gap(plan)
+        if gap is None:
+            continue
+        wall_w = plan["wall_w"]
+        gyroid_w = plan["gyroid_w"] or wall_w
+        overlap = (wall_w + gyroid_w) / 2.0 - gap
+        gaps.append(overlap)
+    if gaps:
+        worst = min(gaps)
+        add("skin_bond", worst >= BOND_MIN_MM, f"min_overlap_mm={worst:.3f} n={len(gaps)}")
+    else:
+        add("skin_bond", False, "no sparse layer produced an infill-to-wall gap")
+    # Handedness from the emitted toolpath, not the file name.
+    foot = "INCONCLUSIVE"
+    try:
+        sys.path.insert(0, str(REPO / "validation" / "handedness_gates"))
+        from hand_classify import classify_points, extrusions
+
+        with tempfile.NamedTemporaryFile(suffix=".gcode", delete=False) as handle:
+            handle.write(text.encode("utf-8"))
+            path = handle.name
+        foot = classify_points(extrusions(path)).get("foot", "INCONCLUSIVE")
+        Path(path).unlink(missing_ok=True)
+    except Exception as exc:
+        foot = f"ERROR {exc}"
+    add("handedness", foot in ("LEFT", "RIGHT"), f"foot={foot}")
+    # toe_first puts the thin blade at low machine Z and the tall heel at high Z.
+    # Across-belt width is not the test: this forefoot is wider than the heel.
+    ys_low, ys_high = [], []
+    xs_low, xs_high = [], []
+    zs = [s["c"] for s in sections]
+    if zs:
+        z0, z1 = min(zs), max(zs)
+        span = max(z1 - z0, 1e-6)
+        for section, moves in zip(sections, moves_by_layer):
+            if section["c"] <= z0 + 0.15 * span:
+                yb, xb = ys_low, xs_low
+            elif section["c"] >= z1 - 0.15 * span:
+                yb, xb = ys_high, xs_high
+            else:
+                continue
+            for kind, pts, _w, _s, _tag in moves:
+                if kind == "travel":
+                    continue
+                yb.extend(p[1] for p in pts)
+                xb.extend(p[0] for p in pts)
+    height_low = max(ys_low) if ys_low else None
+    height_high = max(ys_high) if ys_high else None
+    width_low = (max(xs_low) - min(xs_low)) if xs_low else None
+    width_high = (max(xs_high) - min(xs_high)) if xs_high else None
+    toe_first = height_low is not None and height_high is not None and height_low + 2.0 < height_high
+    add(
+        "print_direction",
+        toe_first,
+        f"low_z_height={None if height_low is None else round(height_low, 2)} "
+        f"high_z_height={None if height_high is None else round(height_high, 2)} "
+        f"low_z_width={None if width_low is None else round(width_low, 2)} "
+        f"high_z_width={None if width_high is None else round(width_high, 2)}",
+    )
+    leaders = 0
+    for section in sections:
+        if len(section["polys"]) >= 2:
+            leaders += 1
+    add("leader_loops", True, f"layers_with_extra_outer={leaders}")
+    report = {
+        "checks": checks,
+        "layers": len(sections),
+        "foot": foot,
+        "leaders": leaders,
+        "bond_overlaps_mm": [round(v, 3) for v in gaps[:8]],
+        "outside_segments": outside,
+        "extruding_lead_ins": motion["extruding_lead_ins"],
+        "lead_ins_outside": motion["lead_ins_outside"],
+        "solid_layers": sum(1 for plan in plans if plan["infill"] and not plan["sparse"]),
+        "width_low": None if width_low is None else round(width_low, 2),
+        "width_high": None if width_high is None else round(width_high, 2),
+        "ok": all(item["ok"] for item in checks if item["check"] != "leader_loops"),
+    }
+    # A missing engraved leader is reported, not a failed slice: the STL may
+    # not contain one. Every other check fails closed.
+    if not report["ok"]:
+        raise NativeValidationError(report)
+    return report
+
+
+def _layer_entry(prev, moves, plan):
+    """Non-extruding travel from the previous nozzle point to this layer's seam."""
+    if prev is None:
+        return None
+    dest = None
+    for kind, pts, _w, _s, _tag in moves:
+        if kind != "travel" and pts:
+            dest = pts[0]
+            break
+    if dest is None:
+        return None
+    cache = _plan_cache(plan)
+    if math.hypot(dest[0] - prev[0], dest[1] - prev[1]) < 1e-3:
+        return None
+    material = plan["material"]
+    outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else material
+    if outer.geom_type != "Polygon":
+        rings = _rings(outer)
+        outer = max(rings, key=lambda g: g.area) if rings else material
+    path, kind = _connect(prev, dest, cache, outer)
+    return ("travel", path, None, PROD_TRAVEL, kind)
+
+
+def _outer_seams(plan):
+    seams = []
+    for feature, pts, _w, _s in plan.get("walls") or []:
+        if feature == "outer" and pts:
+            seams.append((pts[0], None))
+    # Pair each seam with the outer loop that contains it. The largest loop is the foot.
+    paired = []
+    for seam, _poly in seams:
+        owner = None
+        for poly in plan.get("outers") or []:
+            if poly.buffer(0.6).covers(Point(float(seam[0]), float(seam[1]))):
+                if owner is None or poly.area > owner.area:
+                    owner = poly
+        paired.append((seam, owner))
+    return paired
+
+
+def _seam_point(plan, point=None, cache=None):
+    """Bottom seam of the loop the nozzle is on, else the largest loop (the foot)."""
+    paired = _outer_seams(plan)
+    if not paired:
+        return None
+    if point is not None and cache is not None:
+        home = _owner(cache, point)
+        if home is not None:
+            for seam, owner in paired:
+                if owner is home or (owner is not None and home.buffer(0.4).covers(Point(*seam))):
+                    return seam
+    foot = max(paired, key=lambda item: -1.0 if item[1] is None else item[1].area)
+    return foot[0]
+
+
+def _end_point(moves):
+    for kind, pts, _w, _s, _tag in reversed(moves):
+        if pts:
+            return pts[-1]
+    return None
+
+
+def _modifier_layers(sections, regions, x_offset: float):
+    """Per main layer, the modifier polygons and their densities. Overlap refuses."""
+    if not regions:
+        return [[] for _ in sections]
+    prepared = []
+    for region in regions:
+        pattern = (region.get("pattern") or "gyroid").strip().lower()
+        if pattern not in ("gyroid", ""):
+            raise NativeUnsupported(f"unsupported region pattern {pattern}")
+        percent = int(region["percent"])
+        scale_for_percent(percent)
+        tris = np.asarray(region["triangles"], dtype=np.float64)
+        if tris.ndim != 3 or tris.shape[1:] != (3, 3) or len(tris) == 0:
+            raise NativeUnsupported("hardness region has no mesh")
+        try:
+            mod_sections = sections_of(tris, x_offset)
+        except ValueError as exc:
+            raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc
+        prepared.append((mod_sections, percent))
+    by_c = []
+    for section in sections:
+        mods = []
+        for mod_sections, percent in prepared:
+            match = next((item for item in mod_sections if abs(item["c"] - section["c"]) < 1e-6), None)
+            if match is None:
+                continue
+            if match.get("open_mm", 0.0) > OPEN_CHAIN_MAX_MM:
+                raise NativeUnsupported(
+                    f"hardness region is non-manifold ({match['open_mm']:.1f} mm open at Z {section['c']:.3f})"
+                )
+            shape = unary_union(match["polys"])
+            mods.append((shape, percent))
+        for i, (poly_a, pct_a) in enumerate(mods):
+            for poly_b, pct_b in mods[i + 1 :]:
+                if pct_a == pct_b:
+                    continue
+                shared = poly_a.intersection(poly_b)
+                if not shared.is_empty and shared.area > 1.0:
+                    raise NativeUnsupported(
+                        f"overlapping hardness regions {pct_a}% and {pct_b}% at Z {section['c']:.3f}"
+                    )
+        by_c.append(mods)
+    return by_c
+
+
+def build_gcode(
+    triangles: np.ndarray,
+    *,
+    x_offset: float = 0.0,
+    density_percent: int = 26,
+    regions: list | None = None,
+) -> tuple[str, dict]:
+    scale_for_percent(int(density_percent))
+    sections = sections_of(triangles, x_offset)
+    open_worst = max((section.get("open_mm", 0.0) for section in sections), default=0.0)
+    if open_worst > OPEN_CHAIN_MAX_MM:
+        raise NativeUnsupported(
+            f"non-manifold or unreadable mesh: {open_worst:.1f} mm open slice chain"
+        )
+    modifiers = _modifier_layers(sections, regions or [], x_offset)
+    count = len(sections)
+    plans = []
+    for ordinal, section in enumerate(sections):
+        bottom = ordinal < BOTTOM_SHELL_LAYERS
+        top = TOP_SHELL_LAYERS > 0 and ordinal >= count - TOP_SHELL_LAYERS
+        plans.append(
+            _plan_layer(
+                section,
+                bottom_shell=bottom or top,
+                density_percent=int(density_percent),
+                modifiers=modifiers[ordinal],
+            )
+        )
+    moves_by_layer = []
+    prev = None
+    first_printed = False
+    for section, plan in zip(sections, plans):
+        moves = _emit_paths(section, plan)
+        moves, _scale = _slow(moves, MIN_LAYER_S)
+        # The approved first layer is F600. A short toe used to be slowed
+        # from the outer-wall feed instead, because the empty first belt
+        # step consumed the first-layer cap.
+        if not first_printed and any(kind != "travel" for kind, _pts, _w, _s, _tag in moves):
+            capped = []
+            for kind, pts, width, speed, tag in moves:
+                if kind == "travel":
+                    capped.append((kind, pts, width, speed, tag))
+                else:
+                    capped.append((kind, pts, width, PROD_FIRST, tag))
+            moves = capped
+            first_printed = True
+        entry = _layer_entry(prev, moves, plan)
+        if entry is not None:
+            moves = [entry] + moves
+        # Finish on this layer's seam. The next belt advance then starts on the
+        # bottom face, which is where the printed reference advances the belt.
+        end = _end_point(moves)
+        cache = _plan_cache(plan)
+        seam = _seam_point(plan, end, cache)
+        if seam is not None and end is not None and math.hypot(seam[0] - end[0], seam[1] - end[1]) > 0.05:
+            outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else plan["material"]
+            path, kind = _connect(end, seam, cache, outer)
+            moves.append(("travel", path, None, PROD_TRAVEL, kind))
+        moves_by_layer.append(moves)
+        prev = _end_point(moves) or prev
+    out = _Out()
+    region_percents = sorted({int(region["percent"]) for region in (regions or [])})
+    for line in _production_start(int(density_percent), region_percents):
+        out.add(line)
+    for section, plan, moves in zip(sections, plans, moves_by_layer):
+        out.add(";LAYER_CHANGE")
+        out.add(f";Z:{section['c']:.3f}")
+        if out.x is None:
+            # The reference parks on the first seam before the first belt advance.
+            seam = _seam_point(plan)
+            if seam is not None:
+                out.add(f"G1 X{seam[0]:.3f} Y{seam[1]:.3f} F{feed(PROD_TRAVEL)}")
+                out.x, out.y = seam
+        # Bare belt advance at the current nozzle X Y. The seam move is a later travel.
+        out.add(f"G1 Z{section['c']:.3f} F{feed(PROD_TRAVEL)}")
+        out.z = section["c"]
+        for kind, pts, width, speed, tag in moves:
+            if kind == "travel":
+                out.travel(pts, tag)
+            else:
+                type_name = {
+                    "outer": "Outer wall",
+                    "inner": "Inner wall",
+                    "gyroid": "Sparse infill",
+                    "solid": "Internal solid infill",
+                }.get(kind, kind)
+                out.extrude(pts, width, speed, type_name)
+    for line in _production_end(out.filament, len(sections)):
+        out.add(line)
+    text = "\n".join(out.lines) + "\n"
+    report = _validate(sections, plans, moves_by_layer, text)
+    report["filament_mm"] = round(out.filament, 2)
+    report["density_percent"] = int(density_percent)
+    report["regions"] = [
+        {"percent": int(region["percent"]), "pattern": (region.get("pattern") or "gyroid")}
+        for region in (regions or [])
+    ]
+    report["max_loops"] = max(section["loops"] for section in sections)
+    report["layers_with_holes"] = sum(
+        1 for section in sections if any(len(poly.interiors) for poly in section["polys"])
+    )
+    return text, report
+
+
+def slice_stl(
+    path: Path,
+    *,
+    x_offset: float = 0.0,
+    density_percent: int = 26,
+    regions: list | None = None,
+) -> tuple[str, dict]:
+    try:
+        triangles = read_stl(Path(path))
+    except (OSError, ValueError, struct.error) as exc:
+        raise NativeUnsupported(f"unreadable mesh: {exc}") from exc
+    return build_gcode(
+        triangles,
+        x_offset=x_offset,
+        density_percent=density_percent,
+        regions=regions,
+    )

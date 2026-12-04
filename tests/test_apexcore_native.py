@@ -1,0 +1,2091 @@
+"""VS_APEX_CORE_NATIVE wiring. Flag off must leave the Orca chain bytes alone."""
+
+from __future__ import annotations
+
+import os
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "validation"))
+sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"))
+
+
+class NativeFlagTest(unittest.TestCase):
+    def _stl(self, work: Path) -> Path:
+        stl = work / "raw.stl"
+        tri = struct.pack("<12fH", 0, 0, 1, 0, 0, 0, 10, 0, 1, 0, 20, 2, 0)
+        stl.write_bytes(b"\0" * 80 + struct.pack("<I", 1) + tri)
+        return stl
+
+    def test_flag_off_bytes_unchanged(self):
+        import subprocess as subprocess_mod
+
+        from server.chains.apex_core import run_apex_core
+
+        body = (
+            "; CONFIG_BLOCK_START\n"
+            "; print_direction = toe_first\n"
+            "; slow_down_layer_time = 4\n"
+            "; CONFIG_BLOCK_END\n"
+            "G1 X1.000 Y2.000 E0.01000\n"
+        )
+        old_native = os.environ.pop("VS_APEX_CORE_NATIVE", None)
+        old_rework = os.environ.pop("VS_APEX_CORE_REWORK", None)
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                stl = self._stl(work)
+                seen: list[str] = []
+
+                def fake_run(cmd, **_kwargs):
+                    name = Path(cmd[1]).name
+                    seen.append(name)
+                    if name == "slice_apexcore_g2b.py":
+                        Path(cmd[5]).write_text("; raw\n", encoding="utf-8")
+                    elif name == "topfix_apexcore.py":
+                        Path(cmd[3]).write_bytes(body.encode("utf-8"))
+                    return subprocess_mod.CompletedProcess(cmd, 0, "", "")
+
+                with mock.patch("server.chains.apex_core.subprocess.run", fake_run):
+                    path, stats = run_apex_core(stl, work_dir=work / "out")
+                self.assertEqual(path.read_bytes(), body.encode("utf-8"))
+                self.assertNotIn("native", stats)
+                self.assertNotIn("rework", stats)
+                self.assertIn("slice_apexcore_g2b.py", seen)
+                self.assertEqual(seen[-1], "check_gcode.py")
+        finally:
+            if old_native is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old_native
+            if old_rework is None:
+                os.environ.pop("VS_APEX_CORE_REWORK", None)
+            else:
+                os.environ["VS_APEX_CORE_REWORK"] = old_rework
+
+    def test_flag_on_skips_orca(self):
+        from server.chains.apex_core import run_apex_core
+        import native_orthotic
+
+        text = "; native fixture\nG1 X0.000 Y0.000 E0.01000\n"
+        report = {"layers": 3, "foot": "LEFT"}
+        old = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                stl = self._stl(work)
+
+                def boom(*_a, **_k):
+                    raise AssertionError("Orca stage ran with VS_APEX_CORE_NATIVE=1")
+
+                with mock.patch("server.chains.apex_core.subprocess.run", boom), mock.patch.object(
+                    native_orthotic, "slice_stl", return_value=(text, report)
+                ):
+                    path, stats = run_apex_core(stl, work_dir=work / "out")
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
+                self.assertEqual(stats["native"], "1")
+                self.assertEqual(stats["native_validation"], "pass")
+                self.assertEqual(stats["native_layers"], 3)
+                self.assertEqual(stats["native_foot"], "LEFT")
+                self.assertNotIn("rework", stats)
+        finally:
+            if old is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old
+
+
+class MotionDefectTest(unittest.TestCase):
+    def test_rejects_extruding_lead_in_and_outside_move(self):
+        from shapely.geometry import LineString, Polygon
+
+        from native_validate import motion_defects
+
+        outline = Polygon([(0, 0), (40, 0), (40, 20), (0, 20)])
+        wall = LineString([(5, 1), (35, 1), (35, 19), (5, 19), (5, 1)])
+        good = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                "G1 Z1.000 F12720",
+                "G1 X5.000 Y1.000 F12720",
+                "G1 X35.000 Y1.000 E0.20000 F1560",
+                "G1 X35.000 Y19.000 E0.20000 F1560",
+            ]
+        )
+        ok = motion_defects(good, [outline], [wall])
+        self.assertEqual(ok["outside"], 0)
+        self.assertEqual(ok["extruding_lead_ins"], 0)
+
+        # The move onto the seam extrudes, and it leaves the outline.
+        bad = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                "G1 Z1.000 F12720",
+                "G1 X5.000 Y1.000 F12720",
+                ";LAYER_CHANGE",
+                "G1 Z2.000 F12720",
+                "G1 X-8.000 Y10.000 E1.20000 F1560",
+                "G1 X5.000 Y1.000 E0.20000 F1560",
+            ]
+        )
+        failed = motion_defects(bad, [outline, outline], [wall, wall])
+        self.assertGreater(failed["extruding_lead_ins"], 0)
+        self.assertGreater(failed["lead_ins_outside"], 0)
+        self.assertGreater(failed["outside"], 0)
+
+        # Inside the outline, but the extruding lead-in is not the wall path.
+        inside = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                "G1 Z1.000 F12720",
+                "G1 X5.000 Y1.000 F12720",
+                ";LAYER_CHANGE",
+                "G1 Z2.000 F12720",
+                "G1 X20.000 Y10.000 E0.80000 F1560",
+            ]
+        )
+        crossed = motion_defects(inside, [outline, outline], [wall, wall])
+        self.assertGreater(crossed["extruding_lead_ins"], 0)
+        self.assertEqual(crossed["lead_ins_outside"], 0)
+
+    def test_production_bookends(self):
+        import native_orthotic
+        from apex_gcode_bookends import MACHINE_END_GCODE
+
+        start = native_orthotic._production_start()
+        end = native_orthotic._production_end(1.0, 1)
+        self.assertIn("M82 ;absolute extrusion mode", start)
+        self.assertIn("M83 ;relative extrusion mode", start)
+        self.assertIn("M106 S127", start)
+        self.assertIn("M106 P1 S63", start)
+        self.assertNotIn("G90", start)
+        self.assertNotIn("M204 S4000", start)
+        self.assertEqual(start.count("M83 ;relative extrusion mode"), 1)
+        for line in MACHINE_END_GCODE.splitlines():
+            self.assertIn(line, end)
+        self.assertIn("G1 E-1 ; Retract 1mm", end)
+        self.assertNotIn("G1 E-1.00000 F1800", end)
+
+    def test_island_hop_is_exempt_and_a_hole_chord_is_not(self):
+        from shapely.geometry import Polygon
+        from shapely.ops import unary_union
+
+        from native_validate import motion_defects
+
+        foot = Polygon([(0, 0), (30, 0), (30, 20), (0, 20)])
+        leader = Polygon([(40, 0), (52, 0), (52, 12), (40, 12)])
+        material = unary_union([foot, leader])
+        hop = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                "G1 Z1.000 F12720",
+                "G1 X30.000 Y10.000 F12720",
+                "G1 X40.000 Y6.000 F12720",
+            ]
+        )
+        exempt = motion_defects(hop, [material], [None], island_hops=True)
+        self.assertEqual(exempt["outside"], 0)
+        strict = motion_defects(hop, [material], [None], island_hops=False)
+        self.assertGreater(strict["outside"], 0)
+
+        punched = Polygon([(0, 0), (40, 0), (40, 30), (0, 30)], [[(10, 10), (10, 20), (20, 20), (20, 10)]])
+        chord = "\n".join(
+            [
+                ";LAYER_CHANGE",
+                "G1 Z1.000 F12720",
+                "G1 X8.000 Y15.000 F12720",
+                "G1 X22.000 Y15.000 F12720",
+            ]
+        )
+        crossed = motion_defects(chord, [punched], [None], island_hops=True)
+        self.assertGreater(crossed["outside"], 0)
+
+    def test_overlap_unions_and_letter_counter_stays_solid(self):
+        import math
+
+        import native_orthotic
+        from shapely.geometry import Point
+        from shapely.ops import unary_union
+
+        scale = math.sqrt(2)
+
+        def loop(pts):
+            return [(x, 0.0, y / scale) for x, y in pts]
+
+        foot = loop([(0, 0), (80, 0), (80, 40), (0, 40)])
+        # Overlaps the toe side and sticks out past it. That stick-out is the neck.
+        leader = loop([(70, 10), (100, 5), (100, 30), (70, 25)])
+        letter = loop([(10, 10), (30, 10), (30, 28), (10, 28)])
+        counter = loop([(16, 16), (24, 16), (24, 22), (16, 22)])
+        material = unary_union(native_orthotic._nest([foot, leader, letter, counter], 0.0))
+        self.assertTrue(material.covers(Point(75, 18)), "overlap punched out")
+        self.assertTrue(material.covers(Point(90, 18)), "leader neck dropped")
+        self.assertFalse(material.covers(Point(12, 20)), "letter stroke filled")
+        self.assertTrue(material.covers(Point(20, 19)), "letter counter punched out")
+        apart = loop([(120, 0), (140, 0), (140, 12), (120, 12)])
+        separate = native_orthotic._nest([foot, apart], 0.0)
+        self.assertEqual(len(separate), 2)
+
+
+def _orca_standin(body: bytes):
+    import subprocess as subprocess_mod
+
+    def fake_run(cmd, **_kwargs):
+        name = Path(cmd[1]).name
+        if name == "slice_apexcore_g2b.py":
+            Path(cmd[5]).write_text("; raw\n", encoding="utf-8")
+        elif name == "topfix_apexcore.py":
+            Path(cmd[3]).write_bytes(body)
+        return subprocess_mod.CompletedProcess(cmd, 0, "", "")
+
+    return fake_run
+
+
+class NativeFallbackTest(unittest.TestCase):
+    def _stl(self, work: Path) -> Path:
+        stl = work / "raw.stl"
+        tri = struct.pack("<12fH", 0, 0, 1, 0, 0, 0, 10, 0, 1, 0, 20, 2, 0)
+        stl.write_bytes(b"\0" * 80 + struct.pack("<I", 1) + tri)
+        return stl
+
+    def _run(self, stl: Path, work: Path, overrides=None):
+        from server.chains.apex_core import run_apex_core
+
+        body = (
+            "; CONFIG_BLOCK_START\n"
+            "; print_direction = toe_first\n"
+            "; slow_down_layer_time = 4\n"
+            "; CONFIG_BLOCK_END\n"
+            "G1 X1.000 Y2.000 E0.01000\n"
+        ).encode("utf-8")
+        old = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        try:
+            with mock.patch("server.chains.apex_core.subprocess.run", _orca_standin(body)):
+                return run_apex_core(stl, work_dir=work / "out", process_overrides=overrides)
+        finally:
+            if old is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old
+
+    def test_unsupported_density_falls_back(self):
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            path, stats = self._run(self._stl(work), work, {"sparse_infill_density": "22%"})
+            self.assertIn("native_fallback", stats)
+            self.assertIn("22%", stats["native_fallback"])
+            self.assertNotIn("native", stats)
+            self.assertIn(b"G1 X1.000 Y2.000 E0.01000", path.read_bytes())
+
+    def test_wall_loops_above_two_falls_back_and_one_does_not(self):
+        import native_orthotic
+
+        text = "; native fixture\nG1 X0.000 Y0.000 E0.01000\n"
+        report = {"layers": 2, "foot": "LEFT", "leaders": 0, "max_loops": 1, "layers_with_holes": 0, "density_percent": 26, "regions": []}
+        old = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                stl = self._stl(work)
+                with mock.patch.object(native_orthotic, "slice_stl", return_value=(text, report)):
+                    from server.chains.apex_core import run_apex_core
+
+                    _path, kept = run_apex_core(stl, work_dir=work / "one", process_overrides={"wall_loops": 1})
+                self.assertEqual(kept["native"], "1")
+                self.assertNotIn("native_fallback", kept)
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                path, stats = self._run(self._stl(work), work, {"wall_loops": 3})
+                self.assertIn("wall_loops", stats["native_fallback"])
+                self.assertNotIn("native", stats)
+                self.assertTrue(path.is_file())
+        finally:
+            if old is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old
+
+    def test_validator_failure_and_time_limit_fall_back(self):
+        import native_orthotic
+        from native_orthotic import NativeValidationError
+
+        old = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                stl = self._stl(work)
+
+                def fail(*_a, **_k):
+                    raise NativeValidationError({"checks": [{"check": "travel_inside", "ok": False}]})
+
+                path, stats = self._patched(stl, work, fail)
+                self.assertIn("travel_inside", stats["native_fallback"])
+                self.assertNotIn("native", stats)
+                self.assertTrue(path.is_file())
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                stl = self._stl(work)
+                with mock.patch("server.chains.apex_core.NATIVE_TIME_LIMIT_S", 0.0):
+                    path, stats = self._patched(
+                        stl,
+                        work,
+                        lambda *_a, **_k: (
+                            "; native fixture\n",
+                            {"layers": 1, "foot": "LEFT", "density_percent": 26, "regions": []},
+                        ),
+                    )
+                self.assertIn("exceeded", stats["native_fallback"])
+                self.assertNotIn("native", stats)
+        finally:
+            if old is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old
+
+    def _patched(self, stl, work, slice_fn):
+        import native_orthotic
+        from server.chains.apex_core import run_apex_core
+
+        body = b"; CONFIG_BLOCK_START\n; print_direction = toe_first\n; slow_down_layer_time = 4\n; CONFIG_BLOCK_END\nG1 X1 Y2 E0.01\n"
+        with mock.patch.object(native_orthotic, "slice_stl", side_effect=slice_fn), mock.patch(
+            "server.chains.apex_core.subprocess.run", _orca_standin(body)
+        ):
+            return run_apex_core(stl, work_dir=work / "out")
+
+    def test_native_timeout_env_overrides_the_default(self):
+        """VS_APEX_CORE_NATIVE_TIMEOUT_S sets the fallback. Unset stays 25 s."""
+        from server.chains.apex_core import native_time_limit_s
+
+        key = "VS_APEX_CORE_NATIVE_TIMEOUT_S"
+        old_limit = os.environ.get(key)
+        old_native = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        report = {
+            "layers": 1,
+            "foot": "RIGHT",
+            "leaders": 0,
+            "max_loops": 1,
+            "layers_with_holes": 0,
+            "density_percent": 26,
+            "regions": [],
+        }
+
+        def keep(*_a, **_k):
+            return "; native fixture\nG1 X0.000 Y0.000 E0.01000\n", report
+
+        try:
+            os.environ.pop(key, None)
+            self.assertEqual(native_time_limit_s(), 25.0)
+            os.environ[key] = "18"
+            self.assertEqual(native_time_limit_s(), 18.0)
+            os.environ[key] = "nope"
+            self.assertEqual(native_time_limit_s(), 25.0)
+            os.environ[key] = "-1"
+            self.assertEqual(native_time_limit_s(), 25.0)
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                stl = self._stl(work)
+                os.environ[key] = "25"
+                _path, kept = self._patched(stl, work, keep)
+                self.assertEqual(kept["native"], "1")
+                self.assertNotIn("native_fallback", kept)
+                self.assertEqual(kept["native_foot"], "RIGHT")
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                stl = self._stl(work)
+                os.environ[key] = "0"
+                _path, stats = self._patched(stl, work, keep)
+                self.assertIn("exceeded 0s", stats["native_fallback"])
+                self.assertNotIn("native", stats)
+        finally:
+            if old_limit is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old_limit
+            if old_native is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old_native
+
+    def test_overlapping_regions_fall_back(self):
+        import numpy as np
+
+        import native_orthotic
+
+        main = np.asarray(_box_tris(0, 0, 0, 30, 20, 6), dtype=np.float64)
+        left = np.asarray(_box_tris(0, 0, 0, 20, 20, 6), dtype=np.float64)
+        right = np.asarray(_box_tris(10, 0, 0, 30, 20, 6), dtype=np.float64)
+        with self.assertRaises(native_orthotic.NativeUnsupported) as caught:
+            native_orthotic.build_gcode(
+                main,
+                x_offset=0.0,
+                density_percent=26,
+                regions=[
+                    {"triangles": left, "percent": 20, "pattern": "gyroid"},
+                    {"triangles": right, "percent": 38, "pattern": "gyroid"},
+                ],
+            )
+        self.assertIn("overlapping hardness", str(caught.exception))
+
+    def test_open_mesh_falls_back(self):
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            path, stats = self._run(self._stl(work), work)
+            self.assertIn("native_fallback", stats)
+            self.assertNotIn("native", stats)
+            self.assertTrue(path.is_file())
+
+    def test_unknown_pattern_and_region_type_fall_back(self):
+        from tests.test_threemf_modifiers import write_modifier_3mf
+
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            src = work / "pad.3mf"
+            write_modifier_3mf(src, pattern="grid")
+            path, stats = self._run(src, work)
+            self.assertIn("pattern", stats["native_fallback"])
+            self.assertNotIn("native", stats)
+            self.assertTrue(path.is_file())
+
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            src = work / "odd.3mf"
+            write_modifier_3mf(src)
+            _inject_subtype(src, "support_blocker")
+            path, stats = self._run(src, work)
+            self.assertIn("unknown region type", stats["native_fallback"])
+            self.assertNotIn("native", stats)
+            self.assertTrue(path.is_file())
+
+
+def _inject_subtype(path: Path, subtype: str) -> None:
+    import zipfile
+
+    with zipfile.ZipFile(path) as zin:
+        blobs = {name: zin.read(name) for name in zin.namelist()}
+    text = blobs["Metadata/model_settings.config"].decode("utf-8")
+    extra = (
+        f'    <part id="9" subtype="{subtype}">\n'
+        '      <metadata key="name" value="odd"/>\n'
+        "    </part>\n"
+    )
+    text = text.replace("</object>", extra + "  </object>", 1)
+    blobs["Metadata/model_settings.config"] = text.encode("utf-8")
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for name, data in blobs.items():
+            zout.writestr(name, data)
+
+
+def _write_stl(path: Path, tris) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as handle:
+        handle.write(b"vertexslice native".ljust(80, b"\0"))
+        handle.write(struct.pack("<I", len(tris)))
+        for tri in tris:
+            flat = [0.0, 0.0, 1.0]
+            for vert in tri:
+                flat.extend(float(v) for v in vert)
+            handle.write(struct.pack("<12fH", *flat, 0))
+
+
+def _prism(ring, z0, z1):
+    """Closed prism. `ring` is an open polygon in raw XY."""
+    count = len(ring)
+    tris = []
+    for index in range(1, count - 1):
+        tris.append(((*ring[0], z0), (*ring[index + 1], z0), (*ring[index], z0)))
+        tris.append(((*ring[0], z1), (*ring[index], z1), (*ring[index + 1], z1)))
+    for index in range(count):
+        nxt = (index + 1) % count
+        a = (*ring[index], z0)
+        b = (*ring[nxt], z0)
+        c = (*ring[nxt], z1)
+        d = (*ring[index], z1)
+        tris.append((a, b, c))
+        tris.append((a, c, d))
+    return tris
+
+
+def _box_tris(x0, y0, z0, x1, y1, z1, *, skip_y=None):
+    """Closed box. skip_y drops the face at that Y so two boxes can share a wall."""
+    faces = {
+        "z0": [((x0, y0, z0), (x1, y0, z0), (x1, y1, z0)), ((x0, y0, z0), (x1, y1, z0), (x0, y1, z0))],
+        "z1": [((x0, y0, z1), (x1, y1, z1), (x1, y0, z1)), ((x0, y0, z1), (x0, y1, z1), (x1, y1, z1))],
+        "y0": [((x0, y0, z0), (x0, y0, z1), (x1, y0, z1)), ((x0, y0, z0), (x1, y0, z1), (x1, y0, z0))],
+        "y1": [((x0, y1, z0), (x1, y1, z0), (x1, y1, z1)), ((x0, y1, z0), (x1, y1, z1), (x0, y1, z1))],
+        "x0": [((x0, y0, z0), (x0, y1, z0), (x0, y1, z1)), ((x0, y0, z0), (x0, y1, z1), (x0, y0, z1))],
+        "x1": [((x1, y0, z0), (x1, y0, z1), (x1, y1, z1)), ((x1, y0, z0), (x1, y1, z1), (x1, y1, z0))],
+    }
+    if skip_y == y0:
+        faces.pop("y0")
+    elif skip_y == y1:
+        faces.pop("y1")
+    out = []
+    for pair in faces.values():
+        out.extend(pair)
+    return out
+
+
+def _l_cavity(cx: float, z0: float, z1: float):
+    """Watertight L void. The shared wall is omitted only where the two boxes meet."""
+    stem = _box_tris(cx - 16, -4, z0, cx + 16, 4, z1, skip_y=4)
+    # The stem's +Y face stays closed except for the foot's opening (x cx-16..cx-4).
+    stem.append(((cx - 4, 4, z0), (cx + 16, 4, z0), (cx + 16, 4, z1)))
+    stem.append(((cx - 4, 4, z0), (cx + 16, 4, z1), (cx - 4, 4, z1)))
+    foot = _box_tris(cx - 16, 4, z0, cx - 4, 16, z1, skip_y=4)
+    return stem + foot
+
+
+def _y_mirror_stl(src: Path, dest: Path) -> None:
+    data = src.read_bytes()
+    count = struct.unpack_from("<I", data, 80)[0]
+    out = bytearray(b"\0" * 80)
+    out += struct.pack("<I", count)
+    for index in range(count):
+        nums = struct.unpack_from("<12fH", data, 84 + index * 50)
+        verts = [(nums[3], -nums[4], nums[5]), (nums[6], -nums[7], nums[8]), (nums[9], -nums[10], nums[11])]
+        verts = list(reversed(verts))
+        out += struct.pack("<3f", 0.0, 0.0, 1.0)
+        for vert in verts:
+            out += struct.pack("<3f", *vert)
+        out += struct.pack("<H", 0)
+    dest.write_bytes(bytes(out))
+
+
+def _slice_prepared(src: Path, **kwargs):
+    import time
+
+    from server.chains.apex_core import prepare_belt_stl
+    import native_orthotic
+
+    prepped, _meta = prepare_belt_stl(src)
+    t0 = time.perf_counter()
+    text, report = native_orthotic.slice_stl(prepped, x_offset=0.0, **kwargs)
+    return text, report, time.perf_counter() - t0
+
+
+def _infill_in_holes(text: str, sections) -> int:
+    """Sparse-infill vertices that sit in a letter void, inset so the wall bead is allowed."""
+    from shapely.geometry import Point
+
+    holes_by_z = {}
+    for section in sections:
+        voids = []
+        for poly in section["polys"]:
+            for ring in poly.interiors:
+                hole = poly.__class__(ring).buffer(-0.4)
+                if not hole.is_empty and hole.area > 0.5:
+                    voids.append(hole)
+        if voids:
+            holes_by_z[round(section["c"], 3)] = voids
+    if not holes_by_z:
+        return 0
+    leaked = 0
+    z = None
+    feature = ""
+    for raw in text.splitlines():
+        if raw.startswith(";Z:"):
+            z = round(float(raw.split(":", 1)[1]), 3)
+            continue
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        if feature != "Sparse infill" or z not in holes_by_z:
+            continue
+        code = raw.split(";", 1)[0]
+        if "X" not in code or "Y" not in code:
+            continue
+        words = {}
+        for part in code.split():
+            if part[:1] in "XY" and len(part) > 1:
+                words[part[0]] = float(part[1:])
+        if "X" not in words or "Y" not in words:
+            continue
+        point = Point(words["X"], words["Y"])
+        if any(void.covers(point) for void in holes_by_z[z]):
+            leaked += 1
+    return leaked
+
+
+def _ring_area(ring) -> float:
+    from shapely.geometry import Polygon
+
+    hole = Polygon(ring)
+    return 0.0 if hole.is_empty else float(hole.area)
+
+
+def _paths_by_z(text: str):
+    """Extrusion and travel centerlines keyed by the layer Z comment."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+
+    extrude = {}
+    travel = {}
+    z = None
+    pos = None
+    ex_segs = []
+    tr_segs = []
+
+    def flush():
+        nonlocal ex_segs, tr_segs
+        if z is None:
+            return
+        key = round(z, 3)
+
+        def bundle(segs):
+            lines = [LineString(seg) for seg in segs if LineString(seg).length > 1e-6]
+            if not lines:
+                return None
+            return unary_union(lines)
+
+        extrude[key] = bundle(ex_segs)
+        travel[key] = bundle(tr_segs)
+
+    for raw in text.splitlines():
+        if raw.startswith(";LAYER_CHANGE"):
+            flush()
+            ex_segs = []
+            tr_segs = []
+            z = None
+            continue
+        if raw.startswith(";Z:"):
+            z = float(raw.split(":", 1)[1])
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = {}
+        for part in code.split():
+            if len(part) > 1 and part[0] in "XYZE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    continue
+        if "X" not in words and "Y" not in words:
+            continue
+        if pos is None:
+            if "X" in words and "Y" in words:
+                pos = (words["X"], words["Y"])
+            continue
+        nxt = (words.get("X", pos[0]), words.get("Y", pos[1]))
+        if "E" in words and words["E"] > 0:
+            ex_segs.append((pos, nxt))
+        else:
+            tr_segs.append((pos, nxt))
+        pos = nxt
+    flush()
+    return extrude, travel
+
+
+def _outline_leaks(sliced_by, extrude, travel, bridge_by=None, foot_by=None):
+    """Moves more than 0.35 mm outside that layer's material.
+
+    A hop between two islands is allowed when its leak stays more than 2.1 mm
+    from a letter and does not cross the toe/leader overlap. A notch chord and
+    a hop across the neck are not.
+    """
+    from shapely.geometry import Polygon
+    from shapely.prepared import prep
+
+    leaks = 0
+    leak_mm = 0.0
+    extrude_leaks = 0
+    notch_hops = 0
+    neck_hops = 0
+    bridge_by = bridge_by or {}
+    foot_by = foot_by or {}
+    for height, poly in sliced_by.items():
+        if poly is None or poly.is_empty:
+            continue
+        grown = poly.buffer(0.35)
+        ready = prep(grown)
+        holes = []
+        parts = list(poly.geoms) if poly.geom_type == "MultiPolygon" else [poly]
+        for part in parts:
+            for ring in part.interiors:
+                hole = Polygon(ring)
+                if not hole.is_empty and hole.area >= 0.2:
+                    holes.append(hole)
+        neck = None
+        if height in bridge_by and height in foot_by:
+            overlap = foot_by[height].intersection(bridge_by[height])
+            if not overlap.is_empty and overlap.area >= 1.0:
+                neck = overlap
+        for kind, lines in (("extrude", extrude.get(height)), ("travel", travel.get(height))):
+            if lines is None or lines.is_empty:
+                continue
+            geoms = list(lines.geoms) if hasattr(lines, "geoms") else [lines]
+            for line in geoms:
+                if line.geom_type != "LineString" or line.length < 1e-4:
+                    continue
+                if ready.covers(line):
+                    continue
+                leaked = line.difference(grown)
+                length = 0.0 if leaked.is_empty else float(leaked.length)
+                if length <= 0.15:
+                    continue
+                if kind == "extrude":
+                    extrude_leaks += 1
+                    leaks += 1
+                    leak_mm += length
+                    continue
+                near_hole = any(float(leaked.distance(hole)) <= 2.1 for hole in holes)
+                crosses_neck = False
+                if neck is not None and leaked.intersects(neck):
+                    crosses_neck = float(leaked.intersection(neck).length) > 0.15
+                if near_hole:
+                    notch_hops += 1
+                if crosses_neck:
+                    neck_hops += 1
+                if near_hole or crosses_neck:
+                    leaks += 1
+                    leak_mm += length
+    return leaks, leak_mm, extrude_leaks, notch_hops, neck_hops
+
+
+def _feature_feeds(text: str):
+    """Feed numbers on extruding outer-wall and sparse-infill moves."""
+    outer = set()
+    infill = set()
+    feature = ""
+    for raw in text.splitlines():
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        if feature not in ("Outer wall", "Sparse infill"):
+            continue
+        code = raw.split(";", 1)[0]
+        if "E" not in code or ("X" not in code and "Y" not in code):
+            continue
+        for part in code.split():
+            if part.startswith("F") and len(part) > 1:
+                try:
+                    value = int(round(float(part[1:])))
+                except ValueError:
+                    continue
+                if feature == "Outer wall":
+                    outer.add(value)
+                else:
+                    infill.add(value)
+    return outer, infill
+
+
+def _hole_side(section) -> str | None:
+    from shapely.geometry import box
+
+    holes = []
+    for poly in section["polys"]:
+        for ring in poly.interiors:
+            hole = poly.__class__(ring)
+            if hole.area > 2.0:
+                holes.append(hole)
+    if not holes:
+        return None
+    hole = max(holes, key=lambda item: item.area)
+    minx, miny, maxx, maxy = hole.bounds
+    dx = (maxx - minx) / 3.0
+    if dx < 0.5:
+        return None
+    low = hole.intersection(box(minx, miny, minx + dx, maxy)).area / max(dx * (maxy - miny), 1e-6)
+    high = hole.intersection(box(maxx - dx, miny, maxx, maxy)).area / max(dx * (maxy - miny), 1e-6)
+    if low + 0.15 < high:
+        return "low_x"
+    if high + 0.15 < low:
+        return "high_x"
+    return "even"
+
+
+class NativeGeometryTest(unittest.TestCase):
+    """Real meshes. Each slice is timed. The production fallback default is 25 s."""
+
+    SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
+    PHASE1 = REPO / "experiments" / "native_slicer_handoff" / "phase1" / "ApexCore_Single_Insole.stl"
+
+    def _expect_insole(self, name, text, report, elapsed, foot):
+        print(
+            f"{name} time={elapsed:.3f}s layers={report['layers']} "
+            f"max_loops={report['max_loops']} holes={report['layers_with_holes']} "
+            f"leaders={report['leaders']} foot={report['foot']} "
+            f"outside={report['outside_segments']} density={report['density_percent']}% "
+            f"regions={len(report['regions'])}",
+            flush=True,
+        )
+        # Production falls back at VS_APEX_CORE_NATIVE_TIMEOUT_S (default 25 s).
+        # This 15 s check is the existing per-file regression.
+        self.assertLess(elapsed, 15.0, name)
+        self.assertEqual(report["foot"], foot)
+        self.assertEqual(report["outside_segments"], 0)
+        self.assertGreater(report["layers"], 10)
+        self.assertIn("G1 E-1.5 F1800", text)
+        self.assertIn("M109 S225", text)
+        self.assertIn("sparse infill 26% gyroid", text)
+        self.assertTrue(report["ok"])
+
+    def test_orthocad_sample_left_and_mirrored_right(self):
+        text, report, elapsed = _slice_prepared(self.SAMPLE)
+        self._expect_insole("orthocad_L", text, report, elapsed, "LEFT")
+        self.assertEqual(report["leaders"], 0)
+        with tempfile.TemporaryDirectory() as td:
+            mirrored = Path(td) / "right.stl"
+            _y_mirror_stl(self.SAMPLE, mirrored)
+            text_r, report_r, elapsed_r = _slice_prepared(mirrored)
+        self._expect_insole("orthocad_R", text_r, report_r, elapsed_r, "RIGHT")
+
+    def test_phase1_insole(self):
+        text, report, elapsed = _slice_prepared(self.PHASE1)
+        self._expect_insole("phase1", text, report, elapsed, report["foot"])
+        self.assertIn(report["foot"], ("LEFT", "RIGHT"))
+
+    def test_letter_and_leader(self):
+        from meshio import read_stl
+        import native_orthotic
+
+        tris = read_stl(self.SAMPLE)
+        pts = tris.reshape(-1, 3)
+        mn = pts.min(axis=0)
+        mx = pts.max(axis=0)
+        cx = float((mn[0] + mx[0]) / 2.0)
+        # L cavity: stem along the foot, foot of the L toward +raw Y.
+        # The two boxes share y=4 and omit that face, so the void is one loop.
+        z0, z1 = 1.0, 3.4
+        cavity = _l_cavity(cx, z0, z1)
+        leader = _box_tris(float(mn[0]) + 30, float(mx[1]) + 3, 0.4, float(mn[0]) + 48, float(mx[1]) + 16, 2.4)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "named.stl"
+            _write_stl(src, [tuple(map(tuple, tri)) for tri in tris] + cavity + leader)
+            text, report, elapsed = _slice_prepared(src)
+            from server.chains.apex_core import prepare_belt_stl
+
+            prepped, _meta = prepare_belt_stl(src)
+            sections = native_orthotic.sections_of(read_stl(prepped), 0.0)
+            print(
+                f"letter time={elapsed:.3f}s layers={report['layers']} "
+                f"max_loops={report['max_loops']} holes={report['layers_with_holes']} "
+                f"leaders={report['leaders']} foot={report['foot']} "
+                f"outside={report['outside_segments']} density={report['density_percent']}%",
+                flush=True,
+            )
+            self.assertLess(elapsed, 15.0)
+            self.assertEqual(report["foot"], "LEFT")
+            self.assertEqual(report["outside_segments"], 0)
+            self.assertGreater(report["leaders"], 0)
+            self.assertGreater(report["layers_with_holes"], 0)
+            self.assertIn("G1 E-1.5 F1800", text)
+            leaked = _infill_in_holes(text, sections)
+            self.assertEqual(leaked, 0, "gyroid entered a letter void")
+            sides = [_hole_side(section) for section in sections]
+            self.assertIn("low_x", sides)
+            self.assertNotIn("high_x", sides)
+            mirrored = Path(td) / "named_right.stl"
+            _y_mirror_stl(src, mirrored)
+            text_r, report_r, elapsed_r = _slice_prepared(mirrored)
+            prepped_r, _meta_r = prepare_belt_stl(mirrored)
+            sections_r = native_orthotic.sections_of(read_stl(prepped_r), 0.0)
+            sides_r = [_hole_side(section) for section in sections_r]
+            print(
+                f"letter_R time={elapsed_r:.3f}s layers={report_r['layers']} "
+                f"holes={report_r['layers_with_holes']} leaders={report_r['leaders']} "
+                f"foot={report_r['foot']} outside={report_r['outside_segments']}",
+                flush=True,
+            )
+            self.assertLess(elapsed_r, 15.0)
+            self.assertEqual(report_r["foot"], "RIGHT")
+            self.assertEqual(report_r["outside_segments"], 0)
+            self.assertGreater(report_r["leaders"], 0)
+            self.assertIn("high_x", sides_r)
+            self.assertNotIn("low_x", sides_r)
+            self.assertIn("G1 E-1.5 F1800", text_r)
+
+    def test_two_hardness_regions(self):
+        import time
+
+        from meshio import read_stl
+        from server.chains.apex_core import run_apex_core
+
+        tris = read_stl(self.SAMPLE)
+        pts = tris.reshape(-1, 3)
+        mn = pts.min(axis=0)
+        mx = pts.max(axis=0)
+        mid = float((mn[0] + mx[0]) / 2.0)
+        # Heel and forefoot modifiers, raw frame, not overlapping. The gap stays 26%.
+        heel = (float(mn[0]) - 2, float(mn[1]) - 2, -1.0, mid - 8, float(mx[1]) + 2, float(mx[2]) + 2)
+        fore = (mid + 8, float(mn[1]) - 2, -1.0, float(mx[0]) + 2, float(mx[1]) + 2, float(mx[2]) + 2)
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            src = work / "two.3mf"
+            _write_insole_regions_3mf(src, tris, heel, fore)
+            old = os.environ.get("VS_APEX_CORE_NATIVE")
+            os.environ["VS_APEX_CORE_NATIVE"] = "1"
+            try:
+                t0 = time.perf_counter()
+                path, stats = run_apex_core(
+                    src, work_dir=work / "out", process_overrides={"sparse_infill_density": "26%"}
+                )
+                wall = time.perf_counter() - t0
+            finally:
+                if old is None:
+                    os.environ.pop("VS_APEX_CORE_NATIVE", None)
+                else:
+                    os.environ["VS_APEX_CORE_NATIVE"] = old
+            text = path.read_text(encoding="utf-8")
+        print(
+            f"two_region wall={wall:.3f}s native_s={stats.get('elapsed_s')} "
+            f"layers={stats.get('native_layers')} regions={stats.get('native_regions')} "
+            f"foot={stats.get('native_foot')} leaders={stats.get('native_leaders')} "
+            f"fallback={stats.get('native_fallback')}",
+            flush=True,
+        )
+        self.assertNotIn("native_fallback", stats)
+        self.assertEqual(stats["native"], "1")
+        self.assertEqual(stats["native_regions"], 2)
+        self.assertEqual(stats["native_foot"], "LEFT")
+        self.assertLess(stats["elapsed_s"], 15.0)
+        self.assertIn("sparse infill 26% gyroid. regions 20%, 38%.", text)
+        self.assertIn("G1 E-1.5 F1800", text)
+
+    def test_preset_density_changes_infill_length(self):
+        from shapely.geometry import LineString, Polygon
+
+        import native_orthotic
+
+        region = Polygon([(0, 0), (40, 0), (40, 30), (0, 30)])
+
+        def length(percent):
+            chains = native_orthotic._gyroid_in(region, 8.0, native_orthotic.scale_for_percent(percent))
+            return sum(LineString(chain).length for chain in chains)
+
+        soft = length(20)
+        base = length(26)
+        hard = length(38)
+        print(f"gyroid_len 20%={soft:.1f} 26%={base:.1f} 38%={hard:.1f}", flush=True)
+        self.assertLess(soft, base)
+        self.assertLess(base, hard)
+        with self.assertRaises(native_orthotic.NativeUnsupported):
+            native_orthotic.scale_for_percent(22)
+        start = "\n".join(native_orthotic._production_start(26, [20, 38]))
+        self.assertIn("sparse infill 26% gyroid. regions 20%, 38%.", start)
+
+    def test_overlapping_leader_neck_is_printed(self):
+        """Leader overlaps the toe on purpose. The neck and the toe strip print.
+
+        Before the union this OrthoCAD-dimension leader (15x3 bridge, 20 deep,
+        10 high, width 20 to 30) left 94.7 mm² of the toe strip out of the
+        sliced section (3 layers, 41.0 mm² on the worst) and 106.7 mm² of the
+        leader solid. The engraved L stays a hole.
+        """
+        from meshio import read_stl
+        from shapely.ops import unary_union
+
+        import native_orthotic
+
+        tris = read_stl(self.SAMPLE)
+        pts = tris.reshape(-1, 3)
+        toe = float(pts[:, 0].max())
+        cx = float((pts[:, 0].min() + pts[:, 0].max()) / 2.0)
+        # The sample toe tip sits around raw Y -19..-4, not on the centerline.
+        yc = -11.5
+        bridge = [(toe - 3, yc - 7.5), (toe, yc - 7.5), (toe, yc + 7.5), (toe - 3, yc + 7.5)]
+        block = [(toe - 1, yc - 10), (toe + 19, yc - 15), (toe + 19, yc + 15), (toe - 1, yc + 10)]
+        leader = _prism(bridge, 0.05, 10.0) + _prism(block, 0.05, 10.0)
+        cavity = _l_cavity(cx, 1.0, 3.4)
+        foot_n = len(tris)
+        bridge_n = 12
+        leader_n = len(leader)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "order.stl"
+            _write_stl(src, [tuple(map(tuple, tri)) for tri in tris] + leader + cavity)
+            text, report, elapsed = _slice_prepared(src)
+            from server.chains.apex_core import prepare_belt_stl
+
+            prepped, _meta = prepare_belt_stl(src)
+            placed = read_stl(prepped)
+            sections = native_orthotic.sections_of(placed, 0.0)
+            foot = native_orthotic.sections_of(placed[:foot_n], 0.0)
+            bridge_s = native_orthotic.sections_of(placed[foot_n : foot_n + bridge_n], 0.0)
+            lead = native_orthotic.sections_of(placed[foot_n : foot_n + leader_n], 0.0)
+        foot_by = {round(item["c"], 3): unary_union(item["polys"]) for item in foot}
+        bridge_by = {round(item["c"], 3): unary_union(item["polys"]) for item in bridge_s}
+        lead_by = {round(item["c"], 3): unary_union(item["polys"]) for item in lead}
+        sliced_by = {round(item["c"], 3): unary_union(item["polys"]) for item in sections}
+        extrude, travel = _paths_by_z(text)
+        neck_layers = 0
+        unprinted = 0.0
+        worst = 0.0
+        leader_gap = 0.0
+        leader_worst = 0.0
+        for height, neck_bridge in bridge_by.items():
+            foot_poly = foot_by.get(height)
+            if foot_poly is None:
+                continue
+            neck = foot_poly.intersection(neck_bridge)
+            if neck.is_empty or neck.area < 1.0:
+                continue
+            sliced = sliced_by.get(height)
+            gap = neck if sliced is None else neck.difference(sliced)
+            area = 0.0 if gap.is_empty else float(gap.area)
+            unprinted += area
+            worst = max(worst, area)
+            neck_layers += 1
+            self.assertLessEqual(area, 1.0, f"unprinted neck at z {height}: {area:.2f} mm^2")
+            inner = neck.buffer(-0.4)
+            lines = extrude.get(height)
+            if not inner.is_empty and inner.area > 1.0:
+                # A punched neck keeps the wall on the far side of the bead.
+                # A unioned neck has a centerline in the overlap.
+                self.assertIsNotNone(lines, f"no extrusion at neck z {height}")
+                self.assertLess(float(lines.distance(inner)), 0.75, f"neck not tooled at z {height}")
+        for height, leader_poly in lead_by.items():
+            sliced = sliced_by.get(height)
+            gap = leader_poly if sliced is None else leader_poly.difference(sliced)
+            area = 0.0 if gap.is_empty else float(gap.area)
+            leader_gap += area
+            leader_worst = max(leader_worst, area)
+            self.assertLessEqual(area, 1.0, f"leader missing at z {height}: {area:.2f} mm^2")
+        print(
+            f"neck time={elapsed:.3f}s layers={report['layers']} neck_layers={neck_layers} "
+            f"unprinted={unprinted:.2f} worst={worst:.2f} leader_gap={leader_gap:.2f} "
+            f"leader_worst={leader_worst:.2f} "
+            f"holes={report['layers_with_holes']} outside={report['outside_segments']} "
+            f"foot={report['foot']}",
+            flush=True,
+        )
+        self.assertGreater(neck_layers, 0)
+        self.assertLess(elapsed, 15.0)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["outside_segments"], 0)
+        self.assertGreater(report["layers_with_holes"], 0)
+        self.assertEqual(_infill_in_holes(text, sections), 0)
+        self.assertEqual(report["foot"], "LEFT")
+        hole_area = 0.0
+        for poly in sliced_by.values():
+            parts = list(poly.geoms) if poly.geom_type == "MultiPolygon" else [poly]
+            for part in parts:
+                for ring in part.interiors:
+                    hole_area = max(hole_area, _ring_area(ring))
+        self.assertGreater(hole_area, 20.0, "engraved letter did not stay a hole")
+        leaks, leak_mm, extrude_leaks, notch_hops, neck_hops = _outline_leaks(
+            sliced_by, extrude, travel, bridge_by, foot_by
+        )
+        self.assertEqual(extrude_leaks, 0, "extrusion left the outline")
+        self.assertEqual(notch_hops, 0, "a retracted hop cut a letter notch")
+        self.assertEqual(neck_hops, 0, "a hop crossed the unprinted neck")
+        self.assertEqual(leaks, 0, f"travel left the outline ({leak_mm:.2f} mm)")
+        outer_f, infill_f = _feature_feeds(text)
+        self.assertIn(2100, outer_f)
+        self.assertEqual(max(outer_f), 2100)
+        self.assertIn(3600, infill_f)
+        self.assertEqual(max(infill_f), 3600)
+        start = text.split("; EXECUTABLE_BLOCK_START", 1)[1].split("M106 S127", 1)[0]
+        self.assertNotIn("G90", start)
+        self.assertNotIn("M204 S4000", text)
+        self.assertEqual(start.count("M83"), 1)
+        self.assertIn("G1 E-1.5 F1800", text)
+
+    def test_shallow_notch_is_walked_and_island_hop_stays_straight(self):
+        """A 0.12 mm scallop used to pass the 0.15 mm cover as a straight chord."""
+        from shapely.geometry import LineString, Polygon
+        from shapely.ops import unary_union
+
+        import native_orthotic
+
+        # Mouth is 3 mm wide and 0.12 mm deep. The chord sits 0.07 mm into the void.
+        ring = [(0, 0), (40, 0), (40, 20), (22, 20), (22, 19.88), (19, 19.88), (19, 20), (0, 20)]
+        foot = Polygon(ring)
+        cache = native_orthotic._travel_cache(foot, None)
+        start, end = (18.5, 19.95), (22.5, 19.95)
+        straight = LineString([start, end]).difference(foot.buffer(0.05))
+        straight_mm = 0.0 if straight.is_empty else float(straight.length)
+        # The straight mouth is a real leak. A cover of 0.15 mm used to keep it.
+        self.assertGreater(straight_mm, 0.5, "notch fixture no longer crosses the outline")
+        path, _kind = native_orthotic._connect(start, end, cache, foot)
+        leaked = LineString(path).difference(foot.buffer(0.05))
+        outside = 0.0 if leaked.is_empty else float(leaked.length)
+        self.assertLess(outside, 0.05, f"notch chord left the outline by {outside:.3f} mm")
+        leader = Polygon([(50, 5), (70, 5), (70, 15), (50, 15)])
+        both = unary_union([foot, leader])
+        hop_cache = native_orthotic._travel_cache(both, None)
+        hop, kind = native_orthotic._connect((35, 10), (55, 10), hop_cache, foot)
+        self.assertEqual(kind, "island")
+        self.assertEqual(len(hop), 2)
+
+    def test_mirrored_name_band_travel_stays_inside(self):
+        """Right-foot name band. The 126k stand-in does not cut these chords.
+
+        A Y-mirrored foot with three engraved letter frames on one belt band,
+        plus a leader that does not touch the sole. No patient geometry. A
+        straight chord into a letter counter, and a straight hop that shaves
+        a scallop on the way to the leader, both leak. Routed, the only
+        outside piece is the gap between two loops, and that gap stays a hop.
+        """
+        from shapely.geometry import LineString, Polygon
+        from shapely.ops import unary_union
+
+        import native_orthotic
+
+        body = Polygon([(0, 0), (100, 0), (100, 40), (0, 40)], [[(30, 10), (70, 10), (70, 30), (30, 30)]])
+        counter = Polygon([(42, 16), (58, 16), (58, 24), (42, 24)])
+        both = unary_union([body, counter])
+        cache = native_orthotic._travel_cache(both, None)
+        start, end = (10.0, 20.0), (50.0, 20.0)
+        straight = LineString([start, end]).difference(both.buffer(0.05))
+        straight_mm = 0.0 if straight.is_empty else float(straight.length)
+        self.assertGreater(straight_mm, 1.0, "counter fixture no longer crosses the stroke")
+        path, kind = native_orthotic._connect(start, end, cache, both)
+        self.assertEqual(kind, "island")
+        self.assertGreater(len(path), 2, "counter chord was left straight")
+        self.assertEqual(_partial_outside(path, both), 0, "counter travel still clips the stroke")
+        leader = Polygon([(100, 30), (130, 30), (130, 42), (100, 42)])
+        notched = Polygon(
+            [(0, 0), (80, 0), (80, 40), (60, 40), (60, 38.4), (40, 38.4), (40, 40), (0, 40)]
+        )
+        shaved = unary_union([notched, leader])
+        shave_start, shave_end = (15.0, 39.2), (115.0, 39.2)
+        shave_straight = LineString([shave_start, shave_end]).difference(shaved.buffer(0.05))
+        self.assertGreater(float(shave_straight.length), 30.0, "notch hop fixture no longer clips")
+        shave_path, shave_kind = native_orthotic._connect(
+            shave_start, shave_end, native_orthotic._travel_cache(shaved, None), notched
+        )
+        self.assertEqual(shave_kind, "island")
+        self.assertEqual(_partial_outside(shave_path, shaved), 0, "leader hop still shaves the notch")
+        clean = unary_union([Polygon([(0, 0), (80, 0), (80, 40), (0, 40)]), leader])
+        hop, hop_kind = native_orthotic._connect(
+            (40.0, 20.0), (115.0, 36.0), native_orthotic._travel_cache(clean, None), clean
+        )
+        self.assertEqual(hop_kind, "island")
+        self.assertEqual(len(hop), 2, "a clean leader hop was rewritten")
+
+        from meshio import read_stl
+
+        from server.chains.apex_core import prepare_belt_stl
+
+        tris = _name_band_tris()
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "band.stl"
+            _write_stl(src, tris)
+            text, report, elapsed = _slice_prepared(src)
+            prepped, _meta = prepare_belt_stl(src)
+            sections = native_orthotic.sections_of(read_stl(prepped), 0.0)
+            mirrored = Path(td) / "band_right.stl"
+            _y_mirror_stl(src, mirrored)
+            text_r, report_r, elapsed_r = _slice_prepared(mirrored)
+            prepped_r, _meta_r = prepare_belt_stl(mirrored)
+            sections_r = native_orthotic.sections_of(read_stl(prepped_r), 0.0)
+        notches, millimetres, islands, extrude_leaks = _strict_travel_outside(text, sections)
+        notches_r, millimetres_r, islands_r, extrude_leaks_r = _strict_travel_outside(text_r, sections_r)
+        clips = _letter_notch_clips(text, sections)
+        clips_r = _letter_notch_clips(text_r, sections_r)
+        print(
+            f"name_band L time={elapsed:.3f}s notches={notches} mm={millimetres:.3f} "
+            f"islands={islands} clips={clips} extrude={extrude_leaks} foot={report['foot']} "
+            f"R time={elapsed_r:.3f}s notches={notches_r} mm={millimetres_r:.3f} "
+            f"islands={islands_r} clips={clips_r} foot={report_r['foot']}",
+            flush=True,
+        )
+        self.assertEqual(report["foot"], "LEFT")
+        self.assertEqual(report_r["foot"], "RIGHT")
+        self.assertGreater(report["layers_with_holes"], 0)
+        self.assertGreater(report_r["layers_with_holes"], 0)
+        self.assertEqual(notches, 0, f"left travel left the outline ({millimetres:.2f} mm)")
+        self.assertEqual(notches_r, 0, f"right travel left the outline ({millimetres_r:.2f} mm)")
+        self.assertEqual(clips, 0, "left travel clipped a letter on the way across")
+        self.assertEqual(clips_r, 0, "right travel clipped a letter on the way across")
+        self.assertEqual(extrude_leaks, 0)
+        self.assertEqual(extrude_leaks_r, 0)
+        self.assertGreater(islands, 0, "leader-to-insole hops were removed")
+        self.assertGreater(islands_r, 0, "leader-to-insole hops were removed")
+        self.assertLess(elapsed, 15.0)
+        self.assertLess(elapsed_r, 15.0)
+
+    def test_belt_face_same_island_notch_stays_inside(self):
+        """Same-island chords across belt-face letter counters.
+
+        The production right-foot leaks are straight retracted travels whose
+        ends sit on one island, so the island walk never runs. The 0.15 mm
+        cover treats the thin stroke as inside, and the union walk cannot
+        bridge a gap whose ends lie on the sole and the counter. Letters are
+        generic frames (ABCDEFG) with counters, on the belt face, no name.
+        A Y mirror puts that band at machine X about 110-146. Drawn straight,
+        the inner-wall row crosses the strokes. Routed, it stays in the island.
+        """
+        from shapely.geometry import LineString
+        from shapely.ops import unary_union
+
+        from meshio import read_stl
+
+        import native_orthotic
+
+        from server.chains.apex_core import prepare_belt_stl
+
+        tris = _belt_face_letter_tris()
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "belt.stl"
+            _write_stl(src, tris)
+            text, report, elapsed = _slice_prepared(src)
+            prepped, _meta = prepare_belt_stl(src)
+            sections = native_orthotic.sections_of(read_stl(prepped), 0.0)
+            mirrored = Path(td) / "belt_right.stl"
+            _y_mirror_stl(src, mirrored)
+            text_r, report_r, elapsed_r = _slice_prepared(mirrored)
+            prepped_r, _meta_r = prepare_belt_stl(mirrored)
+            sections_r = native_orthotic.sections_of(read_stl(prepped_r), 0.0)
+        _notches, _mm, islands, extrude_leaks = _strict_travel_outside(text, sections)
+        _notches_r, _mm_r, islands_r, extrude_leaks_r = _strict_travel_outside(text_r, sections_r)
+        same, same_mm = _same_island_leaks(text, sections)
+        same_r, same_mm_r = _same_island_leaks(text_r, sections_r)
+        band = _letter_band_box(sections_r)
+        print(
+            f"belt_face L time={elapsed:.3f}s same={same} mm={same_mm:.3f} "
+            f"islands={islands} extrude={extrude_leaks} foot={report['foot']} "
+            f"R time={elapsed_r:.3f}s same={same_r} mm={same_mm_r:.3f} "
+            f"islands={islands_r} extrude={extrude_leaks_r} foot={report_r['foot']} "
+            f"band_x={band[0]:.1f}-{band[1]:.1f} band_y={band[2]:.2f}-{band[3]:.2f}",
+            flush=True,
+        )
+        self.assertEqual(report["foot"], "LEFT")
+        self.assertEqual(report_r["foot"], "RIGHT")
+        self.assertGreater(report["layers_with_holes"], 0)
+        self.assertGreater(report_r["layers_with_holes"], 0)
+        self.assertGreater(band[1] - band[0], 30.0, "letter band is not wide enough")
+        self.assertLess(band[0], 115.0)
+        self.assertGreater(band[1], 140.0)
+        self.assertLess(band[2], 0.5, "letters are not on the belt face")
+        self.assertGreater(band[3], 1.27, "letters do not cross the inner-wall row")
+        layer = _letter_layer(sections_r)
+        material = unary_union(layer["polys"])
+        parts = list(material.geoms) if material.geom_type == "MultiPolygon" else [material]
+        foot = max(parts, key=lambda poly: poly.area)
+        self.assertGreaterEqual(len(parts), 8, "letter counters did not stay separate")
+        xs = [coord[0] for ring in foot.interiors for coord in ring.coords]
+        start, end = (min(xs) - 6.0, 1.27), (max(xs) + 6.0, 1.27)
+        straight = LineString([start, end]).difference(material.buffer(0.05))
+        straight_mm = 0.0 if straight.is_empty else float(straight.length)
+        self.assertGreater(straight_mm, 0.5, "inner-wall chord no longer crosses the strokes")
+        cache = native_orthotic._travel_cache(material, None)
+        self.assertIs(native_orthotic._owner(cache, start), native_orthotic._owner(cache, end))
+        path, kind = native_orthotic._connect(start, end, cache, foot)
+        print(
+            f"belt_face chord straight_out={straight_mm:.3f} mm routed_n={len(path)} kind={kind}",
+            flush=True,
+        )
+        self.assertNotEqual(kind, "island", "a same-island chord was hopped")
+        self.assertGreater(len(path), 2, "same-island notch chord was left straight")
+        leaked = LineString(path).difference(material.buffer(0.05))
+        outside = 0.0 if leaked.is_empty else float(leaked.length)
+        self.assertLess(outside, 0.05, f"routed chord left the outline by {outside:.3f} mm")
+        self.assertEqual(same, 0, f"left same-island travel left the outline ({same_mm:.2f} mm)")
+        self.assertEqual(same_r, 0, f"right same-island travel left the outline ({same_mm_r:.2f} mm)")
+        self.assertEqual(extrude_leaks, 0)
+        self.assertEqual(extrude_leaks_r, 0)
+        self.assertGreater(islands, 0, "leader-to-insole hops were removed")
+        self.assertGreater(islands_r, 0, "leader-to-insole hops were removed")
+        self.assertLess(elapsed, 15.0)
+        self.assertLess(elapsed_r, 15.0)
+
+    def test_first_belt_step_extrudes_on_the_belt(self):
+        """The first printed layer is the first belt step, on the belt face.
+
+        The fixture order's first section is a leader wedge, Y 0-0.92 at
+        Z 0.651, about 27 mm². A half-bead inset erases it, so the file
+        advances to Z 1.301 before extruding, and every early belt wall sits
+        at Y 0.5. The stand-in is that wedge (30 mm across) plus the belt-face
+        name band (letters ABCDEFG, counters, no name). The approved start
+        extrudes at Z 0.651 with the belt row at Y 0.09 and the first layer
+        at F600.
+        """
+        from shapely.ops import unary_union
+
+        from meshio import read_stl
+
+        import native_orthotic
+        from constants import BELT_Y, plane_z
+
+        from server.chains.apex_core import prepare_belt_stl
+
+        with tempfile.TemporaryDirectory() as td:
+            wedge_path = Path(td) / "wedge.stl"
+            _write_stl(wedge_path, _belt_wedge_tris())
+            placed, _meta = prepare_belt_stl(wedge_path)
+            wedge_sections = native_orthotic.sections_of(read_stl(placed), 0.0)
+            band_path = Path(td) / "band.stl"
+            _write_stl(band_path, _belt_face_letter_tris())
+            text, report, elapsed = _slice_prepared(band_path)
+            band_placed, _meta_b = prepare_belt_stl(band_path)
+            sections = native_orthotic.sections_of(read_stl(band_placed), 0.0)
+        first = unary_union(wedge_sections[0]["polys"])
+        self.assertEqual(wedge_sections[0]["index"], 1)
+        self.assertAlmostEqual(wedge_sections[0]["c"], plane_z(1), places=3)
+        self.assertLess(first.bounds[1], 0.02)
+        self.assertAlmostEqual(first.bounds[3], 0.92, delta=0.02)
+        self.assertAlmostEqual(first.area, 27.6, delta=1.0)
+        for section in wedge_sections[:4]:
+            plan = native_orthotic._plan_layer(section, bottom_shell=True)
+            outer_y = [
+                point[1]
+                for feature, pts, _w, _s in plan["walls"]
+                if feature == "outer"
+                for point in pts
+            ]
+            self.assertTrue(outer_y, f"Z {section['c']:.3f} printed nothing")
+            self.assertLessEqual(min(outer_y), BELT_Y + 0.02)
+        layers = _layer_extrusions(text)
+        printed = [(z, moves) for z, moves in layers if moves]
+        self.assertTrue(printed, "no extrusion")
+        first_z, first_moves = printed[0]
+        print(
+            f"belt_start Z={first_z:.3f} F={first_moves[0][3]} "
+            f"ymin={[round(min(m[1] for m in moves), 3) for _z, moves in printed[:4]]} "
+            f"time={elapsed:.3f}s holes={report['layers_with_holes']}",
+            flush=True,
+        )
+        self.assertAlmostEqual(first_z, plane_z(1), places=3)
+        self.assertEqual(first_moves[0][3], 600)
+        for z, moves in printed[:4]:
+            section = next(item for item in sections if abs(item["c"] - z) < 0.01)
+            material = unary_union(section["polys"])
+            self.assertLess(material.bounds[1], 0.02, f"Z {z:.3f} is not on the belt")
+            self.assertLessEqual(min(move[1] for move in moves), 0.12)
+        e_sum = sum(move[2] for move in first_moves)
+        length = sum(move[4] for move in first_moves)
+        e_per_mm = e_sum / length
+        print(f"belt_start E/mm={e_per_mm:.4f} path={length:.2f}", flush=True)
+        self.assertGreater(length, 1.0)
+        self.assertAlmostEqual(e_per_mm, 0.1724, delta=0.005)
+        notch_back = False
+        for z, moves in printed:
+            ys = [move[1] for move in moves]
+            if min(ys) <= 0.12 and any(0.95 < y < 1.15 for y in ys):
+                notch_back = True
+                break
+        self.assertTrue(notch_back, "letter notches were pulled down onto the belt")
+        self.assertGreater(report["layers_with_holes"], 0)
+        self.assertEqual(_infill_in_holes(text, sections), 0)
+        self.assertEqual(report["outside_segments"], 0)
+        self.assertLess(elapsed, 12.0)
+
+    def test_inner_wall_row_notch_is_not_an_island_hop(self):
+        """Production-class chord: both ends on the inner-wall row, across letter notches.
+
+        The ends sit on two letter counters, so the planner marks the chord as
+        an island hop and never walks it. The counters are engraved in one
+        foot, and the straight segment leaves that foot. Letters are frames,
+        not a name. The travel cache is warmed before the connect, the same
+        order a later travel on the layer sees. The chord is long enough to
+        retract.
+        """
+        from shapely.geometry import LineString, Point, box
+        from shapely.ops import unary_union
+
+        import native_orthotic
+        from native_validate import motion_defects
+
+        material = _inner_wall_notch_polygon()
+        # Layer 352 and layer 204, belt frame. Both ends are on counters.
+        chords = (
+            ((114.274, 1.27), (146.003, 1.27)),
+            ((119.741, 0.50), (144.916, 1.27)),
+        )
+        cache = native_orthotic._travel_cache(material, None)
+        native_orthotic._notch_zone(cache)
+        native_orthotic._notch_zone(cache)
+        foot = max(cache["components"], key=lambda poly: poly.area)
+        for start, end in chords:
+            straight = LineString([start, end])
+            raw = straight.difference(material)
+            raw_mm = 0.0 if raw.is_empty else float(raw.length)
+            self.assertGreater(raw_mm, 0.501, "chord no longer leaves the raw outline")
+            self.assertGreater(straight.length, native_orthotic.TRAVEL_LIMIT_MM)
+            self.assertLess(float(Point(start).distance(foot)), 0.55)
+            self.assertLess(float(Point(end).distance(foot)), 0.55)
+            self.assertIsNot(
+                native_orthotic._owner(cache, start),
+                native_orthotic._owner(cache, end),
+                "ends are no longer on two counters",
+            )
+            path, kind = native_orthotic._connect(start, end, cache, foot)
+            leaked = LineString(path).difference(material)
+            outside = 0.0 if leaked.is_empty else float(leaked.length)
+            print(
+                f"inner_wall ({start[0]:.3f},{start[1]:.2f})->({end[0]:.3f},{end[1]:.2f}) "
+                f"straight_out={raw_mm:.3f} kind={kind} n={len(path)} out={outside:.3f}",
+                flush=True,
+            )
+            self.assertGreater(len(path), 2, "same-foot notch chord was left as one segment")
+            self.assertLessEqual(outside, 0.501, f"walked chord left the outline by {outside:.3f} mm")
+            self.assertEqual(motion_defects(_one_move(path), [material], [None], island_hops=True)["outside"], 0)
+            straight_motion = motion_defects(_one_move([start, end]), [material], [None], island_hops=True)
+            self.assertGreater(straight_motion["outside"], 0)
+        hopped = unary_union([material, box(200, 2, 216, 12)])
+        hop_cache = native_orthotic._travel_cache(hopped, None)
+        native_orthotic._notch_zone(hop_cache)
+        hop, hop_kind = native_orthotic._connect((208.0, 7.0), (100.0, 40.0), hop_cache)
+        self.assertEqual(hop_kind, "island")
+        self.assertEqual(len(hop), 2, "a leader hop was walked")
+
+    def test_order_like_slice_fits_budget_and_notches_stay_inside(self):
+        """126k-triangle stand-in for a named order, both feet.
+
+        Quiet 4-vCPU measurement after the section and travel-cache work was
+        7.8 s (12.2 s before it). The bound is 12 s, the existing speed
+        regression. Launch accepts 17–18 s: the production fallback default
+        is 25 s (`VS_APEX_CORE_NATIVE_TIMEOUT_S`), not this assert.
+
+        Travel is checked against the outline grown by 0.05 mm. A segment
+        whose ends lie in two disjoint loops is an island hop and is allowed.
+        A leak that only touches an endpoint already outside the outline is
+        the offset-corner stub the 0.55 mm loop ownership allows; this mesh
+        has 30 of those, 3.49 mm, on both the old and new slicer. A chord
+        through a notch is not that stub. The shallow-notch test above is
+        the one that fails if the 0.15 mm cover comes back.
+        """
+        from meshio import read_stl
+
+        import native_orthotic
+
+        sample = read_stl(self.SAMPLE)
+        tris = _order_like_tris(sample)
+        self.assertGreater(len(tris), 120_000)
+        self.assertLess(len(tris), 140_000)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "order.stl"
+            _write_stl(src, tris)
+            text, report, elapsed = _slice_prepared(src)
+            from server.chains.apex_core import prepare_belt_stl
+
+            prepped, _meta = prepare_belt_stl(src)
+            sections = native_orthotic.sections_of(read_stl(prepped), 0.0)
+            mirrored = Path(td) / "order_right.stl"
+            _y_mirror_stl(src, mirrored)
+            text_r, report_r, elapsed_r = _slice_prepared(mirrored)
+            prepped_r, _meta_r = prepare_belt_stl(mirrored)
+            sections_r = native_orthotic.sections_of(read_stl(prepped_r), 0.0)
+        notches, millimetres, islands, extrude_leaks = _strict_travel_outside(text, sections)
+        notches_r, millimetres_r, islands_r, extrude_leaks_r = _strict_travel_outside(text_r, sections_r)
+        print(
+            f"order_like tris={len(tris)} L time={elapsed:.3f}s notches={notches} "
+            f"mm={millimetres:.3f} islands={islands} extrude={extrude_leaks} "
+            f"holes={report['layers_with_holes']} outside={report['outside_segments']} "
+            f"R time={elapsed_r:.3f}s notches={notches_r} mm={millimetres_r:.3f} "
+            f"islands={islands_r} foot={report_r['foot']}",
+            flush=True,
+        )
+        self.assertLess(elapsed, 12.0, "synthetic order slice missed the 12 s CI target")
+        self.assertLess(elapsed_r, 12.0, "mirrored order slice missed the 12 s CI target")
+        self.assertEqual(report["foot"], "LEFT")
+        self.assertEqual(report_r["foot"], "RIGHT")
+        self.assertEqual(report["outside_segments"], 0)
+        self.assertEqual(report_r["outside_segments"], 0)
+        self.assertGreater(report["layers_with_holes"], 0)
+        self.assertGreater(report_r["layers_with_holes"], 0)
+        self.assertEqual(notches, 0, f"left travel left the outline ({millimetres:.2f} mm)")
+        self.assertEqual(notches_r, 0, f"right travel left the outline ({millimetres_r:.2f} mm)")
+        self.assertEqual(extrude_leaks, 0)
+        self.assertEqual(extrude_leaks_r, 0)
+        self.assertGreater(islands, 0, "leader-to-insole hops were removed")
+        self.assertGreater(islands_r, 0, "leader-to-insole hops were removed")
+        self.assertIn("G1 E-1.5 F1800", text)
+        self.assertIn("G1 E-1.5 F1800", text_r)
+        outer_f, infill_f = _feature_feeds(text)
+        self.assertIn(2100, outer_f)
+        self.assertIn(3600, infill_f)
+
+
+def _subdivide(tris, levels: int):
+    """Midpoint split. Four levels turn the 24-triangle leader into 6,144."""
+    tris = [tuple(tuple(float(v) for v in point) for point in tri) for tri in tris]
+    for _level in range(levels):
+        nxt = []
+        for a, b, c in tris:
+            ab = tuple((a[i] + b[i]) / 2.0 for i in range(3))
+            bc = tuple((b[i] + c[i]) / 2.0 for i in range(3))
+            ca = tuple((c[i] + a[i]) / 2.0 for i in range(3))
+            nxt.extend(((a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)))
+        tris = nxt
+    return tris
+
+
+def _partial_outside(path, poly) -> int:
+    """Segments that are partly inside the outline and partly outside it."""
+    from shapely.geometry import LineString
+
+    clips = 0
+    for start, end in zip(path, path[1:]):
+        line = LineString([start, end])
+        if line.length < 1e-4:
+            continue
+        leaked = line.difference(poly.buffer(0.05))
+        if leaked.is_empty:
+            continue
+        length = float(leaked.length)
+        if length > 0.2 and length < 0.7 * line.length:
+            clips += 1
+    return clips
+
+
+def _stroke_boxes(x0, y0, x1, y1, thick, z0, z1):
+    """Four bars of an engraved letter frame. The counter is the sole left inside."""
+    return (
+        _box_tris(x0, y0, z0, x1, y0 + thick, z1)
+        + _box_tris(x0, y1 - thick, z0, x1, y1, z1)
+        + _box_tris(x0, y0, z0, x0 + thick, y1, z1)
+        + _box_tris(x1 - thick, y0, z0, x1, y1, z1)
+    )
+
+
+def _inner_wall_notch_polygon():
+    """Right-foot outline, letters ABCDEFG, notches 2 mm deep on the belt face.
+
+    The production inner-wall chord (114.274, 1.27)->(146.003, 1.27) and the
+    diagonal (119.741, 0.50)->(144.916, 1.27) each end on a letter counter,
+    0.18 mm from the foot. Middle slits are the other letters. No patient name.
+    """
+    from shapely.geometry import box
+    from shapely.ops import unary_union
+
+    sole = box(90, 0, 190, 80)
+    notches = [
+        box(114.274 - 0.18, -0.01, 117.2, 2.0),
+        box(119.741 - 0.18, -0.01, 122.6, 2.0),
+        box(125.2, -0.01, 125.7, 2.0),
+        box(129.2, -0.01, 129.7, 2.0),
+        box(133.2, -0.01, 133.7, 2.0),
+        box(137.2, -0.01, 137.7, 2.0),
+        box(144.916 - 0.18, -0.01, 146.003 + 0.18, 2.0),
+    ]
+    foot = sole.difference(unary_union(notches))
+    counters = [
+        box(114.274, 1.05, 116.9, 1.55),
+        box(119.741, 0.30, 122.3, 0.85),
+        box(144.916, 1.05, 146.003, 1.55),
+    ]
+    return unary_union([foot] + counters)
+
+
+def _one_move(path) -> str:
+    lines = [";LAYER_CHANGE", "G1 Z1.000 F12720"]
+    for x, y in path:
+        lines.append(f"G1 X{x:.3f} Y{y:.3f} F12720")
+    return "\n".join(lines)
+
+
+def _layer_extrusions(text):
+    """Per ;Z block, extruding moves as (x, y, e, f, dist_mm)."""
+    import math
+
+    layers = []
+    z = None
+    moves = []
+    px = py = None
+    for raw in text.splitlines():
+        if raw.startswith(";Z:"):
+            if z is not None:
+                layers.append((z, moves))
+            z = round(float(raw.split(":", 1)[1]), 3)
+            moves = []
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = {}
+        for word in code.split():
+            if word and word[0] in "XYZEF" and len(word) > 1:
+                try:
+                    words[word[0]] = float(word[1:])
+                except ValueError:
+                    continue
+        if "X" not in words and "Y" not in words:
+            continue
+        x = words.get("X", px)
+        y = words.get("Y", py)
+        if x is None or y is None:
+            continue
+        dist = 0.0 if px is None else math.hypot(x - px, y - py)
+        if z is not None and "E" in words and "X" in words and "Y" in words and dist > 1e-6:
+            moves.append((x, y, words["E"], words.get("F"), dist))
+        px, py = x, y
+    if z is not None:
+        layers.append((z, moves))
+    return layers
+
+
+def _belt_wedge_tris():
+    """30 mm across, on the belt. Plane 1 is Y 0-0.92, about 27 mm².
+
+    Same height as the fixture order's leader wedge. No name, no letter.
+    """
+    return _box_tris(0.0, 0.0, 0.2, 40.0, 30.0, 8.0)
+
+
+def _belt_face_letter_tris():
+    """Sole, heel, one-sided arch, separate leader, seven letters on the belt face.
+
+    Each letter is a frame (ABCDEFG, not a name). The counter is the sole left
+    inside the frame. The side stroke is 0.22 mm, thin enough that a 0.15 mm
+    cover hides it, and the frame is tall enough that the stroke loop survives
+    the 0.5 mm² section filter. Raw Y is chosen so a Y mirror lands the band
+    near machine X 110-146, at machine Y 0.30-2.60. Nothing here is a patient.
+    """
+    import math
+
+    sole = _subdivide(_box_tris(0.0, 0.0, 0.2, 120.0, 80.0, 6.4), 2)
+    heel = _box_tris(2.0, 2.0, 6.6, 24.0, 70.0, 12.0)
+    arch = _box_tris(40.0, 0.4, 6.5, 70.0, 12.0, 10.5)
+    leader = _box_tris(90.0, 86.0, 0.5, 112.0, 100.0, 5.2)
+    letters = []
+    raw_y = 20.0
+    stroke = 0.22
+    thick_z = stroke / math.sqrt(2)
+    z_lo = 0.30 / math.sqrt(2) + 0.2
+    z_hi = 2.60 / math.sqrt(2) + 0.2
+    for _letter in "ABCDEFG":
+        raw_y1 = raw_y + 4.2
+        letters.extend(_box_tris(26.0, raw_y, z_lo, 40.0, raw_y1, z_lo + thick_z))
+        letters.extend(_box_tris(26.0, raw_y, z_hi - thick_z, 40.0, raw_y1, z_hi))
+        letters.extend(_box_tris(26.0, raw_y, z_lo, 40.0, raw_y + stroke, z_hi))
+        letters.extend(_box_tris(26.0, raw_y1 - stroke, z_lo, 40.0, raw_y1, z_hi))
+        raw_y = raw_y1 + 1.15
+    return sole + heel + arch + leader + letters
+
+
+def _letter_layer(sections):
+    """A belt layer whose foot polygon has every letter hole and the counters."""
+    from shapely.ops import unary_union
+
+    found = None
+    for section in sections:
+        material = unary_union(section["polys"])
+        parts = list(material.geoms) if material.geom_type == "MultiPolygon" else [material]
+        if len(parts) < 8:
+            continue
+        foot = max(parts, key=lambda poly: poly.area)
+        if len(foot.interiors) >= 7:
+            found = section
+    if found is None:
+        raise AssertionError("belt-face letters did not section as holes with counters")
+    return found
+
+
+def _letter_band_box(sections):
+    """Machine bounds of the letter holes on the foot. (min_x, max_x, min_y, max_y)."""
+    from shapely.ops import unary_union
+
+    layer = _letter_layer(sections)
+    material = unary_union(layer["polys"])
+    parts = list(material.geoms) if material.geom_type == "MultiPolygon" else [material]
+    foot = max(parts, key=lambda poly: poly.area)
+    xs = [coord[0] for ring in foot.interiors for coord in ring.coords]
+    ys = [coord[1] for ring in foot.interiors for coord in ring.coords]
+    return min(xs), max(xs), min(ys), max(ys)
+
+
+def _name_band_tris():
+    """Sole, heel, one-sided arch, separate leader, three letter frames on one band.
+
+    The frames share a raw-X span so one belt layer cuts every letter. Nothing
+    here is a patient name or a scan.
+    """
+    sole = _subdivide(_box_tris(0.0, 0.0, 0.2, 120.0, 80.0, 6.4), 2)
+    heel = _box_tris(2.0, 2.0, 6.6, 24.0, 70.0, 12.0)
+    arch = _box_tris(40.0, 0.4, 6.5, 70.0, 12.0, 10.5)
+    leader = _box_tris(90.0, 86.0, 0.5, 112.0, 100.0, 5.2)
+    letters = []
+    for x0 in (48.0, 66.0, 84.0):
+        letters.extend(_stroke_boxes(x0, 28.0, x0 + 12.0, 52.0, 1.8, 0.8, 3.2))
+    return sole + heel + arch + leader + letters
+
+
+def _letter_notch_clips(text: str, sections) -> int:
+    """Travels that are mostly inside the outline and still cut a letter hole.
+
+    A hop that is the gap between two loops is almost entirely outside, and is
+    not counted. A 25 mm chord with 1 mm of it in a name notch is.
+    """
+    from collections import defaultdict
+
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+
+    z = None
+    pos = None
+    segs = defaultdict(list)
+    for raw in text.splitlines():
+        if raw.startswith(";Z:"):
+            z = round(float(raw.split(":", 1)[1]), 3)
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = {}
+        for part in code.split():
+            if len(part) > 1 and part[0] in "XYZE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    continue
+        if "X" not in words and "Y" not in words:
+            continue
+        if pos is None:
+            if "X" in words and "Y" in words:
+                pos = (words["X"], words["Y"])
+            continue
+        nxt = (words.get("X", pos[0]), words.get("Y", pos[1]))
+        if z is not None and not ("E" in words and words["E"] > 0):
+            segs[z].append((pos, nxt))
+        pos = nxt
+    by_z = {round(section["c"], 3): unary_union(section["polys"]) for section in sections}
+    clips = 0
+    for height, poly in by_z.items():
+        if poly is None or poly.is_empty:
+            continue
+        parts = list(poly.geoms) if poly.geom_type == "MultiPolygon" else [poly]
+        holes = []
+        for part in parts:
+            for ring in part.interiors:
+                holes.append(LineString(ring.coords).buffer(2.1))
+        if not holes:
+            continue
+        zone = unary_union(holes)
+        for start, end in segs.get(height, ()):
+            line = LineString([start, end])
+            if line.length < 1.0:
+                continue
+            leaked = line.difference(poly.buffer(0.05))
+            if leaked.is_empty:
+                continue
+            length = float(leaked.length)
+            if length <= 0.2 or length >= 0.7 * line.length:
+                continue
+            if leaked.intersection(zone).is_empty:
+                continue
+            clips += 1
+    return clips
+
+
+def _order_like_tris(sample_tris):
+    """Sample insole, overlapping OrthoCAD leader, engraved E. About 126k triangles."""
+    pts = sample_tris.reshape(-1, 3)
+    toe = float(pts[:, 0].max())
+    cx = float((pts[:, 0].min() + pts[:, 0].max()) / 2.0)
+    yc = -11.5
+    bridge = [(toe - 3, yc - 7.5), (toe, yc - 7.5), (toe, yc + 7.5), (toe - 3, yc + 7.5)]
+    block = [(toe - 1, yc - 10), (toe + 19, yc - 15), (toe + 19, yc + 15), (toe - 1, yc + 10)]
+    leader = _subdivide(_prism(bridge, 0.05, 10.0) + _prism(block, 0.05, 10.0), 4)
+    x = cx - 20.0
+    letter = [
+        (x, -6),
+        (x + 14, -6),
+        (x + 14, -2),
+        (x + 4, -2),
+        (x + 4, -1),
+        (x + 10, -1),
+        (x + 10, 3),
+        (x + 4, 3),
+        (x + 4, 4),
+        (x + 14, 4),
+        (x + 14, 8),
+        (x, 8),
+    ]
+    engraved = _subdivide(_prism(letter, 1.0, 3.2), 5)
+    foot = [tuple(tuple(float(v) for v in point) for point in tri) for tri in sample_tris]
+    return foot + leader + engraved
+
+
+def _strict_travel_outside(text: str, sections):
+    """Travel outside the outline by more than 0.05 mm, island hops aside.
+
+    An island hop has its ends in two disjoint loops, each end within 0.55 mm
+    of a different component. Those are the leader-to-insole travels. Returns
+    (notch_count, millimetres, island_hops, extrude_leaks).
+    """
+    from collections import defaultdict
+
+    from shapely.geometry import LineString, Point
+    from shapely.ops import unary_union
+
+    z = None
+    pos = None
+    segs = defaultdict(list)
+    extrude = defaultdict(list)
+    for raw in text.splitlines():
+        if raw.startswith(";Z:"):
+            z = round(float(raw.split(":", 1)[1]), 3)
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = {}
+        for part in code.split():
+            if len(part) > 1 and part[0] in "XYZE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    continue
+        if "X" not in words and "Y" not in words:
+            continue
+        if pos is None:
+            if "X" in words and "Y" in words:
+                pos = (words["X"], words["Y"])
+            continue
+        nxt = (words.get("X", pos[0]), words.get("Y", pos[1]))
+        if z is not None:
+            if "E" in words and words["E"] > 0:
+                extrude[z].append((pos, nxt))
+            else:
+                segs[z].append((pos, nxt))
+        pos = nxt
+    by_z = {round(section["c"], 3): unary_union(section["polys"]) for section in sections}
+    notches = 0
+    millimetres = 0.0
+    islands = 0
+    extrude_leaks = 0
+    for height, poly in by_z.items():
+        if poly is None or poly.is_empty:
+            continue
+        grown = poly.buffer(0.05)
+        parts = list(poly.geoms) if poly.geom_type == "MultiPolygon" else [poly]
+        covers = [part.buffer(0.55) for part in parts]
+
+        def owner(pt, covers=covers):
+            point = Point(pt)
+            for index, cover in enumerate(covers):
+                if cover.covers(point):
+                    return index
+            return None
+
+        for start, end in extrude.get(height, ()):
+            line = LineString([start, end])
+            if line.length < 1e-4 or grown.covers(line):
+                continue
+            leaked = line.difference(grown)
+            if not leaked.is_empty and float(leaked.length) > 0.05:
+                extrude_leaks += 1
+        for start, end in segs.get(height, ()):
+            line = LineString([start, end])
+            if line.length < 1e-4 or grown.covers(line):
+                continue
+            leaked = line.difference(grown)
+            if leaked.is_empty or float(leaked.length) <= 0.05:
+                continue
+            left = owner(start)
+            right = owner(end)
+            if left is not None and right is not None and left != right:
+                islands += 1
+                continue
+            start_out = float(Point(start).distance(poly)) > 0.02
+            end_out = float(Point(end).distance(poly)) > 0.02
+            kept = 0.0
+            for piece in _line_pieces(leaked):
+                if piece.length <= 0.05:
+                    continue
+                if start_out and float(piece.distance(Point(start))) <= 0.05:
+                    continue
+                if end_out and float(piece.distance(Point(end))) <= 0.05:
+                    continue
+                kept += float(piece.length)
+            if kept <= 0.05:
+                continue
+            notches += 1
+            millimetres += kept
+    return notches, millimetres, islands, extrude_leaks
+
+
+def _same_island_leaks(text: str, sections):
+    """Same-island travels that leave the outline, using the planner's owner.
+
+    A 0.55 mm cover swallows a 0.22 mm letter stroke, so the two ends of a
+    hop across that stroke look like one island. The planner's owner does
+    not: 0.2 mm cover, else the nearest loop within 0.55 mm. Those hops stay
+    straight. This counts only a chord whose ends the planner puts on one loop.
+    """
+    import native_orthotic
+    from collections import defaultdict
+
+    from shapely.geometry import LineString, Point
+    from shapely.ops import unary_union
+
+    z = None
+    pos = None
+    segs = defaultdict(list)
+    for raw in text.splitlines():
+        if raw.startswith(";Z:"):
+            z = round(float(raw.split(":", 1)[1]), 3)
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = {}
+        for part in code.split():
+            if len(part) > 1 and part[0] in "XYZE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    continue
+        if "X" not in words and "Y" not in words:
+            continue
+        if pos is None:
+            if "X" in words and "Y" in words:
+                pos = (words["X"], words["Y"])
+            continue
+        nxt = (words.get("X", pos[0]), words.get("Y", pos[1]))
+        if z is not None and not ("E" in words and words["E"] > 0):
+            segs[z].append((pos, nxt))
+        pos = nxt
+    by_z = {round(section["c"], 3): unary_union(section["polys"]) for section in sections}
+    count = 0
+    millimetres = 0.0
+    for height, poly in by_z.items():
+        if poly is None or poly.is_empty:
+            continue
+        grown = poly.buffer(0.05)
+        cache = native_orthotic._travel_cache(poly, None)
+        for start, end in segs.get(height, ()):
+            line = LineString([start, end])
+            if line.length < 1e-4 or grown.covers(line):
+                continue
+            if native_orthotic._same_island(cache, start, end) is None:
+                continue
+            leaked = line.difference(grown)
+            if leaked.is_empty:
+                continue
+            start_out = float(Point(start).distance(poly)) > 0.02
+            end_out = float(Point(end).distance(poly)) > 0.02
+            kept = 0.0
+            for piece in _line_pieces(leaked):
+                if piece.length <= 0.05:
+                    continue
+                if start_out and float(piece.distance(Point(start))) <= 0.05:
+                    continue
+                if end_out and float(piece.distance(Point(end))) <= 0.05:
+                    continue
+                kept += float(piece.length)
+            if kept <= 0.05:
+                continue
+            count += 1
+            millimetres += kept
+    return count, millimetres
+
+
+def _line_pieces(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "LineString":
+        return [geom]
+    if geom.geom_type == "MultiLineString":
+        return list(geom.geoms)
+    if geom.geom_type == "GeometryCollection":
+        pieces = []
+        for part in geom.geoms:
+            pieces.extend(_line_pieces(part))
+        return pieces
+    return []
+
+
+def _mesh_xml(object_id: int, tris) -> str:
+    verts = []
+    faces = []
+    for tri in tris:
+        base = len(verts)
+        for vert in tri:
+            verts.append(f'     <vertex x="{float(vert[0])}" y="{float(vert[1])}" z="{float(vert[2])}"/>')
+        faces.append(f'     <triangle v1="{base}" v2="{base + 1}" v3="{base + 2}"/>')
+    return (
+        f'  <object id="{object_id}" type="model">\n'
+        "   <mesh>\n    <vertices>\n"
+        + "\n".join(verts)
+        + "\n    </vertices>\n    <triangles>\n"
+        + "\n".join(faces)
+        + "\n    </triangles>\n   </mesh>\n  </object>"
+    )
+
+
+def _write_insole_regions_3mf(path: Path, main_tris, heel, fore) -> None:
+    import zipfile
+
+    bodies = [
+        _mesh_xml(1, main_tris),
+        _mesh_xml(2, _box_tris(*heel)),
+        _mesh_xml(3, _box_tris(*fore)),
+    ]
+    parts = [
+        '    <part id="1" subtype="normal_part">\n      <metadata key="name" value="insole"/>\n    </part>',
+        '    <part id="2" subtype="modifier_part">\n'
+        '      <metadata key="name" value="heel"/>\n'
+        '      <metadata key="sparse_infill_density" value="38%"/>\n'
+        '      <metadata key="sparse_infill_pattern" value="gyroid"/>\n'
+        "    </part>",
+        '    <part id="3" subtype="modifier_part">\n'
+        '      <metadata key="name" value="fore"/>\n'
+        '      <metadata key="sparse_infill_density" value="20%"/>\n'
+        '      <metadata key="sparse_infill_pattern" value="gyroid"/>\n'
+        "    </part>",
+    ]
+    components = [
+        '    <component p:path="/3D/Objects/slab.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>',
+        '    <component p:path="/3D/Objects/slab.model" objectid="2" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>',
+        '    <component p:path="/3D/Objects/slab.model" objectid="3" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>',
+    ]
+    sub = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xml:lang="en-US" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+        'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">\n'
+        " <resources>\n" + "\n".join(bodies) + "\n </resources>\n <build/>\n</model>\n"
+    )
+    root = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xml:lang="en-US" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+        'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" '
+        'requiredextensions="p">\n'
+        ' <metadata name="Application">OrcaSlicer-2.3.0</metadata>\n'
+        " <resources>\n  <object id=\"10\" type=\"model\">\n   <components>\n"
+        + "\n".join(components)
+        + "\n   </components>\n  </object>\n </resources>\n"
+        ' <build>\n  <item objectid="10" transform="1 0 0 0 1 0 0 0 1 0 0 0" printable="1"/>\n </build>\n</model>\n'
+    )
+    settings = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <object id="10">\n'
+        + "\n".join(parts)
+        + "\n  </object>\n</config>\n"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+        ' <Relationship Target="/3D/3dmodel.model" Id="rel-1" '
+        'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n'
+        "</Relationships>\n"
+    )
+    model_rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+        ' <Relationship Target="/3D/Objects/slab.model" Id="rel-1" '
+        'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n'
+        "</Relationships>\n"
+    )
+    types = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+        ' <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
+        ' <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n'
+        "</Types>\n"
+    )
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        zout.writestr("[Content_Types].xml", types)
+        zout.writestr("_rels/.rels", rels)
+        zout.writestr("3D/3dmodel.model", root)
+        zout.writestr("3D/_rels/3dmodel.model.rels", model_rels)
+        zout.writestr("3D/Objects/slab.model", sub)
+        zout.writestr("Metadata/model_settings.config", settings)
+
+
+if __name__ == "__main__":
+    unittest.main()

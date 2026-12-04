@@ -1,0 +1,449 @@
+"""Native-aware validation entry. This is not the production gate.
+
+`motion_defects` is the orthotic check the slice runs before it writes.
+It fails a move that leaves the layer outline, extruding or not, and an
+extruding lead-in that is not the wall path.
+
+
+It parses the candidate and runs the production rule functions. It does not
+set the slicer identity to OrcaSlicer. A production SLICER-SKIP is not a pass.
+R3 fails the same bare-Z belt advance on this file and on the approved V3
+ramp. That conflict is reported. It is not clearance and not a print authorization.
+"""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Point, Polygon
+from shapely.prepared import prep
+
+ENGINE = Path(__file__).resolve().parent
+REPO = ENGINE.parents[2]
+V3 = REPO / "experiments/native_slicer_handoff/references/approved_ramp_v3.gcode"
+
+
+def _gate():
+    spec = importlib.util.spec_from_file_location(
+        "belt_gcode_gate", REPO / "validation" / "belt_gcode_gate.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run_rules(gate, path: Path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    detected = gate.detect_slicer(text.splitlines())
+    validator = gate.GcodeValidator(str(path), text=text)
+    # Do not assign validator.slicer = "orcaslicer". The header is native.
+    validator.parse()
+    for name in (
+        "check_zmach",
+        "check_z_constancy",
+        "check_no_negative_z",
+        "check_no_z_only",
+        "check_z_per_layer",
+        "check_no_extrusion_z",
+        "check_y_hops",
+        "check_first_layer_y",
+        "check_z_step",
+        "check_z_monotonic",
+    ):
+        getattr(validator, name)()
+    return detected, validator.results
+
+
+def belt_start_defects(text: str, sections) -> dict:
+    """Fail a slice whose early belt-facing layers do not touch the belt.
+
+    A section touches the belt when its outline reaches machine Y 0.02. On
+    each of the first four planes that does, some extrusion has to reach
+    Y 0.2 or lower. When the first section faces the belt, the first
+    extrusion is on that layer, not the belt step after it.
+    """
+    layers = []
+    current_z = None
+    current_ys = []
+    for line in text.splitlines():
+        if line.startswith(";Z:"):
+            if current_z is not None:
+                layers.append((current_z, current_ys))
+            current_z = round(float(line.split(":", 1)[1]), 3)
+            current_ys = []
+            continue
+        if current_z is None:
+            continue
+        code = line.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = _words(code)
+        if "E" in words and "Y" in words:
+            current_ys.append(words["Y"])
+    if current_z is not None:
+        layers.append((current_z, current_ys))
+    by_z = {layer_z: ys for layer_z, ys in layers}
+
+    def on_belt(section) -> bool:
+        for poly in section.get("polys") or []:
+            if float(poly.bounds[1]) <= 0.02:
+                return True
+        return False
+
+    first_printed = next((layer_z for layer_z, ys in layers if ys), None)
+    problems = []
+    if sections and on_belt(sections[0]):
+        want = round(float(sections[0]["c"]), 3)
+        if first_printed is None or abs(first_printed - want) > 0.01 or not by_z.get(want):
+            problems.append(f"first_printed_z={first_printed} belt_step={want:.3f}")
+    for section in sections or []:
+        if int(section.get("index") or 0) > 4:
+            continue
+        if not on_belt(section):
+            continue
+        want = round(float(section["c"]), 3)
+        ys = by_z.get(want) or []
+        if not ys or min(ys) > 0.2:
+            shown = None if not ys else round(min(ys), 3)
+            problems.append(f"Z{want:.3f} min_y={shown}")
+    return {
+        "ok": not problems,
+        "detail": "belt_start " + (", ".join(problems) if problems else "ok"),
+    }
+
+
+def _words(code: str) -> dict:
+    out = {}
+    for word in code.split():
+        if word and word[0] in "XYZEF" and len(word) > 1:
+            try:
+                out[word[0]] = float(word[1:])
+            except ValueError:
+                continue
+    return out
+
+
+def _components(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom]
+    if geom.geom_type == "MultiPolygon":
+        return list(geom.geoms)
+    return []
+
+
+_HOP_CACHE: dict = {}
+
+
+def _layer_parts(raw):
+    """Buffered loops for one layer. Cleared at the start of each file check."""
+    key = id(raw)
+    cached = _HOP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    parts = []
+    for poly in _components(raw):
+        holes = []
+        for ring in poly.interiors:
+            hole = Polygon(ring)
+            if not hole.is_empty and hole.area > 0.2:
+                holes.append(hole)
+        # Half a bead. An offset corner and the next layer's outline sit a few
+        # tenths of a millimetre outside this layer's section.
+        parts.append((poly.buffer(0.55), holes))
+    packed = (parts, raw.buffer(0.6))
+    _HOP_CACHE[key] = packed
+    return packed
+
+
+def _island_hop(seg: LineString, raw) -> bool:
+    """Non-extruding hop between two loops that does not enter a hole."""
+    if raw is None or raw.is_empty or raw.geom_type != "MultiPolygon":
+        return False
+    parts, grown = _layer_parts(raw)
+    if len(parts) < 2:
+        return False
+    start = Point(seg.coords[0])
+    end = Point(seg.coords[-1])
+    home = dest = None
+    for cover, _holes in parts:
+        if home is None and cover.covers(start):
+            home = _holes
+        if dest is None and cover.covers(end):
+            dest = _holes
+    if home is None or dest is None or home is dest:
+        return False
+    # The gap itself: almost the whole segment is outside both loops. A longer
+    # chord that only nicks a letter still fails below, because most of that
+    # chord lies inside the outline.
+    raw_leaked = seg.difference(raw)
+    raw_len = 0.0 if raw_leaked.is_empty else float(raw_leaked.length)
+    if raw_len > 0.2 and raw_len >= 0.7 * seg.length:
+        return True
+    leaked = seg.difference(grown)
+    if leaked.is_empty:
+        return True
+    for _cover, holes in parts:
+        for hole in holes:
+            if hole.intersection(leaked).length > 0.15:
+                return False
+            # A chord that shaves a letter notch leaves the silhouette beside
+            # the hole. The gap between two real islands does not.
+            if float(leaked.distance(hole)) <= 2.1:
+                return False
+    return True
+
+
+# Same rim as the travel planner. A same-island chord that leaves the raw
+# outline by more than this is a letter notch, not an offset corner.
+RIM_OUTSIDE_MM = 0.501
+
+
+def _line_parts(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "LineString":
+        return [geom] if geom.length > 1e-6 else []
+    if geom.geom_type == "MultiLineString":
+        return [part for part in geom.geoms if part.length > 1e-6]
+    if geom.geom_type == "GeometryCollection":
+        parts = []
+        for part in geom.geoms:
+            parts.extend(_line_parts(part))
+        return parts
+    return []
+
+
+def _shares_loop(raw, start: Point, end: Point, tol=0.55) -> bool:
+    """Both ends lie within `tol` of one loop. A counter does not hide the foot."""
+    for poly in _components(raw):
+        if float(start.distance(poly)) <= tol and float(end.distance(poly)) <= tol:
+            return True
+    return False
+
+
+def _raw_same_island_notch(seg: LineString, raw) -> bool:
+    """Middle of a same-island travel leaves the raw outline by more than the rim.
+
+    `motion_defects` grows the outline by 0.6 mm, so a letter stroke the chord
+    crosses is inside that buffer and the slice used to pass. The gap between
+    two real islands is most of the segment and stays allowed.
+    """
+    # The six production chords are 15–32 mm. A 2 mm travel that clips an
+    # offset corner is the rim the 0.6 mm buffer already allows.
+    if raw is None or raw.is_empty or seg.length < 8.0:
+        return False
+    leaked = seg.difference(raw)
+    if leaked.is_empty:
+        return False
+    start = Point(seg.coords[0])
+    end = Point(seg.coords[-1])
+    start_out = float(start.distance(raw)) > 0.02
+    end_out = float(end.distance(raw)) > 0.02
+    kept = 0.0
+    for piece in _line_parts(leaked):
+        if piece.length <= 0.05:
+            continue
+        if start_out and float(piece.distance(start)) <= 0.05:
+            continue
+        if end_out and float(piece.distance(end)) <= 0.05:
+            continue
+        kept += float(piece.length)
+    if kept <= RIM_OUTSIDE_MM or kept >= 0.7 * seg.length:
+        return False
+    return _shares_loop(raw, start, end)
+
+
+def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False) -> dict:
+    """Check every XY move against that layer's outline.
+
+    `zones` and `toolpaths` line up with `;LAYER_CHANGE` blocks. A zone is
+    the layer material. A toolpath is the extrusion centerlines. An XY move
+    that leaves the outline by more than 0.6 mm is a defect whether or not
+    it extrudes. The first extruding move after a bare Z advance is a
+    lead-in, and it fails unless it already lies on the wall or infill path.
+    """
+    blocks = []
+    current = []
+    for line in text.splitlines():
+        if line.startswith(";LAYER_CHANGE"):
+            blocks.append(current)
+            current = []
+            continue
+        current.append(line)
+    blocks.append(current)
+    layers = blocks[1:]
+    outside = 0
+    outside_mm = 0.0
+    lead_ins = 0
+    lead_outside = 0
+    if len(layers) != len(zones):
+        return {
+            "outside": len(zones) + 1,
+            "outside_mm": 0.0,
+            "extruding_lead_ins": 0,
+            "lead_ins_outside": 0,
+            "detail": f"layer_blocks={len(layers)} zones={len(zones)}",
+        }
+    _HOP_CACHE.clear()
+    grown_zones = []
+    for zone in zones:
+        if zone is None or zone.is_empty:
+            grown_zones.append(None)
+        else:
+            grown_zones.append(zone.buffer(0.6))
+    pos = None
+    for layer_i, (lines, zone, paths) in enumerate(zip(layers, grown_zones, toolpaths)):
+        pending_z = False
+        raw_zone = zones[layer_i]
+        moves = []
+        for line in lines:
+            code = line.split(";", 1)[0].strip()
+            if not code.startswith("G0") and not code.startswith("G1"):
+                continue
+            words = _words(code)
+            has_xy = "X" in words or "Y" in words
+            if "Z" in words and not has_xy:
+                pending_z = True
+                continue
+            if not has_xy or pos is None and "X" in words and "Y" in words:
+                if "X" in words and "Y" in words:
+                    # First positioning move has no previous point to test.
+                    if pos is None:
+                        pos = (words["X"], words["Y"])
+                        pending_z = False
+                        continue
+                if not has_xy:
+                    continue
+            x = words.get("X", pos[0] if pos else None)
+            y = words.get("Y", pos[1] if pos else None)
+            if pos is None or x is None or y is None:
+                if x is not None and y is not None:
+                    pos = (x, y)
+                continue
+            nxt = (x, y)
+            moves.append((pos[0], pos[1], nxt[0], nxt[1], "E" in words, pending_z))
+            pos = nxt
+            pending_z = False
+        if not moves:
+            continue
+        coords = np.asarray(moves, dtype=np.float64)[:, :4].reshape(-1, 2, 2)
+        delta = coords[:, 1, :] - coords[:, 0, :]
+        lengths = np.hypot(delta[:, 0], delta[:, 1])
+        leaked = np.zeros(len(moves), dtype=np.float64)
+        long = np.flatnonzero(lengths >= 1e-4)
+        if len(long):
+            if zone is None:
+                leaked[long] = lengths[long]
+            else:
+                linestr = shapely.linestrings(coords[long])
+                covered = shapely.covers(zone, linestr)
+                miss = np.flatnonzero(~covered)
+                if len(miss):
+                    diff = shapely.difference(linestr[miss], zone)
+                    leaked[long[miss]] = shapely.length(diff)
+        for index in np.flatnonzero(leaked > 0.05):
+            extruding, was_z = moves[index][4], moves[index][5]
+            seg = LineString([(moves[index][0], moves[index][1]), (moves[index][2], moves[index][3])])
+            hop = island_hops and not extruding and _island_hop(seg, raw_zone)
+            # A counter-to-counter chord is exempt as a hop and is also inside
+            # the 0.6 mm buffer when the stroke is thin. It still leaves the
+            # raw outline through the foot's notches.
+            notch = (not extruding) and _raw_same_island_notch(seg, raw_zone)
+            if not hop or notch:
+                outside += 1
+                outside_mm += float(leaked[index]) if not hop else float(seg.difference(raw_zone).length)
+                if was_z and extruding:
+                    lead_outside += 1
+        # Long travels the 0.6 mm buffer covers. The raw outline still sees
+        # the letter stroke.
+        covered = np.flatnonzero((lengths > 2.0) & (leaked <= 0.05))
+        for index in covered:
+            if moves[index][4]:
+                continue
+            seg = LineString([(moves[index][0], moves[index][1]), (moves[index][2], moves[index][3])])
+            if not _raw_same_island_notch(seg, raw_zone):
+                continue
+            outside += 1
+            outside_mm += float(seg.difference(raw_zone).length)
+        if paths is not None and not paths.is_empty:
+            for index, move in enumerate(moves):
+                extruding, was_z = move[4], move[5]
+                if was_z and extruding and lengths[index] > 0.2:
+                    # Touching the path at one end is still a lead-in. The
+                    # middle of a real wall or infill segment lies on it.
+                    mid = (
+                        (move[0] + move[2]) * 0.5,
+                        (move[1] + move[3]) * 0.5,
+                    )
+                    gap = float(Point(mid).distance(paths))
+                    if gap > 0.35:
+                        lead_ins += 1
+        else:
+            for move, length in zip(moves, lengths):
+                extruding, was_z = move[4], move[5]
+                if was_z and extruding and length > 0.2:
+                    lead_ins += 1
+    return {
+        "outside": outside,
+        "outside_mm": outside_mm,
+        "extruding_lead_ins": lead_ins,
+        "lead_ins_outside": lead_outside,
+        "detail": (
+            f"segments_outside={outside} mm={outside_mm:.2f} "
+            f"extruding_lead_ins={lead_ins} lead_ins_outside={lead_outside}"
+        ),
+    }
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv:
+        print("usage: native_validate.py CANDIDATE.gcode", file=sys.stderr)
+        return 2
+    path = Path(argv[0])
+    if not path.is_file():
+        print(f"missing {path}", file=sys.stderr)
+        return 2
+    text = path.read_text(encoding="utf-8", errors="replace")
+    head = "\n".join(text.splitlines()[:12]).lower()
+    if "unauthorized for printer execution" not in head:
+        print("FAIL header does not say unauthorized for printer execution")
+        return 1
+    if "safe to print" in head or "authorized to print" in head:
+        print("FAIL header claims the file may be printed")
+        return 1
+    gate = _gate()
+    detected, results = _run_rules(gate, path)
+    print("NATIVE VALIDATION")
+    print("This entry is not Orca and it does not treat SLICER-SKIP as a pass.")
+    print(f"production detect_slicer: {detected}")
+    if detected != "orcaslicer":
+        print(
+            "The production CLI would return SLICER-SKIP on this header. "
+            "That skip is not a pass. The rules below were executed anyway."
+        )
+    fails = 0
+    for status, name, detail in results:
+        print(f"{status:4} {name} {detail}")
+        if status == "FAIL":
+            fails += 1
+    r3 = next((row for row in results if row[1] == "R3-NO-Z-ONLY"), None)
+    v3_detected, v3_results = _run_rules(gate, V3)
+    v3_r3 = next((row for row in v3_results if row[1] == "R3-NO-Z-ONLY"), None)
+    print("R3 CONFLICT (labeled comparison, not a pass, not clearance)")
+    print(f"candidate R3: {r3}")
+    print(f"V3 reference R3: {v3_r3} (detect_slicer={v3_detected})")
+    print(
+        "Both fail R3-NO-Z-ONLY on the printed bare G1 Z belt advance. "
+        "R3 was not edited and no X or Y word was added to the Z move."
+    )
+    print("NOT AUTHORIZED FOR PRINTER EXECUTION")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
