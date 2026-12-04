@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import unary_union
+from shapely.ops import nearest_points, unary_union
 from shapely.prepared import prep
 
 from constants import (
@@ -1013,6 +1013,91 @@ def _shorter_ring_arc(ring, start, end, tol=0.08):
     return forward if _length(forward) <= _length(backward) else backward
 
 
+def _bay_cores(cache, poly):
+    """Small concave bites of one loop. A letter scallop is one; the arch is not.
+
+    Cached per loop. The arch of a foot is tens of millimetres across, so a bay
+    larger than a letter is ignored and a clean leader hop is left straight.
+    """
+    if cache is None or poly is None or poly.is_empty:
+        return []
+    store = cache.setdefault("bay_cores", {})
+    key = id(poly)
+    cached = store.get(key)
+    if cached is not None:
+        return cached
+    cores = []
+    bay = poly.convex_hull.difference(poly)
+    parts = []
+    if bay.geom_type == "Polygon":
+        parts = [bay]
+    elif bay.geom_type == "MultiPolygon":
+        parts = list(bay.geoms)
+    elif bay.geom_type == "GeometryCollection":
+        parts = [geom for geom in bay.geoms if geom.geom_type == "Polygon"]
+    for part in parts:
+        if part.is_empty or part.area < 0.04 or part.area > 40.0:
+            continue
+        core = part.buffer(-0.015)
+        if not core.is_empty and core.area >= 0.01:
+            cores.append(core)
+    store[key] = cores
+    return cores
+
+
+def _cuts_bay(line, poly, cache) -> bool:
+    """True when the chord runs through a letter-sized scallop of this loop."""
+    if poly is None or line is None or line.is_empty or line.length < 0.2:
+        return False
+    for core in _bay_cores(cache, poly):
+        hit = line.intersection(core)
+        if not hit.is_empty and float(getattr(hit, "length", 0.0)) > 0.12:
+            return True
+    return False
+
+
+def _island_clips_letter(line, home, dest, cache) -> bool:
+    """A hop between two loops that cuts a hole or a letter scallop.
+
+    The open gap from the insole to a separate leader does neither, and stays
+    a straight hop. A chord that reaches the other loop by crossing a name
+    notch does not.
+    """
+    for poly in cache.get("components") or []:
+        if _crosses_hole(line, poly):
+            return True
+    if _leak_near_hole(_outside_piece(line, cache), cache):
+        return True
+    return _cuts_bay(line, home, cache) or _cuts_bay(line, dest, cache)
+
+
+def _facing_doors(home, dest):
+    """Closest points of the two loops. The segment between them is the gap."""
+    left, right = nearest_points(home, dest)
+    return (float(left.x), float(left.y)), (float(right.x), float(right.y))
+
+
+def _door_route(start, end, home, dest, cache):
+    """Inside each island to the facing edge, then the gap between those edges.
+
+    The walks stay in their own loops. The only outside piece is the gap, so a
+    name notch on the way across is not cut. None when either walk still leaks.
+    """
+    door_home, door_dest = _facing_doors(home, dest)
+    grown, _ready = _notch_zone(cache)
+    material = cache.get("material")
+    left = _route_segment(start, door_home, home, grown)
+    right = _route_segment(door_dest, end, dest, grown)
+    if left is None or right is None:
+        return None
+    if _notch_leak(left, material, grown) or _notch_leak(right, material, grown):
+        return None
+    path = _dedupe_path(list(left) + list(right))
+    if len(path) < 2:
+        return None
+    return path, "island"
+
+
 def _bridge_boundary(start, end, poly):
     """Shorter vertex chain on the ring that holds both points. The chain is the notch."""
     best = None
@@ -1204,8 +1289,10 @@ def _connect_raw(start, end, cache, outer_poly=None):
     Comb stays in the loop that holds both ends, holes included, so a name
     stroke is not crossed and a chord across a letter notch is not cut.
     A hop between two loops that do not touch (the insole and a separate
-    leader) is straight, and only when it does not enter a hole or shave a
-    notch. The 1.5 mm retract is the same hop the reference uses past 2 mm.
+    leader) is straight when the chord does not enter a hole or shave a
+    letter scallop. A chord that does is walked inside each loop to the
+    facing edge, and only the gap between those edges is hopped. The 1.5 mm
+    retract is the same hop the reference uses past 2 mm.
     """
     start = (float(start[0]), float(start[1]))
     end = (float(end[0]), float(end[1]))
@@ -1215,7 +1302,6 @@ def _connect_raw(start, end, cache, outer_poly=None):
     walls = None if cache is None else cache.get("walls")
     if _inside(line, cache) and not _blocked_by_wall(line, walls):
         return [start, end], "interior"
-    components = [] if cache is None else cache["components"]
     home = _owner(cache, start)
     dest = _owner(cache, end)
     if home is not None and home is dest:
@@ -1224,9 +1310,10 @@ def _connect_raw(start, end, cache, outer_poly=None):
             return combed
         return [start, end], "unrouted"
     if home is not None and dest is not None and home is not dest:
-        crosses = any(_crosses_hole(line, poly) for poly in components)
-        outside = _outside_piece(line, cache)
-        if crosses or _leak_near_hole(outside, cache):
+        if _island_clips_letter(line, home, dest, cache):
+            routed = _door_route(start, end, home, dest, cache)
+            if routed is not None:
+                return routed
             for target in (home, dest):
                 combed = _comb(start, end, target, cache)
                 if combed is not None:

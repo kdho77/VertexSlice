@@ -118,6 +118,13 @@ def _island_hop(seg: LineString, raw) -> bool:
             dest = _holes
     if home is None or dest is None or home is dest:
         return False
+    # The gap itself: almost the whole segment is outside both loops. A longer
+    # chord that only nicks a letter still fails below, because most of that
+    # chord lies inside the outline.
+    raw_leaked = seg.difference(raw)
+    raw_len = 0.0 if raw_leaked.is_empty else float(raw_leaked.length)
+    if raw_len > 0.2 and raw_len >= 0.7 * seg.length:
+        return True
     leaked = seg.difference(grown)
     if leaked.is_empty:
         return True

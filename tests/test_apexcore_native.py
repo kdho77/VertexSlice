@@ -1118,6 +1118,94 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertEqual(kind, "island")
         self.assertEqual(len(hop), 2)
 
+    def test_mirrored_name_band_travel_stays_inside(self):
+        """Right-foot name band. The 126k stand-in does not cut these chords.
+
+        A Y-mirrored foot with three engraved letter frames on one belt band,
+        plus a leader that does not touch the sole. No patient geometry. A
+        straight chord into a letter counter, and a straight hop that shaves
+        a scallop on the way to the leader, both leak. Routed, the only
+        outside piece is the gap between two loops, and that gap stays a hop.
+        """
+        from shapely.geometry import LineString, Polygon
+        from shapely.ops import unary_union
+
+        import native_orthotic
+
+        body = Polygon([(0, 0), (100, 0), (100, 40), (0, 40)], [[(30, 10), (70, 10), (70, 30), (30, 30)]])
+        counter = Polygon([(42, 16), (58, 16), (58, 24), (42, 24)])
+        both = unary_union([body, counter])
+        cache = native_orthotic._travel_cache(both, None)
+        start, end = (10.0, 20.0), (50.0, 20.0)
+        straight = LineString([start, end]).difference(both.buffer(0.05))
+        straight_mm = 0.0 if straight.is_empty else float(straight.length)
+        self.assertGreater(straight_mm, 1.0, "counter fixture no longer crosses the stroke")
+        path, kind = native_orthotic._connect(start, end, cache, both)
+        self.assertEqual(kind, "island")
+        self.assertGreater(len(path), 2, "counter chord was left straight")
+        self.assertEqual(_partial_outside(path, both), 0, "counter travel still clips the stroke")
+        leader = Polygon([(100, 30), (130, 30), (130, 42), (100, 42)])
+        notched = Polygon(
+            [(0, 0), (80, 0), (80, 40), (60, 40), (60, 38.4), (40, 38.4), (40, 40), (0, 40)]
+        )
+        shaved = unary_union([notched, leader])
+        shave_start, shave_end = (15.0, 39.2), (115.0, 39.2)
+        shave_straight = LineString([shave_start, shave_end]).difference(shaved.buffer(0.05))
+        self.assertGreater(float(shave_straight.length), 30.0, "notch hop fixture no longer clips")
+        shave_path, shave_kind = native_orthotic._connect(
+            shave_start, shave_end, native_orthotic._travel_cache(shaved, None), notched
+        )
+        self.assertEqual(shave_kind, "island")
+        self.assertEqual(_partial_outside(shave_path, shaved), 0, "leader hop still shaves the notch")
+        clean = unary_union([Polygon([(0, 0), (80, 0), (80, 40), (0, 40)]), leader])
+        hop, hop_kind = native_orthotic._connect(
+            (40.0, 20.0), (115.0, 36.0), native_orthotic._travel_cache(clean, None), clean
+        )
+        self.assertEqual(hop_kind, "island")
+        self.assertEqual(len(hop), 2, "a clean leader hop was rewritten")
+
+        from meshio import read_stl
+
+        from server.chains.apex_core import prepare_belt_stl
+
+        tris = _name_band_tris()
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "band.stl"
+            _write_stl(src, tris)
+            text, report, elapsed = _slice_prepared(src)
+            prepped, _meta = prepare_belt_stl(src)
+            sections = native_orthotic.sections_of(read_stl(prepped), 0.0)
+            mirrored = Path(td) / "band_right.stl"
+            _y_mirror_stl(src, mirrored)
+            text_r, report_r, elapsed_r = _slice_prepared(mirrored)
+            prepped_r, _meta_r = prepare_belt_stl(mirrored)
+            sections_r = native_orthotic.sections_of(read_stl(prepped_r), 0.0)
+        notches, millimetres, islands, extrude_leaks = _strict_travel_outside(text, sections)
+        notches_r, millimetres_r, islands_r, extrude_leaks_r = _strict_travel_outside(text_r, sections_r)
+        clips = _letter_notch_clips(text, sections)
+        clips_r = _letter_notch_clips(text_r, sections_r)
+        print(
+            f"name_band L time={elapsed:.3f}s notches={notches} mm={millimetres:.3f} "
+            f"islands={islands} clips={clips} extrude={extrude_leaks} foot={report['foot']} "
+            f"R time={elapsed_r:.3f}s notches={notches_r} mm={millimetres_r:.3f} "
+            f"islands={islands_r} clips={clips_r} foot={report_r['foot']}",
+            flush=True,
+        )
+        self.assertEqual(report["foot"], "LEFT")
+        self.assertEqual(report_r["foot"], "RIGHT")
+        self.assertGreater(report["layers_with_holes"], 0)
+        self.assertGreater(report_r["layers_with_holes"], 0)
+        self.assertEqual(notches, 0, f"left travel left the outline ({millimetres:.2f} mm)")
+        self.assertEqual(notches_r, 0, f"right travel left the outline ({millimetres_r:.2f} mm)")
+        self.assertEqual(clips, 0, "left travel clipped a letter on the way across")
+        self.assertEqual(clips_r, 0, "right travel clipped a letter on the way across")
+        self.assertEqual(extrude_leaks, 0)
+        self.assertEqual(extrude_leaks_r, 0)
+        self.assertGreater(islands, 0, "leader-to-insole hops were removed")
+        self.assertGreater(islands_r, 0, "leader-to-insole hops were removed")
+        self.assertLess(elapsed, 15.0)
+        self.assertLess(elapsed_r, 15.0)
+
     def test_order_like_slice_fits_budget_and_notches_stay_inside(self):
         """126k-triangle stand-in for a named order, both feet.
 
@@ -1198,6 +1286,117 @@ def _subdivide(tris, levels: int):
             nxt.extend(((a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)))
         tris = nxt
     return tris
+
+
+def _partial_outside(path, poly) -> int:
+    """Segments that are partly inside the outline and partly outside it."""
+    from shapely.geometry import LineString
+
+    clips = 0
+    for start, end in zip(path, path[1:]):
+        line = LineString([start, end])
+        if line.length < 1e-4:
+            continue
+        leaked = line.difference(poly.buffer(0.05))
+        if leaked.is_empty:
+            continue
+        length = float(leaked.length)
+        if length > 0.2 and length < 0.7 * line.length:
+            clips += 1
+    return clips
+
+
+def _stroke_boxes(x0, y0, x1, y1, thick, z0, z1):
+    """Four bars of an engraved letter frame. The counter is the sole left inside."""
+    return (
+        _box_tris(x0, y0, z0, x1, y0 + thick, z1)
+        + _box_tris(x0, y1 - thick, z0, x1, y1, z1)
+        + _box_tris(x0, y0, z0, x0 + thick, y1, z1)
+        + _box_tris(x1 - thick, y0, z0, x1, y1, z1)
+    )
+
+
+def _name_band_tris():
+    """Sole, heel, one-sided arch, separate leader, three letter frames on one band.
+
+    The frames share a raw-X span so one belt layer cuts every letter. Nothing
+    here is a patient name or a scan.
+    """
+    sole = _subdivide(_box_tris(0.0, 0.0, 0.2, 120.0, 80.0, 6.4), 2)
+    heel = _box_tris(2.0, 2.0, 6.6, 24.0, 70.0, 12.0)
+    arch = _box_tris(40.0, 0.4, 6.5, 70.0, 12.0, 10.5)
+    leader = _box_tris(90.0, 86.0, 0.5, 112.0, 100.0, 5.2)
+    letters = []
+    for x0 in (48.0, 66.0, 84.0):
+        letters.extend(_stroke_boxes(x0, 28.0, x0 + 12.0, 52.0, 1.8, 0.8, 3.2))
+    return sole + heel + arch + leader + letters
+
+
+def _letter_notch_clips(text: str, sections) -> int:
+    """Travels that are mostly inside the outline and still cut a letter hole.
+
+    A hop that is the gap between two loops is almost entirely outside, and is
+    not counted. A 25 mm chord with 1 mm of it in a name notch is.
+    """
+    from collections import defaultdict
+
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+
+    z = None
+    pos = None
+    segs = defaultdict(list)
+    for raw in text.splitlines():
+        if raw.startswith(";Z:"):
+            z = round(float(raw.split(":", 1)[1]), 3)
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = {}
+        for part in code.split():
+            if len(part) > 1 and part[0] in "XYZE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    continue
+        if "X" not in words and "Y" not in words:
+            continue
+        if pos is None:
+            if "X" in words and "Y" in words:
+                pos = (words["X"], words["Y"])
+            continue
+        nxt = (words.get("X", pos[0]), words.get("Y", pos[1]))
+        if z is not None and not ("E" in words and words["E"] > 0):
+            segs[z].append((pos, nxt))
+        pos = nxt
+    by_z = {round(section["c"], 3): unary_union(section["polys"]) for section in sections}
+    clips = 0
+    for height, poly in by_z.items():
+        if poly is None or poly.is_empty:
+            continue
+        parts = list(poly.geoms) if poly.geom_type == "MultiPolygon" else [poly]
+        holes = []
+        for part in parts:
+            for ring in part.interiors:
+                holes.append(LineString(ring.coords).buffer(2.1))
+        if not holes:
+            continue
+        zone = unary_union(holes)
+        for start, end in segs.get(height, ()):
+            line = LineString([start, end])
+            if line.length < 1.0:
+                continue
+            leaked = line.difference(poly.buffer(0.05))
+            if leaked.is_empty:
+                continue
+            length = float(leaked.length)
+            if length <= 0.2 or length >= 0.7 * line.length:
+                continue
+            if leaked.intersection(zone).is_empty:
+                continue
+            clips += 1
+    return clips
 
 
 def _order_like_tris(sample_tris):
