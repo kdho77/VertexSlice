@@ -146,10 +146,19 @@ async def _validated_slice(
         raise HTTPException(status_code=400, detail=f"Unknown profile_id: {profile_id}")
 
     model_bytes = await _read_upload(model)
+    explicit_infill = infill_density is not None and str(infill_density).strip() != ""
     try:
         overrides = parse_slice_overrides(wall_loops, infill_density, print_direction)
         overrides["print_direction"] = validate_print_direction(print_direction)
         overrides["sparse_infill_density"] = applied_infill_density(profile.profile_id, infill_density)
+        if material_spec.material_id == "apex_light":
+            from validation.apex_light import apex_light_production_overrides
+
+            overrides = apex_light_production_overrides(
+                profile.profile_id,
+                overrides,
+                explicit_infill=explicit_infill,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if "wall_loops" not in overrides and material_spec.default_wall_loops is not None:

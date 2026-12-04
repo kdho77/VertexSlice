@@ -63,9 +63,22 @@ else:
     PR._MATERIALS['apex_core']=spec
     prof=PR.get_profile('apex-v2-insole-medium',material='apex_core')
 DIR=os.environ.get('VS_DIR','toe_first')
-# Hardness is this one key. Unset keeps the locked medium 26% golden.
-_infill=os.environ.get('VS_SPARSE_INFILL_DENSITY') or '26'
+# Hardness density is this one key, written after VS_EXTRA_PO / VS_E_PO.
+# Unset on ApexLight keeps the locked medium recipe (20% thick gyroid).
+# ApexCore's unset fallback stays 26%.
+_medium_density, _medium_width = AL.APEX_LIGHT_HARDNESS_LADDER['apex-v2-insole-medium']
+if MAT=='apex_light':
+    _infill=os.environ.get('VS_SPARSE_INFILL_DENSITY') or _medium_density
+else:
+    _infill=os.environ.get('VS_SPARSE_INFILL_DENSITY') or '26'
 ov=parse_slice_overrides(None,_infill,DIR); ov['print_direction']=DIR; ov['wall_loops']=1 if os.environ.get('VS_DBASE')=='1' else int(os.environ.get('VS_WALLS') or 3)
+if MAT=='apex_light':
+    _width=os.environ.get('VS_SPARSE_INFILL_LINE_WIDTH')
+    if _width:
+        ov['sparse_infill_line_width']=_width
+    elif not os.environ.get('VS_SPARSE_INFILL_DENSITY'):
+        ov['sparse_infill_line_width']=_medium_width
+    ov['sparse_infill_pattern']='gyroid'
 td=Path(tempfile.mkdtemp())
 g,st=slice_stl(Path(os.environ['VS_STL']),prof,work_dir=td/'out',process_overrides=ov,belt_insole_place=True,print_direction=DIR)
 shutil.copy(g,out); print(json.dumps({k:st.get(k) for k in ['elapsed_s','belt_y_mach_offset_mm','initial_layer_print_height_mm','layer_height_mm','target_first_layer_y_mm']}))
