@@ -1,0 +1,11 @@
+{
+    "name": "apexlight-v2-thickgyroid-20-test",
+    "base_profile": "apex-v2-insole-medium",
+    "base_material": "apex_light",
+    "note": "Test-only. Do not load this as a production ApexLight profile. Applied on golden_env + h_curaE (Orca, pp_d, efix), then finalize_apex_light and fill_forefoot_hollow. Pattern stays gyroid. Density is 20% (production Medium is 26%). The extrusion knob is sparse_infill_line_width: 1.2188 mm vs production 1.0 mm, so measured sparse-infill E/mm is about 1.35x the length-weighted production wall E/mm (outer + inner + overhang) on orthocad_sample_top_insole. Infill flow ratio, speed, temps, walls, fan, retraction, first layer, and start/end code stay on the production ApexLight path. Set VS_SPARSE_INFILL_DENSITY from sparse_infill_density; h_curaE applies that after VS_EXTRA_PO.",
+    "process_overrides": {
+        "sparse_infill_pattern": "gyroid",
+        "sparse_infill_density": "20%",
+        "sparse_infill_line_width": "1.2188"
+    }
+}
