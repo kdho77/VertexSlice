@@ -1,0 +1,7 @@
+# Adds only the native ApexCore engine on top of the live server image (main 9a21cd78,
+# GHCR run 47408659020). No slicer recompile. Dockerfile.server carries the same COPY
+# so the next full build includes it too.
+FROM ghcr.io/kdho77/vertexslice-server@sha256:6ab62f576016878de3899a36cb34a42b6820e5157d459e6d4b9829e679cf28e0
+COPY experiments/native_slicer_handoff/engine /app/experiments/native_slicer_handoff/engine
+# Fail the build if the native ApexCore engine is missing or cannot import.
+RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); import native_orthotic, native_validate; from server.chains import apex_core"
