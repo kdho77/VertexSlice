@@ -15,6 +15,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import numpy as np
+import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.prepared import prep
 
@@ -162,20 +164,17 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False) ->
             "detail": f"layer_blocks={len(layers)} zones={len(zones)}",
         }
     _HOP_CACHE.clear()
-    prepared = []
-    buffered = []
+    grown_zones = []
     for zone in zones:
         if zone is None or zone.is_empty:
-            prepared.append(None)
-            buffered.append(None)
+            grown_zones.append(None)
         else:
-            grown = zone.buffer(0.6)
-            buffered.append(grown)
-            prepared.append(prep(grown))
+            grown_zones.append(zone.buffer(0.6))
     pos = None
-    for layer_i, (lines, ready, zone, paths) in enumerate(zip(layers, prepared, buffered, toolpaths)):
+    for layer_i, (lines, zone, paths) in enumerate(zip(layers, grown_zones, toolpaths)):
         pending_z = False
         raw_zone = zones[layer_i]
+        moves = []
         for line in lines:
             code = line.split(";", 1)[0].strip()
             if not code.startswith("G0") and not code.startswith("G1"):
@@ -201,30 +200,53 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False) ->
                     pos = (x, y)
                 continue
             nxt = (x, y)
-            seg = LineString([pos, nxt])
-            length = float(seg.length)
-            if length >= 1e-4:
-                leaked = 0.0
-                if ready is None or not ready.covers(seg):
-                    leaked = length if zone is None else float(seg.difference(zone).length)
-                if leaked > 0.05:
-                    extruding = "E" in words
-                    hop = island_hops and not extruding and _island_hop(seg, raw_zone)
-                    if not hop:
-                        outside += 1
-                        outside_mm += leaked
-                        if pending_z and extruding:
-                            lead_outside += 1
-                if pending_z and "E" in words and length > 0.2:
-                    # Touching the path at one end is still a lead-in. The
-                    # middle of a real wall or infill segment lies on it.
-                    mid = seg.interpolate(0.5, normalized=True)
-                    gap = None if paths is None or paths.is_empty else float(mid.distance(paths))
-                    on_path = gap is not None and gap <= 0.35
-                    if not on_path:
-                        lead_ins += 1
+            moves.append((pos[0], pos[1], nxt[0], nxt[1], "E" in words, pending_z))
             pos = nxt
             pending_z = False
+        if not moves:
+            continue
+        coords = np.asarray(moves, dtype=np.float64)[:, :4].reshape(-1, 2, 2)
+        delta = coords[:, 1, :] - coords[:, 0, :]
+        lengths = np.hypot(delta[:, 0], delta[:, 1])
+        leaked = np.zeros(len(moves), dtype=np.float64)
+        long = np.flatnonzero(lengths >= 1e-4)
+        if len(long):
+            if zone is None:
+                leaked[long] = lengths[long]
+            else:
+                linestr = shapely.linestrings(coords[long])
+                covered = shapely.covers(zone, linestr)
+                miss = np.flatnonzero(~covered)
+                if len(miss):
+                    diff = shapely.difference(linestr[miss], zone)
+                    leaked[long[miss]] = shapely.length(diff)
+        for index in np.flatnonzero(leaked > 0.05):
+            extruding, was_z = moves[index][4], moves[index][5]
+            seg = LineString([(moves[index][0], moves[index][1]), (moves[index][2], moves[index][3])])
+            hop = island_hops and not extruding and _island_hop(seg, raw_zone)
+            if not hop:
+                outside += 1
+                outside_mm += float(leaked[index])
+                if was_z and extruding:
+                    lead_outside += 1
+        if paths is not None and not paths.is_empty:
+            for index, move in enumerate(moves):
+                extruding, was_z = move[4], move[5]
+                if was_z and extruding and lengths[index] > 0.2:
+                    # Touching the path at one end is still a lead-in. The
+                    # middle of a real wall or infill segment lies on it.
+                    mid = (
+                        (move[0] + move[2]) * 0.5,
+                        (move[1] + move[3]) * 0.5,
+                    )
+                    gap = float(Point(mid).distance(paths))
+                    if gap > 0.35:
+                        lead_ins += 1
+        else:
+            for move, length in zip(moves, lengths):
+                extruding, was_z = move[4], move[5]
+                if was_z and extruding and length > 0.2:
+                    lead_ins += 1
     return {
         "outside": outside,
         "outside_mm": outside_mm,

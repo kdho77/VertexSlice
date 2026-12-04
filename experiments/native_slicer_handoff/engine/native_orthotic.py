@@ -95,30 +95,65 @@ def scale_for_percent(percent: int) -> float:
 
 
 def _segments(tris: np.ndarray, c: float, eps: float = 1e-7):
+    """One chord per triangle. Same points, in the same triangle order, as the edge walk."""
     if len(tris) == 0:
         return []
-    f = tris[:, :, 1] + tris[:, :, 2] - c
-    p0 = tris
+    f0 = tris[:, :, 1] + tris[:, :, 2] - c
     p1 = np.roll(tris, -1, axis=1)
-    f0 = f
-    f1 = np.roll(f, -1, axis=1)
+    f1 = np.roll(f0, -1, axis=1)
     both = (np.abs(f0) <= eps) & (np.abs(f1) <= eps)
     cross = ((f0 * f1 < 0) | (np.abs(f0) <= eps) | (np.abs(f1) <= eps)) & ~both
     denom = f0 - f1
     t = np.divide(f0, denom, out=np.zeros_like(f0), where=np.abs(denom) > 1e-15)
     np.clip(t, 0.0, 1.0, out=t)
-    hit = p0 + t[:, :, None] * (p1 - p0)
-    segments = []
-    for i in range(len(tris)):
-        pts = hit[i, cross[i]]
+    hit = tris + t[:, :, None] * (p1 - tris)
+    counts = np.count_nonzero(cross, axis=1)
+    idx = np.flatnonzero(counts >= 2)
+    if len(idx) == 0:
+        return []
+    edge = np.arange(3, dtype=np.int16)
+    big = np.int16(3)
+    first = np.min(np.where(cross, edge, big), axis=1)
+    cross2 = cross.copy()
+    rows = np.flatnonzero(first < 3)
+    cross2[rows, first[rows]] = False
+    second = np.min(np.where(cross2, edge, big), axis=1)
+    two = (counts == 2) & (second < 3)
+    tri2 = np.flatnonzero(two)
+    pa = hit[tri2, first[tri2]]
+    pb = hit[tri2, second[tri2]]
+    delta = pa - pb
+    far = np.einsum("ij,ij->i", delta, delta) > 1e-12
+    two_ids = tri2[far]
+    pa = pa[far]
+    pb = pb[far]
+    slot = np.full(len(tris), -1, dtype=np.int32)
+    if len(two_ids):
+        slot[two_ids] = np.arange(len(two_ids), dtype=np.int32)
+    triple_segs = {}
+    for tri in np.flatnonzero(counts >= 3).tolist():
+        pts = hit[tri, cross[tri]]
         if len(pts) < 2:
             continue
-        kept = [pts[0]]
-        for p in pts[1:]:
-            if min(np.linalg.norm(p - q) for q in kept) > 1e-6:
-                kept.append(p)
-        if len(kept) >= 2:
-            segments.append((kept[0], kept[1]))
+        kept0 = pts[0]
+        kept1 = None
+        for point in pts[1:]:
+            if kept1 is not None:
+                break
+            diff = point - kept0
+            if float(diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]) > 1e-12:
+                kept1 = point
+        if kept1 is not None:
+            triple_segs[tri] = (kept0, kept1)
+    segments = []
+    for tri in idx.tolist():
+        chosen = slot[tri]
+        if chosen >= 0:
+            segments.append((pa[chosen], pb[chosen]))
+        else:
+            seg = triple_segs.get(tri)
+            if seg is not None:
+                segments.append(seg)
     return segments
 
 
@@ -126,37 +161,48 @@ def _stitch(segments, tol=1e-5):
     """Closed loops. Open chains are returned separately and not extruded."""
     if not segments:
         return [], []
-    unused = set(range(len(segments)))
+    count = len(segments)
+    packed = np.empty((count, 2, 3), dtype=np.float64)
+    for index, (start, end) in enumerate(segments):
+        packed[index, 0] = start
+        packed[index, 1] = end
+    rounded = np.round(packed / tol).astype(np.int64).reshape(-1, 3)
+    xs = rounded[:, 0].tolist()
+    ys = rounded[:, 1].tolist()
+    zs = rounded[:, 2].tolist()
+    endkey = [(xs[i], ys[i], zs[i]) for i in range(count * 2)]
+    unused = set(range(count))
     ends = {}
-    for i, (a, b) in enumerate(segments):
-        ends.setdefault(_key(a, tol), []).append(i)
-        ends.setdefault(_key(b, tol), []).append(i)
+    for index in range(count):
+        ends.setdefault(endkey[2 * index], []).append(index)
+        ends.setdefault(endkey[2 * index + 1], []).append(index)
 
-    def other(i, key):
-        a, b = segments[i]
-        if _key(a, tol) == key:
-            return b, _key(b, tol)
-        return a, _key(a, tol)
+    def other(index, key):
+        if endkey[2 * index] == key:
+            return packed[index, 1], endkey[2 * index + 1]
+        return packed[index, 0], endkey[2 * index]
 
     loops = []
     opens = []
     while unused:
         start = min(unused)
-        a, b = segments[start]
         unused.remove(start)
-        loop = [a, b]
-        start_key = _key(a, tol)
-        cur = _key(b, tol)
+        loop = [packed[start, 0], packed[start, 1]]
+        start_key = endkey[2 * start]
+        cur = endkey[2 * start + 1]
         guard = 0
-        while cur != start_key and guard < len(segments) + 2:
+        while cur != start_key and guard < count + 2:
             guard += 1
-            cands = [i for i in ends.get(cur, []) if i in unused]
-            if not cands:
+            nxt = None
+            for cand in ends.get(cur, ()):
+                if cand in unused:
+                    nxt = cand
+                    break
+            if nxt is None:
                 break
-            nxt = cands[0]
             unused.remove(nxt)
-            p, cur = other(nxt, cur)
-            loop.append(p)
+            point, cur = other(nxt, cur)
+            loop.append(point)
         if cur == start_key and len(loop) >= 4:
             loops.append(loop[:-1])
         else:
@@ -222,34 +268,37 @@ def _poly_parts(geom):
 
 
 def _shells(tris: np.ndarray, tol: float = 1e-4):
-    """Triangle groups that share vertices. Each group is one closed shell."""
+    """Triangle groups that share vertices. Each group is one closed shell.
+
+    The root of a component is the same triangle the sequential union-find
+    kept: a later triangle is linked onto the earlier one that already owned
+    the vertex. Group order follows the first time each root is seen.
+    """
     count = len(tris)
-    parent = list(range(count))
+    if count == 0:
+        return []
+    parent = np.arange(count, dtype=np.int32)
 
     def find(index):
         while parent[index] != index:
             parent[index] = parent[parent[index]]
-            index = parent[index]
+            index = int(parent[index])
         return index
 
-    def unite(left, right):
-        left, right = find(left), find(right)
-        if left != right:
-            parent[right] = left
-
+    quantized = np.round(tris.reshape(-1, 3) / tol).astype(np.int64)
+    xs = quantized[:, 0].tolist()
+    ys = quantized[:, 1].tolist()
+    zs = quantized[:, 2].tolist()
     buckets = {}
-    for index in range(count):
-        for vert in tris[index]:
-            key = (
-                int(round(float(vert[0]) / tol)),
-                int(round(float(vert[1]) / tol)),
-                int(round(float(vert[2]) / tol)),
-            )
-            hit = buckets.get(key)
-            if hit is None:
-                buckets[key] = index
-            else:
-                unite(hit, index)
+    for flat, index in enumerate(np.repeat(np.arange(count, dtype=np.int32), 3).tolist()):
+        key = (xs[flat], ys[flat], zs[flat])
+        hit = buckets.get(key)
+        if hit is None:
+            buckets[key] = index
+        else:
+            left, right = find(hit), find(index)
+            if left != right:
+                parent[right] = left
     groups = {}
     for index in range(count):
         groups.setdefault(find(index), []).append(index)
@@ -701,7 +750,27 @@ def _travel_cache(material, walls=None):
         "components": components,
         "covers": [(poly, poly.buffer(0.2)) for poly in components],
         "walls": walls,
+        "notch_grown": None,
+        "notch_ready": None,
     }
+
+
+def _notch_zone(cache):
+    """Outline grown by 0.02 mm. A name-letter scallop is outside this; a roundoff is not."""
+    if cache is None:
+        return None, None
+    ready = cache.get("notch_ready")
+    if ready is not None or cache.get("notch_grown") is not None:
+        return cache.get("notch_grown"), ready
+    material = cache.get("material")
+    if material is None or material.is_empty:
+        cache["notch_grown"] = None
+        cache["notch_ready"] = None
+        return None, None
+    grown = material.buffer(0.02)
+    cache["notch_grown"] = grown
+    cache["notch_ready"] = prep(grown)
+    return grown, cache["notch_ready"]
 
 
 def _inside(line: LineString, cache) -> bool:
@@ -746,13 +815,24 @@ def _crosses_hole(line: LineString, poly: Polygon) -> bool:
 
 
 def _wall_lines(plan):
+    if plan.get("_walls_ready"):
+        return plan.get("_walls")
     lines = []
     for _feature, pts, _w, _s in plan.get("walls") or []:
         if len(pts) >= 2:
             lines.append(LineString(pts))
-    if not lines:
-        return None
-    return unary_union(lines)
+    plan["_walls"] = unary_union(lines) if lines else None
+    plan["_walls_ready"] = True
+    return plan["_walls"]
+
+
+def _plan_cache(plan):
+    """One travel cache per layer. The seam move and the layer entry were rebuilding it."""
+    cached = plan.get("_travel")
+    if cached is None:
+        cached = _travel_cache(plan.get("material"), _wall_lines(plan))
+        plan["_travel"] = cached
+    return cached
 
 
 def _blocked_by_wall(line: LineString, walls) -> bool:
@@ -834,11 +914,273 @@ def _stays_inside(path, cache) -> bool:
     return _outside_piece(line, cache) is None
 
 
+def _line_parts(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "LineString":
+        return [geom] if geom.length > 1e-6 else []
+    if geom.geom_type == "MultiLineString":
+        return [part for part in geom.geoms if part.length > 1e-6]
+    if geom.geom_type == "GeometryCollection":
+        parts = []
+        for part in geom.geoms:
+            parts.extend(_line_parts(part))
+        return parts
+    return []
+
+
+def _material_rings(poly):
+    if poly is None or poly.is_empty:
+        return []
+    if poly.geom_type == "Polygon":
+        return [poly.exterior, *list(poly.interiors)]
+    if poly.geom_type == "MultiPolygon":
+        rings = []
+        for part in poly.geoms:
+            rings.append(part.exterior)
+            rings.extend(part.interiors)
+        return rings
+    return []
+
+
+def _dedupe_path(path):
+    cleaned = [(float(path[0][0]), float(path[0][1]))]
+    for point in path[1:]:
+        x, y = float(point[0]), float(point[1])
+        if math.hypot(x - cleaned[-1][0], y - cleaned[-1][1]) > 1e-4:
+            cleaned.append((x, y))
+    return cleaned
+
+
+def _locate_on_ring(ring, point):
+    coords = [(float(x), float(y)) for x, y in ring.coords]
+    if len(coords) >= 2 and math.hypot(coords[0][0] - coords[-1][0], coords[0][1] - coords[-1][1]) < 1e-9:
+        coords = coords[:-1]
+    count = len(coords)
+    if count < 2:
+        return None
+    best = None
+    px, py = float(point[0]), float(point[1])
+    for index in range(count):
+        ax, ay = coords[index]
+        bx, by = coords[(index + 1) % count]
+        dx, dy = bx - ax, by - ay
+        length2 = dx * dx + dy * dy
+        if length2 < 1e-18:
+            hit = (ax, ay)
+            dist = math.hypot(px - ax, py - ay)
+            param = 0.0
+        else:
+            param = ((px - ax) * dx + (py - ay) * dy) / length2
+            if param < 0.0:
+                param = 0.0
+            elif param > 1.0:
+                param = 1.0
+            hit = (ax + param * dx, ay + param * dy)
+            dist = math.hypot(px - hit[0], py - hit[1])
+        if best is None or dist < best[0]:
+            best = (dist, index, param, hit, coords)
+    return best
+
+
+def _walk_ring(coords, ia, pa, ib, pb, step):
+    """Vertices from `pa` to `pb`. `step` is +1 along the ring or -1 against it."""
+    count = len(coords)
+    path = [pa]
+    index = ia
+    for _ in range(count + 1):
+        if index == ib:
+            path.append(pb)
+            return path
+        if step > 0:
+            path.append(coords[(index + 1) % count])
+            index = (index + 1) % count
+        else:
+            path.append(coords[index])
+            index = (index - 1) % count
+    path.append(pb)
+    return path
+
+
+def _shorter_ring_arc(ring, start, end, tol=0.08):
+    left = _locate_on_ring(ring, start)
+    right = _locate_on_ring(ring, end)
+    if left is None or right is None or left[0] > tol or right[0] > tol:
+        return None
+    coords = left[4]
+    forward = _walk_ring(coords, left[1], left[3], right[1], right[3], 1)
+    backward = _walk_ring(coords, left[1], left[3], right[1], right[3], -1)
+    return forward if _length(forward) <= _length(backward) else backward
+
+
+def _bridge_boundary(start, end, poly):
+    """Shorter vertex chain on the ring that holds both points. The chain is the notch."""
+    best = None
+    best_len = None
+    for ring in _material_rings(poly):
+        arc = _shorter_ring_arc(ring, start, end)
+        if arc is None:
+            continue
+        length = _length(arc)
+        if best_len is None or length < best_len:
+            best = arc
+            best_len = length
+    return best
+
+
+def _snap_boundary(point, poly):
+    place = Point(float(point[0]), float(point[1]))
+    if poly.covers(place):
+        return (float(point[0]), float(point[1])), False
+    boundary = poly.boundary
+    hit = boundary.interpolate(boundary.project(place))
+    return (float(hit.x), float(hit.y)), True
+
+
+def _route_segment(start, end, poly, grown):
+    """Straight where the segment is inside; walk the outline around each concave notch."""
+    if poly is None or poly.is_empty:
+        return None
+    line = LineString([start, end])
+    if grown is not None and grown.covers(line):
+        return [start, end]
+    snapped_start, start_out = _snap_boundary(start, poly)
+    snapped_end, end_out = _snap_boundary(end, poly)
+    if start_out and math.hypot(snapped_start[0] - start[0], snapped_start[1] - start[1]) > 0.6:
+        return None
+    if end_out and math.hypot(snapped_end[0] - end[0], snapped_end[1] - end[1]) > 0.6:
+        return None
+    inner = LineString([snapped_start, snapped_end])
+    if grown is not None and grown.covers(inner):
+        path = [start, snapped_start, snapped_end, end]
+        return _dedupe_path(path)
+    pieces = _line_parts(poly.intersection(inner))
+    path = [start]
+    if start_out:
+        path.append(snapped_start)
+    cursor = snapped_start
+    if not pieces:
+        bridge = _bridge_boundary(snapped_start, snapped_end, poly)
+        if bridge is None:
+            return None
+        path.extend(bridge)
+        path.append(end)
+        return _dedupe_path(path)
+    pieces.sort(key=lambda geom: inner.project(Point(geom.coords[0])))
+    for piece in pieces:
+        enter = (float(piece.coords[0][0]), float(piece.coords[0][1]))
+        leave = (float(piece.coords[-1][0]), float(piece.coords[-1][1]))
+        if math.hypot(cursor[0] - enter[0], cursor[1] - enter[1]) > 1e-4:
+            gap = LineString([cursor, enter])
+            if grown is not None and grown.covers(gap):
+                path.append(enter)
+            else:
+                bridge = _bridge_boundary(cursor, enter, poly)
+                if bridge is None:
+                    return None
+                path.extend(bridge[1:])
+        path.extend((float(pt[0]), float(pt[1])) for pt in list(piece.coords)[1:])
+        cursor = leave
+    if math.hypot(cursor[0] - snapped_end[0], cursor[1] - snapped_end[1]) > 1e-4:
+        gap = LineString([cursor, snapped_end])
+        if grown is not None and grown.covers(gap):
+            path.append(snapped_end)
+        else:
+            bridge = _bridge_boundary(cursor, snapped_end, poly)
+            if bridge is None:
+                return None
+            path.extend(bridge[1:])
+    path.append(end)
+    return _dedupe_path(path)
+
+
+def _notch_leak(path, material, grown):
+    """Outside pieces that are not the stub onto an endpoint already off the outline."""
+    if not path or len(path) < 2:
+        return False
+    line = LineString(path)
+    if grown is not None and grown.covers(line):
+        return False
+    leaked = line.difference(grown if grown is not None else material)
+    start = Point(path[0])
+    end = Point(path[-1])
+    start_out = float(start.distance(material)) > 0.02
+    end_out = float(end.distance(material)) > 0.02
+    for piece in _line_parts(leaked):
+        if piece.length <= 0.05:
+            continue
+        if start_out and float(piece.distance(start)) <= 0.05:
+            continue
+        if end_out and float(piece.distance(end)) <= 0.05:
+            continue
+        return True
+    return False
+
+
+def _seal_notches(path, cache):
+    """Replace a chord across a concave notch with the outline around that notch.
+
+    An island hop is not sealed. A point that sits a few tenths outside because
+    the wall offset corner does is left as a stub; only a leak in the middle moves.
+    """
+    material = None if cache is None else cache.get("material")
+    if material is None or material.is_empty or not path or len(path) < 2:
+        return None
+    grown, ready = _notch_zone(cache)
+    line = LineString(path)
+    if ready is not None and ready.covers(line):
+        return None
+    if not _notch_leak(path, material, grown):
+        return None
+    sealed = [path[0]]
+    changed = False
+    for start, end in zip(path, path[1:]):
+        segment = LineString([start, end])
+        if ready is not None and ready.covers(segment):
+            sealed.append(end)
+            continue
+        if not _notch_leak([start, end], material, grown):
+            sealed.append(end)
+            continue
+        routed = _route_segment(start, end, material, grown)
+        if routed is None or _notch_leak(routed, material, grown):
+            return None
+        changed = True
+        sealed.extend(routed[1:])
+    if not changed:
+        return None
+    return _dedupe_path(sealed)
+
+
+def _finish_travel(path, kind, cache):
+    if kind in ("island", "same") or not path:
+        return path, kind
+    sealed = _seal_notches(path, cache)
+    if sealed is None:
+        return path, kind
+    if kind == "unrouted":
+        kind = "notch"
+    return sealed, kind
+
+
 def _comb(start, end, poly, cache):
     """A path that stays inside one loop, or None when every candidate leaks."""
     from comb_travel import _LayerGeom, heel_route, plan_travel, route_in_polygon
 
-    geom = _LayerGeom(poly, None)
+    grown, _ready = _notch_zone(cache)
+    # A notch-free route is the straight chord when that chord stays in the
+    # outline, and the outline walk when it does not. The heavy inset search
+    # is only for a route that still leaves the part.
+    if poly is not None and grown is not None:
+        routed = _route_segment(start, end, poly, grown)
+        if routed is not None and not _notch_leak(routed, cache.get("material"), grown):
+            return routed, "comb"
+    geoms = None if cache is None else cache.setdefault("geoms", {})
+    geom = None if geoms is None else geoms.get(id(poly))
+    if geom is None:
+        geom = _LayerGeom(poly, None)
+        if geoms is not None:
+            geoms[id(poly)] = geom
     path, _kind = plan_travel(start, end, geom, False, False)
     if path is not None and _stays_inside(path, cache):
         return path, _kind
@@ -852,6 +1194,11 @@ def _comb(start, end, poly, cache):
 
 
 def _connect(start, end, cache, outer_poly=None):
+    path, kind = _connect_raw(start, end, cache, outer_poly)
+    return _finish_travel(path, kind, cache)
+
+
+def _connect_raw(start, end, cache, outer_poly=None):
     """Straight move inside one loop, else comb that loop, else a retracted hop.
 
     Comb stays in the loop that holds both ends, holes included, so a name
@@ -914,8 +1261,7 @@ def _emit_paths(section, plan):
     outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else material
     if outer.geom_type != "Polygon":
         outer = max(_rings(outer), key=lambda g: g.area)
-    walls = _wall_lines(plan)
-    cache = _travel_cache(material, walls)
+    cache = _plan_cache(plan)
     moves = []
     cursor = None
     for feature, pts, width, speed in items:
@@ -1231,7 +1577,7 @@ def _layer_entry(prev, moves, plan):
             break
     if dest is None:
         return None
-    cache = _travel_cache(plan["material"], _wall_lines(plan))
+    cache = _plan_cache(plan)
     if math.hypot(dest[0] - prev[0], dest[1] - prev[1]) < 1e-3:
         return None
     material = plan["material"]
@@ -1374,7 +1720,7 @@ def build_gcode(
         # Finish on this layer's seam. The next belt advance then starts on the
         # bottom face, which is where the printed reference advances the belt.
         end = _end_point(moves)
-        cache = _travel_cache(plan["material"], _wall_lines(plan))
+        cache = _plan_cache(plan)
         seam = _seam_point(plan, end, cache)
         if seam is not None and end is not None and math.hypot(seam[0] - end[0], seam[1] - end[1]) > 0.05:
             outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else plan["material"]

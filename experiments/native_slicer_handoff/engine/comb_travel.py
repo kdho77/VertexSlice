@@ -371,6 +371,13 @@ class _LayerGeom:
         if outer is not None:
             self.part = outer.buffer(BEAD_MM, join_style=1, quad_segs=2)
             self.part_prep = prep(self.part)
+        self._loose = None
+
+    def loose(self):
+        """Perimeter grown by 0.08 mm. Built once; the acceptance test used to offset every segment."""
+        if self._loose is None and self.perimeter is not None:
+            self._loose = self.perimeter.buffer(0.08)
+        return self._loose
 
     def islands(self, inset: float):
         key = round(inset, 3)
@@ -452,7 +459,7 @@ def _single_door(seg: LineString, boundary) -> bool:
     return points <= 1
 
 
-def _stub_ok(seg: LineString, perimeter: Polygon, outer: Polygon, endpoint) -> bool:
+def _stub_ok(seg: LineString, perimeter: Polygon, outer: Polygon, endpoint, loose=None) -> bool:
     """The connector may leave the loop only beside its outside endpoint.
 
     It has to be the straight step to the boundary, and it may meet the
@@ -464,7 +471,8 @@ def _stub_ok(seg: LineString, perimeter: Polygon, outer: Polygon, endpoint) -> b
     gap = float(Point(endpoint).distance(perimeter))
     if float(seg.length) > gap + 0.75:
         return False
-    outside = seg.difference(perimeter.buffer(0.08))
+    zone = loose if loose is not None else perimeter.buffer(0.08)
+    outside = seg.difference(zone)
     if not outside.is_empty:
         if outside.distance(Point(endpoint)) > 0.05:
             return False
@@ -480,6 +488,7 @@ def _acceptable(path, geom: _LayerGeom, start_wall: bool, end_wall: bool) -> boo
     perimeter = geom.perimeter
     if perimeter is None or len(path) < 2:
         return False
+    loose = geom.loose()
     if (
         not start_wall
         and not end_wall
@@ -510,12 +519,12 @@ def _acceptable(path, geom: _LayerGeom, start_wall: bool, end_wall: bool) -> boo
             if start_out and end_out and not start_wall and not end_wall:
                 return False
             if end_wall or not perimeter.covers(Point(path[-1])):
-                if not _stub_ok(seg, perimeter, geom.outer, path[-1]):
+                if not _stub_ok(seg, perimeter, geom.outer, path[-1], loose):
                     return False
             elif start_wall or not perimeter.covers(Point(path[0])):
-                if not _stub_ok(seg, perimeter, geom.outer, path[0]):
+                if not _stub_ok(seg, perimeter, geom.outer, path[0], loose):
                     return False
-            elif not perimeter.buffer(0.08).covers(seg):
+            elif loose is None or not loose.covers(seg):
                 return False
             continue
         start_stub = is_first and (start_wall or not perimeter.covers(Point(path[0])))
@@ -523,12 +532,12 @@ def _acceptable(path, geom: _LayerGeom, start_wall: bool, end_wall: bool) -> boo
         if start_stub or end_stub:
             endpoint = path[0] if start_stub else path[-1]
             door = path[1] if start_stub else path[-2]
-            if not _stub_ok(seg, perimeter, geom.outer, endpoint):
+            if not _stub_ok(seg, perimeter, geom.outer, endpoint, loose):
                 return False
             if not perimeter.covers(Point(door)) and perimeter.distance(Point(door)) > 0.2:
                 return False
             continue
-        if not perimeter.buffer(0.08).covers(seg):
+        if loose is None or not loose.covers(seg):
             return False
         if geom.outer is not None and _intersections(seg, geom.outer.boundary):
             return False
