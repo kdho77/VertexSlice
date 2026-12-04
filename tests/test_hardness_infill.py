@@ -293,6 +293,38 @@ class ChainPassThroughTest(unittest.TestCase):
                 )
         self.assertEqual(seen["env"].get("VS_SPARSE_INFILL_DENSITY"), "32%")
 
+    def test_light_forwards_line_width(self):
+        from server.chains.apex_light import run_apex_light
+
+        seen = {}
+
+        def fake_run(cmd, **kwargs):
+            seen["env"] = kwargs.get("env", {})
+            Path(cmd[-1]).write_text(
+                "; CONFIG_BLOCK_START\n; print_direction = toe_first\n; CONFIG_BLOCK_END\n",
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            stl = Path(td) / "in.stl"
+            _box_stl(stl)
+            with unittest.mock.patch("server.chains.apex_light.subprocess.run", fake_run):
+                run_apex_light(
+                    stl,
+                    work_dir=Path(td) / "out",
+                    timeout_s=30,
+                    process_overrides={
+                        "sparse_infill_density": "20%",
+                        "sparse_infill_line_width": "1.2188",
+                        "wall_loops": 2,
+                    },
+                    print_direction="toe_first",
+                )
+        self.assertEqual(seen["env"].get("VS_SPARSE_INFILL_DENSITY"), "20%")
+        self.assertEqual(seen["env"].get("VS_SPARSE_INFILL_LINE_WIDTH"), "1.2188")
+        self.assertNotIn("VS_EXTRA_PO", seen["env"])
+
     def test_light_timeout_is_a_clear_error(self):
         from server.chains.apex_light import run_apex_light
 
