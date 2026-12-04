@@ -18,7 +18,7 @@ from server import build_info
 from server.job_store import StoredJob, job_store_from_env
 from server.jobs import DEFAULT_RETENTION_S, PreparedSlice, SliceJobQueue
 from server.printers.dialect import adapt_podoprinter_gcode, measure_belt_length_mm
-from server.printers.line_width import install_podo_slicer_env, load_overlay, restore_slicer_env
+from server.printers.line_width import install_podo_slicer_env, restore_slicer_env
 from server.printers.registry import (
     APEX_V2_ID,
     PRINTER_OVERRIDE_KEY,
@@ -292,7 +292,6 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                     belt_c=spec.bed_c,
                     belt_length_mm=float(belt_length_mm if belt_length_mm is not None else 0),
                     material_name=spec.display_name,
-                    extrusion_multiplier=float(load_overlay(prepared.material_id)["print_flow_ratio"]),
                 )
             except PrinterLimitError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc

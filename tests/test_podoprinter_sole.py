@@ -138,7 +138,6 @@ def _adapt(
     belt: int = 0,
     length: float = 50.0,
     name: str = "ApexCore",
-    extrusion_multiplier: float = 1.0,
 ) -> str:
     return adapt_podoprinter_gcode(
         text,
@@ -147,7 +146,6 @@ def _adapt(
         belt_c=belt,
         belt_length_mm=length,
         material_name=name,
-        extrusion_multiplier=extrusion_multiplier,
     )
 
 
@@ -255,14 +253,12 @@ class DialectTest(unittest.TestCase):
         travel = next(line for line in body.splitlines() if "F24000" in line)
         self.assertNotIn("E", travel.split(";", 1)[0])
 
-    def test_profile_multiplier_scales_extrusion_and_not_retracts(self):
-        text = _adapt(_engine_gcode(), extrusion_multiplier=1.15)
-        self.assertIn("extrusion multiplier 1.15", text)
-        self.assertIn("Not M221. Not M567.", text)
+    def test_profile_does_not_scale_extrusion(self):
+        text = _adapt(_engine_gcode())
+        self.assertNotIn("extrusion multiplier", text)
         self.assertNotIn("\nM221", text)
         self.assertNotIn("\nM567", text)
-        self.assertIn("G1 X80 Y0.4 E0.575", text)
-        self.assertNotIn("E0.5\n", text)
+        self.assertIn("G1 X80 Y0.4 E0.5", text)
 
     def test_extrusion_math_and_extruder_speed_cap(self):
         text = _adapt(_engine_gcode())
@@ -625,12 +621,19 @@ class LineWidthProfileTest(unittest.TestCase):
         process["wall_loops"] = "2"
         process["sparse_infill_pattern"] = "gyroid"
         process["sparse_infill_density"] = "20%"
+        process["outer_wall_speed"] = "26"
+        process["sparse_infill_speed"] = "26"
         written = apply_line_width(process, "apex_core")
-        self.assertEqual(written, list(WIDTH_KEYS))
+        self.assertEqual(written, list(WIDTH_KEYS) + ["layer_height", "first_layer_height", "initial_layer_print_height"])
         for key in WIDTH_KEYS:
             self.assertEqual(process[key], "1.2")
         self.assertEqual(process["filament_flow_ratio"], "1.03")
-        self.assertEqual(process["layer_height"], "0.46")
+        self.assertEqual(process["layer_height"], "0.552")
+        self.assertEqual(process["first_layer_height"], "0.552")
+        self.assertEqual(process["initial_layer_print_height"], "0.552")
+        self.assertEqual(process["outer_wall_speed"], "26")
+        self.assertEqual(process["sparse_infill_speed"], "26")
+        self.assertNotIn("print_flow_ratio", process)
         self.assertEqual(process["wall_loops"], "2")
         self.assertEqual(process["sparse_infill_pattern"], "gyroid")
         self.assertEqual(process["sparse_infill_density"], "20%")
@@ -646,23 +649,39 @@ class LineWidthProfileTest(unittest.TestCase):
         self.assertEqual(apply_line_width(filament, "apex_light"), [])
         self.assertEqual(filament["filament_flow_ratio"], ["0.72"])
 
-        from server.printers.line_width import SPEED_KEYS, apply_flow_and_speed
-
-        self.assertEqual(core["print_flow_ratio"], "1.15")
-        self.assertEqual(apex_light["print_flow_ratio"], "1.15")
-        for key in SPEED_KEYS:
-            self.assertEqual(core["speeds_mm_s"][key], "18")
-            self.assertEqual(apex_light["speeds_mm_s"][key], "18")
-        flowed = apply_flow_and_speed(process, "apex_core")
-        self.assertEqual(flowed, list(SPEED_KEYS))
-        self.assertEqual(process["outer_wall_speed"], "18")
-        self.assertEqual(process["inner_wall_speed"], "18")
-        self.assertEqual(process["sparse_infill_speed"], "18")
-        self.assertNotIn("print_flow_ratio", process)
+        self.assertNotIn("print_flow_ratio", core)
+        self.assertNotIn("print_flow_ratio", apex_light)
+        self.assertNotIn("speeds_mm_s", core)
+        self.assertNotIn("speeds_mm_s", apex_light)
+        self.assertEqual(core["layer_height_mm"]["layer_height"], "0.552")
+        self.assertEqual(apex_light["layer_height_mm"]["layer_height"], "0.552")
         self.assertEqual(process["filament_flow_ratio"], "1.03")
-        self.assertEqual(apply_flow_and_speed(filament, "apex_light"), [])
         self.assertEqual(filament["filament_flow_ratio"], ["0.72"])
         self.assertNotIn("print_flow_ratio", filament)
+
+    def test_belt_step_follows_the_scaled_layer_height(self):
+        import io
+        import zipfile
+        from tempfile import TemporaryDirectory
+
+        from server.printers.line_width import patch_3mf_layer_height
+
+        raw = (
+            '   <option opt_key="layer_height">0.65053824</option>\n'
+            '   <option opt_key="outer_wall_flow_ratio">1.0142</option>\n'
+        )
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "model.3mf"
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                archive.writestr("Metadata/layer_config_ranges.xml", raw)
+            path.write_bytes(buf.getvalue())
+            self.assertEqual(patch_3mf_layer_height(path, "apex_core"), 1)
+            with zipfile.ZipFile(path) as archive:
+                text = archive.read("Metadata/layer_config_ranges.xml").decode()
+        self.assertIn('opt_key="layer_height">0.78064589', text)
+        self.assertIn("outer_wall_flow_ratio", text)
+        self.assertNotIn("0.65053824", text)
 
 
 class ReviewFileTest(unittest.TestCase):

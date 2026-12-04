@@ -278,6 +278,40 @@ Outer wall, inner wall, sparse infill, internal solid infill, gap infill, and to
 | infill feed | mean 19.02 mm/s, max volumetric 14.00 mm³/s | 18 mm/s, max volumetric 12.97 mm³/s |
 | estimated time | 2h 4m 51s (was 1h 18m 35s) | 2h 5m 7s (was 1h 18m 47s) |
 
+## V2 match, nozzle scale only
+
+Kendon, 3 Dec 2026, 5:21 PM: print exactly like a V2, with only the adjustments the nozzle needs. The 115% flow and the 18 mm/s speeds are undone. The files above stay byte-identical.
+
+V2 production is a 1.0 mm nozzle, 1.0 mm line widths, and 0.46 mm layer height, so height/width is 0.46. The PodoPrinter nozzle is 1.2 mm, so every line width is 1.2 mm and layer height, first layer height, and initial layer print height are 0.552 mm. The belt step is 0.552 × √2 = 0.780646 mm. A 1.0 mm Cura layer on a 1.2 mm line would be height/width 0.83, which is a different bead from V2, so the V2 ratio wins.
+
+Speeds, gyroid at 26%, two walls, temperatures, fan, retraction, bed off, and the V2 filament flows (ApexCore 1.03, ApexLight 0.72, print flow 1) are the production chain's. Extrusion is the slicer's width × height × that flow. No extra multiplier, no M221, no M567. Start is still one G32 and no G28. The slicer does not add a leader.
+
+Resolved config against the previous 1.2 mm files (those already had V2 speeds, gyroid 26%, two walls, temperatures, fan, retraction, and filament flow) changes only the three height keys, plus the derived layer count, time, and filament totals.
+
+| setting | V2 | PodoPrinter | reason |
+| --- | --- | --- | --- |
+| nozzle diameter | 1.0 mm | 1.2 mm | nozzle |
+| line width, initial layer, outer wall, inner wall, sparse infill, internal solid infill, top surface | 1.0 mm | 1.2 mm | nozzle |
+| layer height | 0.46 mm | 0.552 mm | 0.46 × 1.2 keeps height/width at 0.46 |
+| first layer height | 0.460 mm | 0.552 mm | same ratio |
+| initial layer print height | 0.46 mm | 0.552 mm | same ratio |
+| belt virtual-Z step | 0.650538 mm | 0.780646 mm | 45° step is layer height × √2 |
+
+| | ApexCore | ApexLight |
+| --- | --- | --- |
+| file | `PodoPrinter_ApexCore_v2match.gcode` | `PodoPrinter_ApexLight_v2match.gcode` |
+| sha256 | `0b849279e78530a45c08b84e1df2ad9957ca3e0b631b2f22d92a5882898a62cf` | `b4b6dc8fe755e36852102e2eea72a822c79a7689455898902ae05dc0c79c964d` |
+| layers | 367 | 367 |
+| estimated time | 1h 6m 8s (was 1h 18m 35s at 0.46 mm) | 1h 6m 13s (was 1h 18m 47s at 0.46 mm) |
+| outer E/mm | 0.26344 (1.144× the 0.46 mm file) | 0.27279 (1.178×) |
+| inner E/mm | 0.28123 (1.177×) | 0.24914 (1.178×) |
+| infill E/mm | 0.25336 (1.054×) | 0.29431 (1.176×) |
+| outer feed | mean 25.06 mm/s, 75% at 26, 11% at 20 | mean 25.91 mm/s, 98% at 26, 1% at 20 |
+| inner feed | mean 35.49 mm/s | mean 39.01 mm/s, 17% still at 42 |
+| infill feed | mean 31.55 mm/s, 71% at 26 | 26 mm/s |
+
+ApexLight scales together. ApexCore layers 166 and above scale the same way (about 1.178×). ApexCore layers 1–165 still go through the production forefoot match, which this change does not edit. In that band the outer bead is 1.07× the 0.46 mm file and the infill bead is 0.78×, on a longer infill path. Profile speeds stay 26 / 42 / 26 mm/s. The thicker bead makes the existing chain lower some inner-wall feeds so the volumetric rate stays near the 0.46 mm file.
+
 ## Handoff
 
 Done:
@@ -288,7 +322,7 @@ Done:
 - ApexLight keeps flow 0.72 and its fan ramp. ApexCore has no foaming parameters. The slicer header records 1.20 mm widths.
 - The part fan from the engine preamble is emitted on Fan 0 after G32. ApexCore is S127. ApexLight ramps to S89.2.
 - Test files are under `experiments/podoprinter/test-output/`.
-- Flow 115% files use process `print_flow_ratio` 1.15 and 18 mm/s walls and infill. The 1.2 mm files `a81976b2` and `f52aa966` are unchanged. No `M221`, no `M567`, no leader.
+- The current profiles are the V2 chain plus the 1.2 mm nozzle: line widths 1.2 mm and layer height 0.552 mm. The 1.2 mm files `a81976b2` and `f52aa966`, and the 115% files `c8847359` and `d5bac7ab`, stay unchanged. No `M221`, no `M567`, no leader.
 
 Open:
 

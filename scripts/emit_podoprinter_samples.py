@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Slice one production-style insole per PodoPrinter material.
 
-The production Apex V2 profiles stay at a 1.0 mm nozzle and 1.0 mm line
-widths. ``run_prepared_slice`` points the production chain at the PodoPrinter
-wrapper, which sets the nozzle and every line width to 1.2 mm and wall and
-infill speeds to 18 mm/s before orca-slicer runs. The dialect then multiplies
-positive extrusion by the profile's 1.15. This script does not emit a
-firmware flow override and does not add a leader.
+The production Apex V2 profiles stay at a 1.0 mm nozzle, 1.0 mm line widths,
+and 0.46 mm layer height. ``run_prepared_slice`` points the production chain
+at the PodoPrinter wrapper, which sets the nozzle and every line width to
+1.2 mm and the layer height to 0.552 mm before orca-slicer runs. Speeds,
+infill, walls, temperatures, fan, retraction, and filament flow stay on the
+V2 chain. This script does not emit a firmware flow override and does not
+add a leader.
 
-The previous test files stay in place. This writes the 115% files beside them.
+The earlier test files stay in place. This writes the V2-match files beside them.
 """
 from __future__ import annotations
 
@@ -32,21 +33,29 @@ FIXTURE = REPO / "validation/test_models/orthocad_sample_top_insole.stl"
 OUT_DIR = REPO / "experiments/podoprinter/test-output"
 MATERIALS = ("apex_core", "apex_light")
 NAMES = {
-    "apex_core": "PodoPrinter_ApexCore_flow115.gcode",
-    "apex_light": "PodoPrinter_ApexLight_flow115.gcode",
+    "apex_core": "PodoPrinter_ApexCore_v2match.gcode",
+    "apex_light": "PodoPrinter_ApexLight_v2match.gcode",
 }
-# The 1.2 mm files this pipeline wrote before the 1.15 flow and 18 mm/s speeds.
-# They are the comparison baseline and must not be rewritten.
-PREVIOUS = {
-    "apex_core": (
+# Earlier files from this pipeline. They stay byte-for-byte.
+UNCHANGED = (
+    (
         "PodoPrinter_ApexCore_test.gcode",
         "a81976b2622dcc629e8f290f64a298f05944878e668454527a4e76dfcaba0184",
     ),
-    "apex_light": (
+    (
         "PodoPrinter_ApexLight_test.gcode",
         "f52aa9661ae4ec021d8cbb02de27bae84b5af040e55dec0c83ad339d31a1f5ab",
     ),
-}
+    (
+        "PodoPrinter_ApexCore_flow115.gcode",
+        "c88473597a9c788ab269df278dbd76226ffa75008698c8785d183a6fcc261de1",
+    ),
+    (
+        "PodoPrinter_ApexLight_flow115.gcode",
+        "d5bac7ab87b78cb69537ff59099bb9b45958970d9adf6c88c630c45de31837b3",
+    ),
+)
+FILAMENT_FLOW = {"apex_core": "1.03", "apex_light": "0.72"}
 
 # Published production E/mm at a 1.0 mm bead. The ratio below is measured
 # PodoPrinter E/mm divided by these values. The slicer is not told the ratio.
@@ -99,6 +108,23 @@ def _require_printable(material: str, gcode: str, measured: dict) -> None:
         problems.append(f"part fan never turns on: {measured['fans']}")
     if "1.20mm" not in gcode and "1.2mm" not in gcode:
         problems.append("slicer header does not record 1.2 mm extrusion width")
+    if "; layer_height = 0.552" not in gcode:
+        problems.append("layer_height is not 0.552")
+    if "; outer_wall_speed = 26" not in gcode or "; inner_wall_speed = 42" not in gcode:
+        problems.append("wall speeds are not the V2 26/42")
+    if "; sparse_infill_speed = 26" not in gcode or "; sparse_infill_density = 26%" not in gcode:
+        problems.append("infill is not the V2 26% at 26 mm/s")
+    if "; print_flow_ratio = 1\n" not in gcode and not any(
+        line.strip() == "; print_flow_ratio = 1" for line in gcode.splitlines()
+    ):
+        problems.append("print_flow_ratio is not 1")
+    if f"; filament_flow_ratio = {FILAMENT_FLOW[material]}" not in gcode:
+        problems.append("filament flow is not the V2 value")
+    if "extrusion multiplier" in gcode or "\nM221" in gcode:
+        problems.append("an extra flow multiplier is present")
+    step = _layer_step(gcode)
+    if abs(step - 0.780646) > 0.001:
+        problems.append(f"belt layer step {step} is not 0.552 * sqrt(2)")
     if problems:
         raise SystemExit(f"{material} is not a printable PodoPrinter file: " + "; ".join(problems))
 
@@ -107,26 +133,36 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _require_previous() -> None:
-    for material, (name, digest) in PREVIOUS.items():
+def _layer_step(gcode: str) -> float:
+    heights = [float(line[3:]) for line in gcode.splitlines() if line.startswith(";Z:")]
+    deltas = [round(b - a, 6) for a, b in zip(heights, heights[1:]) if 0.5 < (b - a) < 1.0]
+    if not deltas:
+        return 0.0
+    return max(set(deltas), key=deltas.count)
+
+
+def _require_unchanged() -> None:
+    outputs = set(NAMES.values())
+    for name, digest in UNCHANGED:
+        if name in outputs:
+            raise SystemExit(f"would overwrite {name}")
         path = OUT_DIR / name
-        if NAMES[material] == name:
-            raise SystemExit(f"{material} would overwrite {name}")
         got = _sha256(path)
         if got != digest:
             raise SystemExit(f"{name} sha {got} != {digest}")
 
 
 def main() -> int:
-    _require_previous()
+    _require_unchanged()
     for material in MATERIALS:
-        load_overlay(material)
         overlay = load_overlay(material)
         for key in WIDTH_KEYS:
             if overlay["line_widths_mm"][key] != "1.2":
                 raise SystemExit(f"{material} {key} is not 1.2")
-        if overlay.get("print_flow_ratio") != "1.15":
-            raise SystemExit(f"{material} print_flow_ratio is not 1.15")
+        if overlay["layer_height_mm"]["layer_height"] != "0.552":
+            raise SystemExit(f"{material} layer height is not 0.552")
+        if "print_flow_ratio" in overlay or "speeds_mm_s" in overlay:
+            raise SystemExit(f"{material} overlay still overrides flow or speed")
     binary = find_real_orca()
     if binary is None:
         print("orca-slicer binary not found (set ORCA_SLICER_BIN)", file=sys.stderr)
@@ -172,7 +208,7 @@ def main() -> int:
             "e_per_mm_ratio_vs_production_1_0": ratios,
         }
         print(dest.name, json.dumps(summaries[dest.name], default=str))
-    _require_previous()
+    _require_unchanged()
     (OUT_DIR / "summaries.json").write_text(json.dumps(summaries, indent=2, default=str) + "\n", encoding="utf-8")
     return 0
 

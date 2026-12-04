@@ -1,20 +1,24 @@
-"""PodoPrinter 1.2 mm nozzle, line widths, flow, and speeds.
+"""PodoPrinter 1.2 mm nozzle, line widths, and layer height.
 
-Production Apex profiles stay at 1.0 mm. This overlay is applied to the
-flattened machine and process JSON the production chain is about to hand to
-orca-slicer, and only when the printer is PodoPrinter SOLE. Line widths and
-the nozzle are 1.2 mm. Outer and inner wall speeds and the infill speeds
-that were 26 mm/s are 18 mm/s. ``print_flow_ratio`` 1.15 is stored on the
-profile and applied to the finished chain's extrusion, because ApexCore's
-forefoot match rewrites bead E from width. Filament flow, feature flow
-ratios, temperatures, layer height, retraction, wall count, gyroid, and
-infill density are not written. The model path is not changed, so no leader
-block is added.
+Production Apex profiles stay at a 1.0 mm nozzle, 1.0 mm line widths, and
+0.46 mm layer height. This overlay is applied to the flattened machine and
+process JSON the production chain is about to hand to orca-slicer, and only
+when the printer is PodoPrinter SOLE. The nozzle and every line width become
+1.2 mm. Layer height, first-layer height, and the initial layer print height
+become 0.552 mm, which is 0.46 times 1.2 and keeps the V2 height/width of
+0.46. The belt virtual-Z step in the chain's 3MF is the same height times
+sqrt(2). Speeds, infill, walls, temperatures, fan, retraction, and filament
+flow are not written. The model path is not changed, so no leader block is
+added, and extrusion is left to the slicer.
 """
 from __future__ import annotations
 
+import io
 import json
+import math
 import os
+import re
+import zipfile
 from pathlib import Path
 
 PROFILE_DIR = Path(__file__).resolve().parent / "profiles"
@@ -32,20 +36,15 @@ WIDTH_KEYS = (
 
 _ENV_KEYS = ("ORCA_SLICER_BIN", "PODO_REAL_ORCA", "PODO_MATERIAL", "PODO_LINE_WIDTH_MM")
 
-PRINT_FLOW_KEY = "print_flow_ratio"
-PRINT_FLOW_RATIO = "1.15"
-WALL_SPEED_MM_S = "18"
-# Outer wall and these infill speeds are 26 mm/s on the production chain.
-# 18/26 keeps infill volumetric flow under the previous outer-wall rate once
-# print_flow_ratio is 1.15. Inner wall was 42 mm/s and is set to 18 as well.
-SPEED_KEYS = (
-    "outer_wall_speed",
-    "inner_wall_speed",
-    "sparse_infill_speed",
-    "internal_solid_infill_speed",
-    "gap_infill_speed",
-    "top_surface_speed",
+# V2 production layer height is 0.46 mm on a 1.0 mm line. 0.46 * 1.2 = 0.552.
+LAYER_HEIGHT_MM = "0.552"
+V2_LAYER_HEIGHT_MM = 0.46
+LAYER_KEYS = (
+    "layer_height",
+    "first_layer_height",
+    "initial_layer_print_height",
 )
+_LAYER_OPTION = re.compile(r'(opt_key="layer_height">)([0-9]+(?:\.[0-9]+)?)')
 
 
 def overlay_path(material: str) -> Path:
@@ -72,12 +71,14 @@ def load_overlay(material: str) -> dict:
         raise ValueError("ApexLight keeps its foaming settings")
     if data.get("leader"):
         raise ValueError("PodoPrinter profiles must not add a leader")
-    if str(data.get("print_flow_ratio")) != PRINT_FLOW_RATIO:
-        raise ValueError("PodoPrinter print_flow_ratio must be 1.15")
-    speeds = data.get("speeds_mm_s") or {}
-    for key in SPEED_KEYS:
-        if str(speeds.get(key)) != WALL_SPEED_MM_S:
-            raise ValueError(f"{material} {key} must be 18")
+    if "print_flow_ratio" in data or "speeds_mm_s" in data:
+        raise ValueError("PodoPrinter overlay must not override flow or speed")
+    heights = data.get("layer_height_mm") or {}
+    for key in LAYER_KEYS:
+        if str(heights.get(key)) != LAYER_HEIGHT_MM:
+            raise ValueError(f"{material} {key} must be {LAYER_HEIGHT_MM}")
+    if str(data.get("v2_layer_height_mm")) != "0.46":
+        raise ValueError("PodoPrinter v2_layer_height_mm must stay 0.46")
     if material == "apex_light" and str(data.get("filament_flow_ratio_kept")) != "0.72":
         raise ValueError("ApexLight filament flow stays 0.72")
     return data
@@ -92,7 +93,8 @@ def apply_line_width(data: dict, material: str) -> list[str]:
     """Patch one flattened machine or process dict. Returns the keys written.
 
     A machine dict has ``nozzle_diameter`` and no line widths. A process dict
-    has line widths and no nozzle. Filament flow and every other key stay.
+    has line widths and the layer-height keys. Speeds, filament flow, and
+    every other key stay.
     """
     spec = load_overlay(material)
     changed: list[str] = []
@@ -103,6 +105,10 @@ def apply_line_width(data: dict, material: str) -> list[str]:
         for key in WIDTH_KEYS:
             _assign(data, key, str(spec["line_widths_mm"][key]))
             changed.append(key)
+        for key in LAYER_KEYS:
+            if key in data:
+                _assign(data, key, str(spec["layer_height_mm"][key]))
+                changed.append(key)
     return changed
 
 
@@ -114,33 +120,50 @@ def apply_line_width_file(path: Path, material: str) -> list[str]:
     return changed
 
 
-def apply_flow_and_speed(data: dict, material: str) -> list[str]:
-    """Set wall and infill speeds on a process preset. Filament flow is not written.
-
-    A machine or filament dict has no line widths and is left alone, so
-    ApexLight's filament flow 0.72 stays on the filament preset. The profile
-    ``print_flow_ratio`` is not copied into the slicer preset: ApexCore's
-    forefoot match rewrites bead extrusion from width and would drop the toe
-    off 1.15. The dialect applies that multiplier to the finished chain.
-    """
+def belt_layer_step_mm(material: str) -> float:
+    """Virtual-Z spacing for a 45 degree belt: physical layer height times sqrt(2)."""
     spec = load_overlay(material)
-    if "line_width" not in data and "outer_wall_line_width" not in data:
-        return []
-    changed: list[str] = []
-    for key in SPEED_KEYS:
-        _assign(data, key, str(spec["speeds_mm_s"][key]))
-        changed.append(key)
-    # Touch the flow key so a profile without it fails here, not at slice time.
-    if str(spec.get(PRINT_FLOW_KEY)) != PRINT_FLOW_RATIO:
-        raise ValueError("PodoPrinter print_flow_ratio must be 1.15")
-    return changed
+    return float(spec["layer_height_mm"]["layer_height"]) * math.sqrt(2)
 
 
-def apply_flow_and_speed_file(path: Path, material: str) -> list[str]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    changed = apply_flow_and_speed(data, material)
+def patch_3mf_layer_height(path: Path, material: str) -> int:
+    """Set the chain's belt layer step to the nozzle-scaled height.
+
+    The production chain writes the 3MF before this wrapper runs, with
+    virtual-Z spacing of 0.46 mm times sqrt(2). Orca reads that value as the
+    belt step and does not scale it again. Returns how many options changed.
+    """
+    target = belt_layer_step_mm(material)
+    v2_belt = V2_LAYER_HEIGHT_MM * math.sqrt(2)
+    raw = path.read_bytes()
+    try:
+        source = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile:
+        return 0
+    changed = 0
+    out = io.BytesIO()
+    with source, zipfile.ZipFile(out, "w") as dest:
+        for info in source.infolist():
+            payload = source.read(info.filename)
+            if info.filename.endswith((".xml", ".model")):
+                text = payload.decode("utf-8")
+                marker: list[int] = [0]
+
+                def rewrite(match: re.Match[str]) -> str:
+                    old = float(match.group(2))
+                    if abs(old - v2_belt) > 1e-4 and abs(old - target) > 1e-4:
+                        raise ValueError(
+                            f"{path.name} layer_height {old} is not the V2 belt step {v2_belt:.8f}"
+                        )
+                    marker[0] += 1
+                    return match.group(1) + f"{target:.8f}"
+
+                updated = _LAYER_OPTION.sub(rewrite, text)
+                changed += marker[0]
+                payload = updated.encode("utf-8")
+            dest.writestr(info, payload)
     if changed:
-        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        path.write_bytes(out.getvalue())
     return changed
 
 

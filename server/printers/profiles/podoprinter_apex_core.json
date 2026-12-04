@@ -1,8 +1,16 @@
 {
   "material": "apex_core",
   "display_name": "PodoPrinter ApexCore",
-  "derived_from": "Production ApexCore 95A chain (slice_apexcore_g2b prepare, match, pullback, topfix) and resources/profiles/IdeaFormer process line widths of 1.0 mm.",
+  "derived_from": "Production ApexCore 95A chain. Speeds, gyroid, density, walls, temperatures, fan, retraction, and filament flow stay on that chain.",
   "nozzle_diameter": "1.2",
+  "v2_nozzle_diameter": "1.0",
+  "v2_line_width_mm": "1.0",
+  "v2_layer_height_mm": "0.46",
+  "layer_height_mm": {
+    "layer_height": "0.552",
+    "first_layer_height": "0.552",
+    "initial_layer_print_height": "0.552"
+  },
   "line_widths_mm": {
     "line_width": "1.2",
     "initial_layer_line_width": "1.2",
@@ -13,27 +21,6 @@
     "top_surface_line_width": "1.2"
   },
   "foaming": false,
-  "print_flow_ratio": "1.15",
-  "speeds_mm_s": {
-    "outer_wall_speed": "18",
-    "inner_wall_speed": "18",
-    "sparse_infill_speed": "18",
-    "internal_solid_infill_speed": "18",
-    "gap_infill_speed": "18",
-    "top_surface_speed": "18"
-  },
-  "kept_from_production": [
-    "layer_height",
-    "temperatures",
-    "filament_flow_ratio",
-    "feature_flow_ratios",
-    "retraction",
-    "wall_loops",
-    "sparse_infill_pattern",
-    "sparse_infill_density",
-    "initial_layer_speed",
-    "travel_speed"
-  ],
   "leader": false,
-  "note": "print_flow_ratio 1.15 multiplies the chain's computed extrusion after ApexCore's forefoot width match, which would otherwise rewrite the toe. It is not a firmware flow override and not a tool mix. The slicer still computes the base E. Outer and inner walls are 18 mm/s. Infill speeds that were 26 mm/s are 18 mm/s, the same ratio as the outer wall. Moves that would exceed 14 mm3/s are slowed. The input STL is sliced as-is; no leader block is added."
+  "note": "Nozzle 1.2 mm versus the V2 1.0 mm nozzle. Line widths scale 1.0 to 1.2. V2 layer height is 0.46 mm, so height/width is 0.46. The same ratio at 1.2 mm width is 0.552 mm, and the belt step is that height times sqrt(2). A 1.0 mm Cura layer would make height/width 0.83, which is not the V2 bead. Extrusion is the slicer's width times height times the V2 filament flow (ApexCore 1.03, print flow 1). No extra multiplier. Speeds, infill, walls, temperatures, fan, and retraction are the V2 chain's. The input STL is sliced as-is; no leader block is added."
 }
