@@ -56,6 +56,64 @@ def _run_rules(gate, path: Path):
     return detected, validator.results
 
 
+def belt_start_defects(text: str, sections) -> dict:
+    """Fail a slice whose early belt-facing layers do not touch the belt.
+
+    A section touches the belt when its outline reaches machine Y 0.02. On
+    each of the first four planes that does, some extrusion has to reach
+    Y 0.2 or lower. When the first section faces the belt, the first
+    extrusion is on that layer, not the belt step after it.
+    """
+    layers = []
+    current_z = None
+    current_ys = []
+    for line in text.splitlines():
+        if line.startswith(";Z:"):
+            if current_z is not None:
+                layers.append((current_z, current_ys))
+            current_z = round(float(line.split(":", 1)[1]), 3)
+            current_ys = []
+            continue
+        if current_z is None:
+            continue
+        code = line.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = _words(code)
+        if "E" in words and "Y" in words:
+            current_ys.append(words["Y"])
+    if current_z is not None:
+        layers.append((current_z, current_ys))
+    by_z = {layer_z: ys for layer_z, ys in layers}
+
+    def on_belt(section) -> bool:
+        for poly in section.get("polys") or []:
+            if float(poly.bounds[1]) <= 0.02:
+                return True
+        return False
+
+    first_printed = next((layer_z for layer_z, ys in layers if ys), None)
+    problems = []
+    if sections and on_belt(sections[0]):
+        want = round(float(sections[0]["c"]), 3)
+        if first_printed is None or abs(first_printed - want) > 0.01 or not by_z.get(want):
+            problems.append(f"first_printed_z={first_printed} belt_step={want:.3f}")
+    for section in sections or []:
+        if int(section.get("index") or 0) > 4:
+            continue
+        if not on_belt(section):
+            continue
+        want = round(float(section["c"]), 3)
+        ys = by_z.get(want) or []
+        if not ys or min(ys) > 0.2:
+            shown = None if not ys else round(min(ys), 3)
+            problems.append(f"Z{want:.3f} min_y={shown}")
+    return {
+        "ok": not problems,
+        "detail": "belt_start " + (", ".join(problems) if problems else "ok"),
+    }
+
+
 def _words(code: str) -> dict:
     out = {}
     for word in code.split():

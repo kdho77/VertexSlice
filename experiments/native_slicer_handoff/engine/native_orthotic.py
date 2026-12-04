@@ -23,6 +23,7 @@ from shapely.ops import nearest_points, unary_union
 from shapely.prepared import prep
 
 from constants import (
+    BELT_Y,
     GYROID_K,
     H,
     OVERLAP,
@@ -675,6 +676,70 @@ def _split_density(region, modifiers):
     return pieces
 
 
+def _on_belt(material, tol=0.02) -> bool:
+    """The section still touches the belt face. The ramp planner uses the same test."""
+    if material is None or material.is_empty:
+        return False
+    return float(material.bounds[1]) <= tol
+
+
+def _pin_belt_edge(coords, on_belt: bool):
+    """Drop the outer centerline that the half-bead inset parked at Y=0.5 onto BELT_Y.
+
+    Only the points on that minimum row move. A letter notch turns up off the
+    row, and its back wall and the counter stay where the inset put them.
+    """
+    if not on_belt or len(coords) < 2:
+        return [(float(x), float(y)) for x, y in coords]
+    pts = [(float(x), float(y)) for x, y in coords]
+    min_y = min(y for _x, y in pts)
+    # wall/2 above a belt face at Y=0. A ring whose lowest edge is somewhere
+    # else has left the belt, even when another loop on the layer has not.
+    if abs(min_y - SPARSE_WALL_W / 2.0) > 0.08:
+        return pts
+    pinned = []
+    for x, y in pts:
+        if y <= min_y + 0.01:
+            pinned.append((x, float(BELT_Y)))
+        else:
+            pinned.append((x, y))
+    return pinned
+
+
+def _trim_centerline(line: LineString, margin: float):
+    """Shorten a bead so its ends sit half a width inside the section."""
+    coords = [(float(x), float(y)) for x, y in line.coords]
+    if line.length <= margin * 2.0 + 0.05 or margin <= 0:
+        return coords
+    kept = [line.interpolate(margin)]
+    for x, y in coords[1:-1]:
+        dist = float(line.project(Point(x, y)))
+        if margin < dist < line.length - margin:
+            kept.append(Point(x, y))
+    kept.append(line.interpolate(line.length - margin))
+    return [(float(point.x), float(point.y)) for point in kept]
+
+
+def _belt_beads(part):
+    """One centerline at BELT_Y where the half-bead inset erased a belt section.
+
+    The chord is the part of the existing section that crosses Y=BELT_Y.
+    Nothing is added past the outline CAD supplied.
+    """
+    if part is None or part.is_empty or not _on_belt(part):
+        return []
+    minx, _miny, maxx, maxy = (float(value) for value in part.bounds)
+    if maxy < BELT_Y:
+        return []
+    line = LineString([(minx - 1.0, BELT_Y), (maxx + 1.0, BELT_Y)])
+    beads = []
+    for piece in _line_parts(part.intersection(line)):
+        coords = _trim_centerline(piece, SPARSE_WALL_W / 2.0)
+        if len(coords) >= 2 and _length(coords) >= 0.2:
+            beads.append(coords)
+    return beads
+
+
 def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modifiers=None):
     """Two walls, then gyroid at the requested density. A thin section stays walls only.
 
@@ -697,11 +762,20 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
     # Largest loop first, so the layer starts and ends on the foot, not the leader.
     outers.sort(key=lambda poly: poly.area, reverse=True)
     inners.sort(key=lambda poly: poly.area, reverse=True)
+    # The ramp planner pins a belt-facing centerline at BELT_Y. The half-bead
+    # inset parks that row at Y=0.5, and a section thinner than one bead
+    # (the leader wedge at the first belt step) disappears entirely.
+    touching = _on_belt(material)
     walls = []
     for poly in outers:
-        walls.append(("outer", _rotate_bottom(poly.exterior.coords), wall_w, PROD_OUTER))
+        walls.append(("outer", _rotate_bottom(_pin_belt_edge(poly.exterior.coords, touching)), wall_w, PROD_OUTER))
         for hole in poly.interiors:
             walls.append(("inner", _rotate_bottom(hole.coords), wall_w, PROD_INNER))
+    for part in _components(material):
+        if _rings(part.buffer(-outer_inset)):
+            continue
+        for bead in _belt_beads(part):
+            walls.append(("outer", bead, wall_w, PROD_OUTER))
     for poly in inners:
         walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, PROD_INNER))
         for hole in poly.interiors:
@@ -1128,8 +1202,13 @@ def _route_segment(start, end, poly, grown):
     if poly is None or poly.is_empty:
         return None
     line = LineString([start, end])
+    # A belt-row endpoint sits 0.41 mm below the old half-bead inset. The
+    # 0.02 mm cover still accepts the straight chord while it clips the raw
+    # outline on the way down. That clip is walked. Other chords keep the cover.
+    belt_end = abs(float(start[1]) - BELT_Y) <= 0.02 or abs(float(end[1]) - BELT_Y) <= 0.02
     if grown is not None and grown.covers(line):
-        return [start, end]
+        if not belt_end or _outside_mm([start, end], poly) <= RIM_OUTSIDE_MM:
+            return [start, end]
     snapped_start, start_out = _snap_boundary(start, poly)
     snapped_end, end_out = _snap_boundary(end, poly)
     if start_out and math.hypot(snapped_start[0] - start[0], snapped_start[1] - start[1]) > 0.6:
@@ -1138,8 +1217,17 @@ def _route_segment(start, end, poly, grown):
         return None
     inner = LineString([snapped_start, snapped_end])
     if grown is not None and grown.covers(inner):
-        path = [start, snapped_start, snapped_end, end]
-        return _dedupe_path(path)
+        if not belt_end or _outside_mm([snapped_start, snapped_end], poly) <= RIM_OUTSIDE_MM:
+            path = [start, snapped_start, snapped_end, end]
+            return _dedupe_path(path)
+    def _keep_gap(gap):
+        if grown is None or not grown.covers(gap):
+            return False
+        if not belt_end:
+            return True
+        coords = [(float(x), float(y)) for x, y in gap.coords]
+        return _outside_mm(coords, poly) <= RIM_OUTSIDE_MM
+
     pieces = _line_parts(poly.intersection(inner))
     path = [start]
     if start_out:
@@ -1158,7 +1246,7 @@ def _route_segment(start, end, poly, grown):
         leave = (float(piece.coords[-1][0]), float(piece.coords[-1][1]))
         if math.hypot(cursor[0] - enter[0], cursor[1] - enter[1]) > 1e-4:
             gap = LineString([cursor, enter])
-            if grown is not None and grown.covers(gap):
+            if _keep_gap(gap):
                 path.append(enter)
             else:
                 bridge = _bridge_boundary(cursor, enter, poly)
@@ -1169,7 +1257,7 @@ def _route_segment(start, end, poly, grown):
         cursor = leave
     if math.hypot(cursor[0] - snapped_end[0], cursor[1] - snapped_end[1]) > 1e-4:
         gap = LineString([cursor, snapped_end])
-        if grown is not None and grown.covers(gap):
+        if _keep_gap(gap):
             path.append(snapped_end)
         else:
             bridge = _bridge_boundary(cursor, snapped_end, poly)
@@ -1451,11 +1539,18 @@ def _connect_raw(start, end, cache, outer_poly=None):
     return [start, end], "unrouted"
 
 
+def _is_belt_bead(pts) -> bool:
+    """The single centerline used when a belt section is thinner than one bead."""
+    if not pts or len(pts) < 2:
+        return False
+    return max(point[1] for point in pts) <= BELT_Y + 0.02 and min(point[1] for point in pts) >= BELT_Y - 0.02
+
+
 def _emit_paths(section, plan):
     """One sequence: walls as closed loops, then infill, travels between them."""
     items = []
     for feature, pts, width, speed in plan["walls"]:
-        if len(pts) >= 4:
+        if len(pts) >= 4 or _is_belt_bead(pts):
             items.append((feature, pts, width, speed))
     feature = "gyroid" if plan["sparse"] else "solid"
     width = plan["gyroid_w"] if plan["sparse"] else plan["wall_w"]
@@ -1636,6 +1731,8 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
     seam_off = 0
     for plan in plans:
         for feature, pts, _w, _s in plan["walls"]:
+            if _is_belt_bead(pts):
+                continue
             if len(pts) < 4:
                 open_walls += 1
                 continue
@@ -1652,7 +1749,7 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         for kind, pts, _w, _s, tag in moves:
             if kind == "travel" and tag == "unrouted":
                 unrouted += 1
-    from native_validate import motion_defects
+    from native_validate import belt_start_defects, motion_defects
 
     zones = []
     toolpaths = []
@@ -1667,6 +1764,8 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
                 lines.append(LineString(pts))
         toolpaths.append(unary_union(lines) if lines else None)
     motion = motion_defects(text, zones, toolpaths, island_hops=True)
+    belt = belt_start_defects(text, sections)
+    add("belt_start", belt["ok"], belt["detail"])
     outside = motion["outside"] + unrouted
     outside_mm = motion["outside_mm"]
     add(
@@ -1911,9 +2010,14 @@ def build_gcode(
         )
     moves_by_layer = []
     prev = None
-    for ordinal, (section, plan) in enumerate(zip(sections, plans)):
+    first_printed = False
+    for section, plan in zip(sections, plans):
         moves = _emit_paths(section, plan)
-        if ordinal == 0:
+        moves, _scale = _slow(moves, MIN_LAYER_S)
+        # The approved first layer is F600. A short toe used to be slowed
+        # from the outer-wall feed instead, because the empty first belt
+        # step consumed the first-layer cap.
+        if not first_printed and any(kind != "travel" for kind, _pts, _w, _s, _tag in moves):
             capped = []
             for kind, pts, width, speed, tag in moves:
                 if kind == "travel":
@@ -1921,7 +2025,7 @@ def build_gcode(
                 else:
                     capped.append((kind, pts, width, PROD_FIRST, tag))
             moves = capped
-        moves, _scale = _slow(moves, MIN_LAYER_S)
+            first_printed = True
         entry = _layer_entry(prev, moves, plan)
         if entry is not None:
             moves = [entry] + moves

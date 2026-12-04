@@ -1291,6 +1291,87 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertLess(elapsed, 15.0)
         self.assertLess(elapsed_r, 15.0)
 
+    def test_first_belt_step_extrudes_on_the_belt(self):
+        """The first printed layer is the first belt step, on the belt face.
+
+        The fixture order's first section is a leader wedge, Y 0-0.92 at
+        Z 0.651, about 27 mm². A half-bead inset erases it, so the file
+        advances to Z 1.301 before extruding, and every early belt wall sits
+        at Y 0.5. The stand-in is that wedge (30 mm across) plus the belt-face
+        name band (letters ABCDEFG, counters, no name). The approved start
+        extrudes at Z 0.651 with the belt row at Y 0.09 and the first layer
+        at F600.
+        """
+        from shapely.ops import unary_union
+
+        from meshio import read_stl
+
+        import native_orthotic
+        from constants import BELT_Y, plane_z
+
+        from server.chains.apex_core import prepare_belt_stl
+
+        with tempfile.TemporaryDirectory() as td:
+            wedge_path = Path(td) / "wedge.stl"
+            _write_stl(wedge_path, _belt_wedge_tris())
+            placed, _meta = prepare_belt_stl(wedge_path)
+            wedge_sections = native_orthotic.sections_of(read_stl(placed), 0.0)
+            band_path = Path(td) / "band.stl"
+            _write_stl(band_path, _belt_face_letter_tris())
+            text, report, elapsed = _slice_prepared(band_path)
+            band_placed, _meta_b = prepare_belt_stl(band_path)
+            sections = native_orthotic.sections_of(read_stl(band_placed), 0.0)
+        first = unary_union(wedge_sections[0]["polys"])
+        self.assertEqual(wedge_sections[0]["index"], 1)
+        self.assertAlmostEqual(wedge_sections[0]["c"], plane_z(1), places=3)
+        self.assertLess(first.bounds[1], 0.02)
+        self.assertAlmostEqual(first.bounds[3], 0.92, delta=0.02)
+        self.assertAlmostEqual(first.area, 27.6, delta=1.0)
+        for section in wedge_sections[:4]:
+            plan = native_orthotic._plan_layer(section, bottom_shell=True)
+            outer_y = [
+                point[1]
+                for feature, pts, _w, _s in plan["walls"]
+                if feature == "outer"
+                for point in pts
+            ]
+            self.assertTrue(outer_y, f"Z {section['c']:.3f} printed nothing")
+            self.assertLessEqual(min(outer_y), BELT_Y + 0.02)
+        layers = _layer_extrusions(text)
+        printed = [(z, moves) for z, moves in layers if moves]
+        self.assertTrue(printed, "no extrusion")
+        first_z, first_moves = printed[0]
+        print(
+            f"belt_start Z={first_z:.3f} F={first_moves[0][3]} "
+            f"ymin={[round(min(m[1] for m in moves), 3) for _z, moves in printed[:4]]} "
+            f"time={elapsed:.3f}s holes={report['layers_with_holes']}",
+            flush=True,
+        )
+        self.assertAlmostEqual(first_z, plane_z(1), places=3)
+        self.assertEqual(first_moves[0][3], 600)
+        for z, moves in printed[:4]:
+            section = next(item for item in sections if abs(item["c"] - z) < 0.01)
+            material = unary_union(section["polys"])
+            self.assertLess(material.bounds[1], 0.02, f"Z {z:.3f} is not on the belt")
+            self.assertLessEqual(min(move[1] for move in moves), 0.12)
+        e_sum = sum(move[2] for move in first_moves)
+        length = sum(move[4] for move in first_moves)
+        e_per_mm = e_sum / length
+        print(f"belt_start E/mm={e_per_mm:.4f} path={length:.2f}", flush=True)
+        self.assertGreater(length, 1.0)
+        self.assertAlmostEqual(e_per_mm, 0.1724, delta=0.005)
+        notch_back = False
+        for z, moves in printed:
+            ys = [move[1] for move in moves]
+            if min(ys) <= 0.12 and any(0.95 < y < 1.15 for y in ys):
+                notch_back = True
+                break
+        self.assertTrue(notch_back, "letter notches were pulled down onto the belt")
+        self.assertGreater(report["layers_with_holes"], 0)
+        self.assertEqual(_infill_in_holes(text, sections), 0)
+        self.assertEqual(report["outside_segments"], 0)
+        self.assertLess(elapsed, 12.0)
+
     def test_inner_wall_row_notch_is_not_an_island_hop(self):
         """Production-class chord: both ends on the inner-wall row, across letter notches.
 
@@ -1494,6 +1575,54 @@ def _one_move(path) -> str:
     for x, y in path:
         lines.append(f"G1 X{x:.3f} Y{y:.3f} F12720")
     return "\n".join(lines)
+
+
+def _layer_extrusions(text):
+    """Per ;Z block, extruding moves as (x, y, e, f, dist_mm)."""
+    import math
+
+    layers = []
+    z = None
+    moves = []
+    px = py = None
+    for raw in text.splitlines():
+        if raw.startswith(";Z:"):
+            if z is not None:
+                layers.append((z, moves))
+            z = round(float(raw.split(":", 1)[1]), 3)
+            moves = []
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G0") and not code.startswith("G1"):
+            continue
+        words = {}
+        for word in code.split():
+            if word and word[0] in "XYZEF" and len(word) > 1:
+                try:
+                    words[word[0]] = float(word[1:])
+                except ValueError:
+                    continue
+        if "X" not in words and "Y" not in words:
+            continue
+        x = words.get("X", px)
+        y = words.get("Y", py)
+        if x is None or y is None:
+            continue
+        dist = 0.0 if px is None else math.hypot(x - px, y - py)
+        if z is not None and "E" in words and "X" in words and "Y" in words and dist > 1e-6:
+            moves.append((x, y, words["E"], words.get("F"), dist))
+        px, py = x, y
+    if z is not None:
+        layers.append((z, moves))
+    return layers
+
+
+def _belt_wedge_tris():
+    """30 mm across, on the belt. Plane 1 is Y 0-0.92, about 27 mm².
+
+    Same height as the fixture order's leader wedge. No name, no letter.
+    """
+    return _box_tris(0.0, 0.0, 0.2, 40.0, 30.0, 8.0)
 
 
 def _belt_face_letter_tris():
