@@ -75,6 +75,8 @@ COPY --from=orca-builder /src/resources /app/resources
 COPY server /app/server
 COPY validation /app/validation
 COPY tools /app/tools
+# Native ApexCore engine (VS_APEX_CORE_NATIVE=1). server/chains/apex_core.py imports it from here.
+COPY experiments/native_slicer_handoff/engine /app/experiments/native_slicer_handoff/engine
 COPY scripts/g2b_heelmod /app/scripts/g2b_heelmod
 COPY scripts/golden_gate.py /app/scripts/golden_gate.py
 COPY scripts/golden_chain_proof.py /app/scripts/golden_chain_proof.py
@@ -83,6 +85,9 @@ COPY scripts/docker_headless_slice_proof.sh /app/scripts/docker_headless_slice_p
 RUN chmod +x /app/bin/orca-slicer /app/scripts/docker_headless_slice_proof.sh \
     && python3 -m venv /app/venv \
     && /app/venv/bin/pip install --no-cache-dir -r /app/server/requirements.txt
+
+# Fail the build if the native ApexCore engine is missing or cannot import.
+RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); import native_orthotic, native_validate; from server.chains import apex_core"
 
 ENV PATH="/app/venv/bin:${PATH}"
 ENV PYTHONPATH="/app"
