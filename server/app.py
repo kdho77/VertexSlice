@@ -17,6 +17,17 @@ from starlette.responses import Response
 from server import build_info
 from server.job_store import StoredJob, job_store_from_env
 from server.jobs import DEFAULT_RETENTION_S, PreparedSlice, SliceJobQueue
+from server.printers.dialect import adapt_podoprinter_gcode, measure_belt_length_mm
+from server.printers.line_width import install_podo_slicer_env, restore_slicer_env
+from server.printers.registry import (
+    APEX_V2_ID,
+    PRINTER_OVERRIDE_KEY,
+    PrinterAccessError,
+    PrinterLimitError,
+    authorize_printer,
+    list_printers,
+    resolve_printer,
+)
 from server.profile_registry import (
     DEFAULT_MATERIAL_ID,
     applied_infill_density,
@@ -83,6 +94,21 @@ def materials(_: None = Depends(require_api_key)):
     }
 
 
+@app.get("/v1/printers")
+def printers(
+    x_internal_key: str | None = Header(default=None, alias="X-VertexSlice-Internal-Key"),
+    _: None = Depends(require_api_key),
+):
+    """Public callers see Vertex Apex V2. PodoPrinter SOLE appears only for dogfood."""
+    try:
+        internal = resolve_printer("podoprinter-sole")
+        authorize_printer(internal, x_internal_key, API_KEY)
+        include_internal = True
+    except PrinterAccessError:
+        include_internal = False
+    return {"default": APEX_V2_ID, "printers": list_printers(include_internal)}
+
+
 @app.get("/v1/profiles")
 def profiles(_: None = Depends(require_api_key)):
     return {
@@ -134,10 +160,23 @@ async def _validated_slice(
     print_direction: str | None,
     belt_insole_place: bool,
     material: str | None,
+    printer: str | None = None,
+    internal_key: str | None = None,
 ) -> PreparedSlice:
     """Same 4xx checks as POST /v1/slice, before a slice is queued."""
     try:
         material_spec = resolve_material(material)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        selected = resolve_printer(printer)
+        authorize_printer(selected, internal_key, API_KEY)
+        selected.check_request(material_spec.material_id, material_spec.nozzle_c, material_spec.bed_c)
+    except PrinterAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except PrinterLimitError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -154,6 +193,8 @@ async def _validated_slice(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if "wall_loops" not in overrides and material_spec.default_wall_loops is not None:
         overrides["wall_loops"] = material_spec.default_wall_loops
+    if selected.printer_id != APEX_V2_ID:
+        overrides[PRINTER_OVERRIDE_KEY] = selected.printer_id
 
     suffix = Path(model.filename or "model.stl").suffix or ".stl"
     return PreparedSlice(
@@ -166,6 +207,7 @@ async def _validated_slice(
         overrides=overrides,
         belt_insole_place=belt_insole_place,
         timeout_s=SLICE_GATEWAY_TIMEOUT_S,
+        printer_id=selected.printer_id,
     )
 
 
@@ -178,17 +220,43 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
     try:
         dest = tmpdir / f"model{prepared.suffix}"
         dest.write_bytes(prepared.model_bytes)
-        overrides = prepared.overrides
-        gcode_path, stats = slice_stl(
-            dest,
-            prepared.profile,
-            work_dir=tmpdir / "out",
-            timeout_s=prepared.timeout_s,
-            process_overrides=overrides,
-            belt_insole_place=prepared.belt_insole_place,
-            print_direction=overrides.get("print_direction"),
-            material=prepared.material_id,
-        )
+        printer = resolve_printer(prepared.printer_id)
+        overrides = dict(prepared.overrides)
+        overrides.pop(PRINTER_OVERRIDE_KEY, None)
+        belt_length_mm = None
+        if printer.printer_id != APEX_V2_ID:
+            if prepared.suffix.lower() != ".stl" or not prepared.belt_insole_place:
+                raise HTTPException(
+                    status_code=400,
+                    detail="PodoPrinter SOLE prints one STL insole per file, placed on the belt.",
+                )
+            try:
+                belt_length_mm = measure_belt_length_mm(
+                    dest,
+                    str(overrides.get("print_direction") or DEFAULT_PRINT_DIRECTION),
+                    printer,
+                )
+            except PrinterLimitError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        saved_slicer_env = None
+        if printer.printer_id != APEX_V2_ID:
+            # 1.2 mm nozzle and line widths, only for this printer. Apex V2
+            # keeps calling slice_stl with the production 1.0 mm profiles.
+            saved_slicer_env = install_podo_slicer_env(prepared.material_id)
+        try:
+            gcode_path, stats = slice_stl(
+                dest,
+                prepared.profile,
+                work_dir=tmpdir / "out",
+                timeout_s=prepared.timeout_s,
+                process_overrides=overrides,
+                belt_insole_place=prepared.belt_insole_place,
+                print_direction=overrides.get("print_direction"),
+                material=prepared.material_id,
+            )
+        finally:
+            if saved_slicer_env is not None:
+                restore_slicer_env(saved_slicer_env)
         gcode_text = gcode_path.read_text(encoding="utf-8", errors="replace")
         region_report = None
         if is_3mf_file(dest, filename=prepared.filename):
@@ -214,11 +282,25 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                         "X-VertexSlice-Regions-Prepared": str(region_report["prepared"]),
                     },
                 )
+        if printer.printer_id != APEX_V2_ID:
+            spec = resolve_material(prepared.material_id)
+            try:
+                gcode_text = adapt_podoprinter_gcode(
+                    gcode_text,
+                    printer,
+                    nozzle_c=spec.nozzle_c,
+                    belt_c=spec.bed_c,
+                    belt_length_mm=float(belt_length_mm if belt_length_mm is not None else 0),
+                    material_name=spec.display_name,
+                )
+            except PrinterLimitError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         headers = {
             "X-Slice-Seconds": str(stats.get("elapsed_s", "")),
             "X-Peak-RSS-KB": str(stats.get("peak_rss_kb") or ""),
             "X-Profile-Id": prepared.profile_id,
             "X-Material": prepared.material_id,
+            "X-Printer": printer.printer_id,
         }
         if stats.get("chain"):
             headers["X-Chain"] = str(stats["chain"])
@@ -258,6 +340,7 @@ def build_prepared_slice(stored: StoredJob) -> PreparedSlice:
         overrides=dict(stored.overrides),
         belt_insole_place=stored.belt_insole_place,
         timeout_s=stored.timeout_s,
+        printer_id=str(stored.overrides.get(PRINTER_OVERRIDE_KEY) or APEX_V2_ID),
     )
 
 
@@ -320,10 +403,23 @@ async def slice_endpoint(
         default=None,
         description="Filament: apex_core (default), apex_forge, apex_bounce, apex_light",
     ),
+    printer: str | None = Form(
+        default=None,
+        description="Printer. Omit for Vertex Apex V2. PodoPrinter SOLE is internal dogfood.",
+    ),
+    x_internal_key: str | None = Header(default=None, alias="X-VertexSlice-Internal-Key"),
     _: None = Depends(require_api_key),
 ):
     prepared = await _validated_slice(
-        profile_id, model, wall_loops, infill_density, print_direction, belt_insole_place, material
+        profile_id,
+        model,
+        wall_loops,
+        infill_density,
+        print_direction,
+        belt_insole_place,
+        material,
+        printer,
+        x_internal_key,
     )
     item = slice_queue.submit_sync(prepared)
     outcome = await _await_slice(item, request)
@@ -363,11 +459,24 @@ async def slice_job_endpoint(
         default=None,
         description="Filament: apex_core (default), apex_forge, apex_bounce, apex_light",
     ),
+    printer: str | None = Form(
+        default=None,
+        description="Printer. Omit for Vertex Apex V2. PodoPrinter SOLE is internal dogfood.",
+    ),
+    x_internal_key: str | None = Header(default=None, alias="X-VertexSlice-Internal-Key"),
     _: None = Depends(require_api_key),
 ):
     # Same multipart fields and the same 4xx as POST /v1/slice. Keep the two signatures together.
     prepared = await _validated_slice(
-        profile_id, model, wall_loops, infill_density, print_direction, belt_insole_place, material
+        profile_id,
+        model,
+        wall_loops,
+        infill_density,
+        print_direction,
+        belt_insole_place,
+        material,
+        printer,
+        x_internal_key,
     )
     job_id, position = slice_queue.enqueue(prepared, uuid.uuid4().hex)
     return JSONResponse({"job_id": job_id, "status": "queued", "position": position}, status_code=202)
