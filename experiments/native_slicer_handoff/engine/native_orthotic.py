@@ -59,15 +59,14 @@ PROD_FIRST = 10.0
 BOTTOM_SHELL_LAYERS = 3
 TOP_SHELL_LAYERS = 0
 # Period scale for the approved 26% gyroid. Not retuned: the reference print
-# uses this spacing. 20% is the scale whose extruded length inside the pad
-# matches a uniform 20% field in that same pad, on a flat slab and on a thin
-# curved forefoot. Scale 4.0 (and the rectangle scale 3.144) deposit about
-# 13% there. The other presets stay the rectangle scales. Keep 20% coarser
-# than 2.12 so a 20% rectangle stays shorter than the locked 26% field.
+# uses this spacing. Whole-part 20% stays 4.0, the same preset as c3b5927.
+# A 20% pad inside a 26% part does not use this entry. That regional scale
+# is passed on the modifier and applied only there. The other presets stay
+# the rectangle scales.
 GYROID_DENSITY_SCALE = 2.12
 DENSITY_SCALE = {
     14: 3.664,
-    20: 3.0,
+    20: 4.0,
     26: GYROID_DENSITY_SCALE,
     32: 2.018,
     38: 1.523,
@@ -97,6 +96,14 @@ def scale_for_percent(percent: int) -> float:
         allowed = ", ".join(f"{item}%" for item in sorted(DENSITY_SCALE))
         raise NativeUnsupported(f"unsupported density {percent}% (native presets are {allowed})")
     return DENSITY_SCALE[int(percent)]
+
+
+def _piece_scale(percent: int, scale) -> float:
+    """Global preset scale, unless the modifier carries its own period."""
+    preset = scale_for_percent(int(percent))
+    if scale is None:
+        return preset
+    return float(scale)
 
 
 def _segments(tris: np.ndarray, c: float, eps: float = 1e-7):
@@ -708,21 +715,21 @@ def _order_chains(chains, start):
 
 
 def _split_density(region, modifiers):
-    """Cut the infill region into (geometry, percent) pieces. Modifiers must not overlap."""
+    """Cut the infill region into (geometry, percent, scale) pieces. Modifiers must not overlap."""
     if not modifiers:
-        return [(region, None)]
+        return [(region, None, None)]
     pieces = []
     remaining = region
-    for poly, percent in modifiers:
+    for poly, percent, scale in modifiers:
         if poly is None or poly.is_empty or remaining.is_empty:
             continue
         overlap = remaining.intersection(poly)
         if overlap.is_empty or overlap.area < 0.5:
             continue
-        pieces.append((overlap, percent))
+        pieces.append((overlap, percent, scale))
         remaining = remaining.difference(poly)
     if not remaining.is_empty and remaining.area >= 0.5:
-        pieces.append((remaining, None))
+        pieces.append((remaining, None, None))
     return pieces
 
 
@@ -847,21 +854,21 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
                 # shift the sample phase and move the lines outside the pad.
                 pieces = _split_density(region, modifiers or [])
                 base_scale = scale_for_percent(density_percent)
-                if any(percent is not None for _piece, percent in pieces):
+                if any(percent is not None for _piece, percent, _scale in pieces):
                     full = _gyroid_in(region, section["c"], base_scale)
-                    outside = [piece for piece, percent in pieces if percent is None]
+                    outside = [piece for piece, percent, _scale in pieces if percent is None]
                     if outside:
                         kept = _clip_chains(full, unary_union(outside))
                         infill.extend(kept)
                     origin = (float(region.bounds[0]), float(region.bounds[1]))
                     cursor = infill[-1][-1] if infill and infill[-1] else None
-                    for piece, percent in pieces:
+                    for piece, percent, scale in pieces:
                         if percent is None or piece is None or piece.is_empty or piece.area < 0.5:
                             continue
                         pad = _gyroid_in(
                             piece,
                             section["c"],
-                            scale_for_percent(percent),
+                            _piece_scale(percent, scale),
                             grid_origin=origin,
                         )
                         pad = _order_chains(pad, cursor)
@@ -2022,6 +2029,8 @@ def _modifier_layers(sections, regions, x_offset: float):
             raise NativeUnsupported(f"unsupported region pattern {pattern}")
         percent = int(region["percent"])
         scale_for_percent(percent)
+        override = region.get("scale")
+        scale = None if override is None else float(override)
         tris = np.asarray(region["triangles"], dtype=np.float64)
         if tris.ndim != 3 or tris.shape[1:] != (3, 3) or len(tris) == 0:
             raise NativeUnsupported("hardness region has no mesh")
@@ -2029,11 +2038,11 @@ def _modifier_layers(sections, regions, x_offset: float):
             mod_sections = sections_of(tris, x_offset)
         except ValueError as exc:
             raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc
-        prepared.append((mod_sections, percent))
+        prepared.append((mod_sections, percent, scale))
     by_c = []
     for section in sections:
         mods = []
-        for mod_sections, percent in prepared:
+        for mod_sections, percent, scale in prepared:
             match = next((item for item in mod_sections if abs(item["c"] - section["c"]) < 1e-6), None)
             if match is None:
                 continue
@@ -2042,9 +2051,9 @@ def _modifier_layers(sections, regions, x_offset: float):
                     f"hardness region is non-manifold ({match['open_mm']:.1f} mm open at Z {section['c']:.3f})"
                 )
             shape = unary_union(match["polys"])
-            mods.append((shape, percent))
-        for i, (poly_a, pct_a) in enumerate(mods):
-            for poly_b, pct_b in mods[i + 1 :]:
+            mods.append((shape, percent, scale))
+        for i, (poly_a, pct_a, _scale_a) in enumerate(mods):
+            for poly_b, pct_b, _scale_b in mods[i + 1 :]:
                 if pct_a == pct_b:
                     continue
                 shared = poly_a.intersection(poly_b)

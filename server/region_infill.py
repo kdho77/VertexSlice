@@ -23,9 +23,11 @@ mesh and from the modifier mesh. The wall band (two 1.00 mm beads, overlap
 What remains inside the modifier is the pad. What remains outside every
 modifier is the baseline. Sparse extrusions are clipped to those polygons
 in machine millimetres, and the two rates (length / area) use that same
-rule. Layers are summed by area, including a pad layer that received no
-infill (its rate is 0). There is no second baseline and no comparison
-against layers that were not sectioned.
+rule. A layer counts only when that same layer has both an eligible pad
+and an eligible outside. A pad that covers the whole sparse interior on a
+layer is not compared with some other layer; that layer is insufficient
+evidence and the region fails. A layer with pad area and no pad infill
+still counts, at rate 0. There is no line-footprint area and no cloud area.
 """
 from __future__ import annotations
 
@@ -490,6 +492,7 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
         area_out = 0.0
         len_out = 0.0
         layers = 0
+        full_cover = 0
         z_vals: list[float] = []
         segment_count = 0
         for height in heights:
@@ -506,27 +509,43 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
                     continue
                 outside_geom = _polygonal(outside_geom.difference(section))
             layer_segments = by_height.get(height, [])
-            if inside.area >= _MIN_REGION_AREA:
+            inside_ok = inside.area >= _MIN_REGION_AREA
+            outside_ok = outside_geom.area >= _MIN_REGION_AREA
+            if inside_ok and not outside_ok:
+                # This layer has a pad and no outside on the same section.
+                # Another layer's field is not a baseline for it.
+                full_cover += 1
                 layers += 1
-                area_in += float(inside.area)
-                clipped = _clipped_length(layer_segments, inside)
-                len_in += clipped
-                if clipped > 0:
-                    minx, miny, maxx, maxy = inside.bounds
-                    segment_count += sum(
-                        1
-                        for seg in layer_segments
-                        if minx <= (float(seg["gx0"]) + float(seg["gx1"])) / 2.0 <= maxx
-                        and miny <= (float(seg["gy0"]) + float(seg["gy1"])) / 2.0 <= maxy
-                    )
                 span = _model_z_span(inside, y_off)
                 if span is not None:
                     z_vals.extend(span)
-            if outside_geom.area >= _MIN_REGION_AREA:
-                area_out += float(outside_geom.area)
-                len_out += _clipped_length(layer_segments, outside_geom)
+                continue
+            if not inside_ok or not outside_ok:
+                continue
+            layers += 1
+            area_in += float(inside.area)
+            clipped = _clipped_length(layer_segments, inside)
+            len_in += clipped
+            area_out += float(outside_geom.area)
+            len_out += _clipped_length(layer_segments, outside_geom)
+            if clipped > 0:
+                minx, miny, maxx, maxy = inside.bounds
+                segment_count += sum(
+                    1
+                    for seg in layer_segments
+                    if minx <= (float(seg["gx0"]) + float(seg["gx1"])) / 2.0 <= maxx
+                    and miny <= (float(seg["gy0"]) + float(seg["gy1"])) / 2.0 <= maxy
+                )
+            span = _model_z_span(inside, y_off)
+            if span is not None:
+                z_vals.extend(span)
         ratio = None
-        if area_in >= _MIN_REGION_AREA and area_out >= _MIN_REGION_AREA and len_out > 0:
+        if (
+            full_cover == 0
+            and area_in >= _MIN_REGION_AREA
+            and area_out >= _MIN_REGION_AREA
+            and len_out > 0
+        ):
             ratio = (len_in / area_in) / (len_out / area_out)
         measured.append(
             {
@@ -535,6 +554,7 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
                 "area_out": area_out,
                 "len_out": len_out,
                 "layers": layers,
+                "full_cover": full_cover,
                 "z_vals": z_vals,
                 "segments": segment_count,
                 "ratio": ratio,
@@ -562,7 +582,17 @@ def analyze_regions(
     inset = SPARSE_INSET_MM if wall_inset_mm is None else float(wall_inset_mm)
     if part_tris is None:
         rows = [
-            {"area_in": 0.0, "len_in": 0.0, "area_out": 0.0, "len_out": 0.0, "layers": 0, "z_vals": [], "segments": 0, "ratio": None}
+            {
+                "area_in": 0.0,
+                "len_in": 0.0,
+                "area_out": 0.0,
+                "len_out": 0.0,
+                "layers": 0,
+                "full_cover": 0,
+                "z_vals": [],
+                "segments": 0,
+                "ratio": None,
+            }
             for _region in regions
         ]
     else:
@@ -571,7 +601,15 @@ def analyze_regions(
     for region, row in zip(regions, rows):
         requested = _percent(region["density"])
         measured = None if row["ratio"] is None else global_density_pct * row["ratio"]
-        verified, reason = _verdict(measured, requested, global_density_pct, row["area_in"], row["area_out"], row["len_out"])
+        verified, reason = _verdict(
+            measured,
+            requested,
+            global_density_pct,
+            row["area_in"],
+            row["area_out"],
+            row["len_out"],
+            full_cover=row.get("full_cover", 0),
+        )
         overlap = _intersection_volume(region, part_bounds)
         volume = _box_volume(region)
         z_vals = row["z_vals"]
@@ -614,7 +652,13 @@ def _verdict(
     area_in: float,
     area_out: float,
     length_out: float,
+    full_cover: int = 0,
 ) -> tuple[bool, str]:
+    if full_cover:
+        return False, (
+            f"pad covers the sparse interior on {full_cover} layers; "
+            "no same-layer baseline"
+        )
     if area_in < _MIN_REGION_AREA:
         return False, "no sparse interior inside the modifier"
     if area_out < _MIN_REGION_AREA or length_out <= 0 or measured is None:
@@ -670,8 +714,15 @@ def verify_sliced_regions(
             print_direction=direction,
             place=belt_insole_place,
         )
-        part_tris = load_stl_triangles(meta["placed_main_stl"])
-        regions = list(meta.get("placed_modifiers") or [])
+        # Read the placed solid before this directory is removed. Modifier
+        # triangles are already in memory on the meta dict; copy them so the
+        # verdict does not keep a path into the temp dir.
+        part_tris = np.array(load_stl_triangles(meta["placed_main_stl"]), dtype=np.float64, copy=True)
+        regions = []
+        for mod in meta.get("placed_modifiers") or []:
+            copied = dict(mod)
+            copied["triangles"] = [tuple(tuple(float(v) for v in p) for p in tri) for tri in mod.get("triangles") or []]
+            regions.append(copied)
     if not regions:
         return {
             "prepared": 0,
