@@ -219,22 +219,32 @@ def native_time_limit_s() -> float:
     return limit
 
 
-def regional_infill_scale(global_percent: int, region_percent: int) -> float | None:
-    """Gyroid period for a harder modifier, taken from that base's spacing.
+# Period for a 20% pad inside a 26% part. Whole-part 20% stays
+# DENSITY_SCALE[20] (4.0) and is not this number. Kept so the sample pad
+# stays on the spacing that measures about 18.3%. The fixed-gyroid flag
+# does not use this period.
+REGIONAL_SOFT_PAD_SCALE = 3.0
+REGIONAL_SOFT_PAD_PERCENT = 20
+REGIONAL_SOFT_PAD_GLOBAL = 26
 
-    None means there is no second period. Equal percents use the base field.
-    A softer element also returns None: the base gyroid is kept and the
-    extrusion multiplier is element/base (see ``flow_multiplier``). A harder
-    element is the base period times base/region. ``DENSITY_SCALE[region]``
-    is not used. That table is not monotonic (14% is 3.664 and 20% is 4.0),
-    so it is the wrong spacing for a region inside a different base.
+
+def regional_infill_scale(global_percent: int, region_percent: int) -> float | None:
+    """Gyroid period for one modifier, taken from that base's own spacing.
+
+    None means the modifier uses the base field. Equal percents are that
+    case. A 20% region in a 26% part stays at 3.0. Every other pair is the
+    base period times base/region. ``DENSITY_SCALE[region]`` is not used.
+    ``VERTEXSLICE_APEXCORE_FIXED_GYROID=1`` returns None for every pair:
+    there is one period, the 26% gyroid, and hardness is extrusion volume.
     """
     global_percent = int(global_percent)
     region_percent = int(region_percent)
-    if region_percent <= global_percent:
-        return None
-    from native_orthotic import scale_for_percent
+    from native_orthotic import fixed_gyroid_enabled, scale_for_percent
 
+    if fixed_gyroid_enabled() or region_percent == global_percent:
+        return None
+    if global_percent == REGIONAL_SOFT_PAD_GLOBAL and region_percent == REGIONAL_SOFT_PAD_PERCENT:
+        return REGIONAL_SOFT_PAD_SCALE
     return scale_for_percent(global_percent) * (global_percent / float(region_percent))
 
 

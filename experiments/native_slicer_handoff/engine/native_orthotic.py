@@ -12,6 +12,7 @@ returned. A failure raises and nothing is written by the caller.
 from __future__ import annotations
 
 import math
+import os
 import struct
 import sys
 import tempfile
@@ -24,6 +25,7 @@ from shapely.prepared import prep
 
 from constants import (
     BELT_Y,
+    FLOW_ABS_MAX,
     GYROID_K,
     H,
     OVERLAP,
@@ -34,7 +36,7 @@ from constants import (
     plane_z,
     q3,
 )
-from extrusion import extrusion_length
+from extrusion import bead_area, extrusion_length
 from gyroid import gyroid_chains
 from meshio import read_stl
 
@@ -61,10 +63,10 @@ BOTTOM_SHELL_LAYERS = 3
 TOP_SHELL_LAYERS = 0
 # Period scale for the approved 26% gyroid. Not retuned: the reference print
 # uses this spacing. Whole-part presets stay this table, including 20% at 4.0.
-# A softer element does not look up a period here. It keeps this base spacing
-# and scales extrusion by element/base. A harder element does not look itself
-# up here either. Its period is the base period times base/element.
+# VERTEXSLICE_APEXCORE_FIXED_GYROID=1 keeps this 26% period for every preset
+# and sets hardness by extrusion volume. The table itself does not change.
 GYROID_DENSITY_SCALE = 2.12
+REFERENCE_PERCENT = 26
 DENSITY_SCALE = {
     14: 3.664,
     20: 4.0,
@@ -107,19 +109,51 @@ def _piece_scale(percent: int, scale) -> float:
     return float(scale)
 
 
-def flow_multiplier(base_percent: int, region_percent: int) -> float | None:
-    """Extrusion multiplier for one element. None when the element is not softer.
+def fixed_gyroid_enabled() -> bool:
+    """One 26% gyroid, hardness by extrusion. Default off, so presets stay put."""
+    return os.environ.get("VERTEXSLICE_APEXCORE_FIXED_GYROID", "").strip() == "1"
 
-    Softer than the base keeps the base gyroid and deposits
-    ``region / base`` of the filament. The value is that ratio, computed for
-    the pair. There is no table of combinations. Equal and harder elements
-    do not use it: equal is the base field, harder keeps its own spacing.
+
+def hardness_multiplier(percent: int) -> float:
+    """Sparse-infill extrusion versus the 26% bead. Computed, not a table."""
+    return int(percent) / float(REFERENCE_PERCENT)
+
+
+def flow_multiplier(percent: int, region_percent: int | None = None) -> float | None:
+    """Extrusion multiplier for a preset. None while the fixed gyroid is off.
+
+    ``flow_multiplier(20)`` and ``flow_multiplier(26, 20)`` are both 20/26.
+    The second argument is the element. The base percent does not enter the
+    ratio: base and element are each preset/26.
     """
-    base_percent = int(base_percent)
-    region_percent = int(region_percent)
-    if region_percent >= base_percent or base_percent <= 0:
+    if not fixed_gyroid_enabled():
         return None
-    return region_percent / float(base_percent)
+    target = percent if region_percent is None else region_percent
+    return hardness_multiplier(target)
+
+
+def sparse_mm3_per_mm(multiplier: float) -> float:
+    """Filament volume per millimetre of sparse centerline at this multiplier."""
+    return bead_area(SPARSE_WALL_W) * float(multiplier)
+
+
+def capped_sparse_speed(multiplier: float, requested_mm_s: float) -> float:
+    """Sparse feed that stays under the profile volumetric ceiling.
+
+    The ceiling is ``FLOW_ABS_MAX`` (35 mm^3/s), the ApexCore filament limit.
+    A multiplier at or below 1 keeps the requested feed. Above that, the feed
+    drops to the whole millimetre per second that keeps volume at or under the
+    ceiling, and it never rises above the feed the layer already chose.
+    """
+    requested_mm_s = float(requested_mm_s)
+    multiplier = float(multiplier)
+    if multiplier <= 1.0 + 1e-12 or requested_mm_s <= 0:
+        return requested_mm_s
+    per_mm = sparse_mm3_per_mm(multiplier)
+    if per_mm * requested_mm_s <= FLOW_ABS_MAX + 1e-9:
+        return requested_mm_s
+    whole = math.floor(FLOW_ABS_MAX / per_mm + 1e-9)
+    return min(requested_mm_s, float(max(whole, 1)))
 
 
 def _segments(tris: np.ndarray, c: float, eps: float = 1e-7):
@@ -878,13 +912,17 @@ def _geom_points(geom):
             yield Point(geom.coords[-1])
 
 
-def _flow_at(point, zones, bond) -> float:
-    if bond is not None and not bond.is_empty and bond.covers(point):
-        return 1.0
+def _body_multiplier(point, zones, default: float) -> float:
     for poly, mult in zones:
         if poly.covers(point):
-            return mult
-    return 1.0
+            return float(mult)
+    return float(default)
+
+
+def _flow_at(point, zones, bond, default: float = 1.0) -> float:
+    if bond is not None and not bond.is_empty and bond.covers(point):
+        return 1.0
+    return _body_multiplier(point, zones, default)
 
 
 def _apply_soft_flow(chains, zones, bond):
@@ -916,7 +954,54 @@ def _apply_soft_flow(chains, zones, bond):
     return flowed
 
 
-def _split_flow_chain(chain, line, zones, bond, soft_cover, soft_boundary, bond_boundary):
+def _apply_fixed_flow(chains, zones, bond, default: float):
+    """One 26% gyroid. Each segment's extrusion is the preset that contains it.
+
+    ``default`` is the base preset over 26. A modifier zone replaces that with
+    its own preset over 26. The wall-bond band is 1, the reference bead, on
+    every preset. A chain that is already at 1 and misses every zone is the
+    original list, so a 26% file with no modifier is unchanged.
+    """
+    default = float(default)
+    zones = [(poly, float(mult)) for poly, mult in zones if poly is not None and not poly.is_empty]
+    soft = unary_union([poly for poly, _mult in zones]) if zones else Polygon()
+    soft_boundary = None if soft.is_empty else soft.boundary
+    bond_boundary = None if bond is None or bond.is_empty else bond.boundary
+    flowed = []
+    for chain in chains:
+        if len(chain) < 2:
+            flowed.append(chain)
+            continue
+        line = LineString(chain)
+        if line.length <= 0:
+            flowed.append(chain)
+            continue
+        hits_zone = soft_boundary is not None and soft_boundary.intersects(line)
+        hits_bond = False
+        if bond_boundary is not None and bond_boundary.intersects(line):
+            mid_m = _body_multiplier(line.interpolate(0.5), zones, default)
+            zone_changes = hits_zone and any(abs(mult - 1.0) > 1e-12 for _poly, mult in zones)
+            if abs(mid_m - 1.0) > 1e-12 or zone_changes:
+                hits_bond = True
+        inside_zone = bool(zones) and soft.covers(Point(chain[0]))
+        if not hits_zone and not hits_bond:
+            mult = default
+            if inside_zone:
+                mult = _body_multiplier(Point(chain[len(chain) // 2]), zones, default)
+            if abs(mult - 1.0) <= 1e-12:
+                flowed.append(chain)
+            else:
+                flowed.append(_FlowChain(list(chain), [mult] * (len(chain) - 1)))
+            continue
+        flowed.append(
+            _split_flow_chain(
+                chain, line, zones, bond, None, soft_boundary, bond_boundary, default
+            )
+        )
+    return flowed
+
+
+def _split_flow_chain(chain, line, zones, bond, soft_cover, soft_boundary, bond_boundary, default: float = 1.0):
     vertex_d = [0.0]
     for point in chain[1:-1]:
         vertex_d.append(float(line.project(Point(point))))
@@ -933,7 +1018,9 @@ def _split_flow_chain(chain, line, zones, bond, soft_cover, soft_boundary, bond_
             continue
         hit = line.intersection(boundary)
         for point in _geom_points(hit):
-            if inside_only and not soft_cover.covers(point):
+            if inside_only and soft_cover is not None and not soft_cover.covers(point):
+                continue
+            if inside_only and soft_cover is None and abs(_body_multiplier(point, zones, default) - 1.0) <= 1e-9:
                 continue
             distance = float(line.project(point))
             if distance <= 1e-4 or distance >= line.length - 1e-4:
@@ -965,7 +1052,7 @@ def _split_flow_chain(chain, line, zones, bond, soft_cover, soft_boundary, bond_
         if nxt == points[-1]:
             continue
         mid = line.interpolate((start + end) / 2.0)
-        flows.append(_flow_at(mid, zones, bond))
+        flows.append(_flow_at(mid, zones, bond, default))
         points.append(nxt)
     if len(points) < 2 or len(flows) != len(points) - 1:
         return chain
@@ -974,7 +1061,7 @@ def _split_flow_chain(chain, line, zones, bond, soft_cover, soft_boundary, bond_
     return _FlowChain(points, flows)
 
 
-def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modifiers=None):
+def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modifiers=None, spacing_only: bool = False):
     """Two walls, then gyroid at the requested density. A thin section stays walls only.
 
     Each loop is its own wall. A hole (a name letter) is walled on its boundary.
@@ -1025,68 +1112,62 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
         if not region.is_empty and region.area > 1.0:
             if bottom_shell:
                 infill = _concentric(region, wall_w)
+            elif fixed_gyroid_enabled() and not spacing_only:
+                # Every preset uses the 26% centerlines. Hardness is the
+                # extrusion multiplier preset/26, including the base. The
+                # wall-bond band stays at multiplier 1.
+                field = _gyroid_in(region, section["c"], scale_for_percent(REFERENCE_PERCENT))
+                zones = []
+                for poly, percent, _scale in modifiers or []:
+                    if percent is None or poly is None or poly.is_empty:
+                        continue
+                    if int(percent) == int(density_percent):
+                        continue
+                    zones.append((poly, hardness_multiplier(int(percent))))
+                infill.extend(
+                    _apply_fixed_flow(field, zones, _bond_ring(region), hardness_multiplier(density_percent))
+                )
             else:
-                # The global field is built on the whole interior. A harder
-                # modifier is the same gyroid family on that same grid, at the
+                # The global field is built on the whole interior, then clipped.
+                # A modifier is the same gyroid family on that same grid, at the
                 # region's period, clipped to the pad. A pad-sized grid would
                 # shift the sample phase and move the lines outside the pad.
-                # A softer modifier is not a second field: the base lines run
-                # through it and only the filament amount changes.
                 base_scale = scale_for_percent(density_percent)
-                flow_inputs = []
-                space_mods = []
+                # Same period as the base: the base field already fills that
+                # volume. Cutting it out and drawing it again splits chains
+                # on the modifier boundary.
+                active_mods = []
                 for poly, percent, scale in modifiers or []:
-                    if percent is None:
-                        continue
-                    pct = int(percent)
-                    if pct == int(density_percent):
-                        continue
-                    mult = flow_multiplier(density_percent, pct)
-                    if mult is not None:
-                        flow_inputs.append((poly, pct, mult))
-                        continue
-                    if math.isclose(
-                        _piece_scale(pct, scale), base_scale, rel_tol=0.0, abs_tol=1e-9
+                    if percent is not None and math.isclose(
+                        _piece_scale(int(percent), scale), base_scale, rel_tol=0.0, abs_tol=1e-9
                     ):
                         continue
-                    space_mods.append((poly, percent, scale))
-                if not flow_inputs and not space_mods:
-                    infill.extend(_gyroid_in(region, section["c"], base_scale))
-                else:
-                    pieces = _split_density(region, space_mods) if space_mods else [(region, None, None)]
-                    harder = any(percent is not None for _piece, percent, _scale in pieces)
+                    active_mods.append((poly, percent, scale))
+                pieces = _split_density(region, active_mods)
+                if any(percent is not None for _piece, percent, _scale in pieces):
                     full = _gyroid_in(region, section["c"], base_scale)
-                    if harder:
-                        outside = [piece for piece, percent, _scale in pieces if percent is None]
-                        base_chains = _clip_chains(full, unary_union(outside)) if outside else []
-                    else:
-                        base_chains = full
-                    if flow_inputs:
-                        zones = []
-                        for piece, _percent, mult in _split_density(region, flow_inputs):
-                            if _percent is None or piece is None or piece.is_empty:
-                                continue
-                            zones.append((piece, float(mult)))
-                        if zones:
-                            base_chains = _apply_soft_flow(base_chains, zones, _bond_ring(region))
-                    infill.extend(base_chains)
-                    if harder:
-                        origin = (float(region.bounds[0]), float(region.bounds[1]))
-                        cursor = infill[-1][-1] if infill and infill[-1] else None
-                        for piece, percent, scale in pieces:
-                            if percent is None or piece is None or piece.is_empty or piece.area < 0.5:
-                                continue
-                            pad = _gyroid_in(
-                                piece,
-                                section["c"],
-                                _piece_scale(percent, scale),
-                                grid_origin=origin,
-                            )
-                            pad = _order_chains(pad, cursor)
-                            infill.extend(pad)
-                            if pad:
-                                cursor = pad[-1][-1]
-                sparse = bool(infill)
+                    outside = [piece for piece, percent, _scale in pieces if percent is None]
+                    if outside:
+                        kept = _clip_chains(full, unary_union(outside))
+                        infill.extend(kept)
+                    origin = (float(region.bounds[0]), float(region.bounds[1]))
+                    cursor = infill[-1][-1] if infill and infill[-1] else None
+                    for piece, percent, scale in pieces:
+                        if percent is None or piece is None or piece.is_empty or piece.area < 0.5:
+                            continue
+                        pad = _gyroid_in(
+                            piece,
+                            section["c"],
+                            _piece_scale(percent, scale),
+                            grid_origin=origin,
+                        )
+                        pad = _order_chains(pad, cursor)
+                        infill.extend(pad)
+                        if pad:
+                            cursor = pad[-1][-1]
+                else:
+                    infill.extend(_gyroid_in(region, section["c"], base_scale))
+            sparse = bool(infill)
     return {
         "walls": walls,
         "infill": infill,
@@ -1918,8 +1999,9 @@ class _Out:
             self.add(f";TYPE:{feature}")
             self.feature = feature
         self.add(f";WIDTH:{width:.5f}")
-        # Softer gyroid keeps this width. ``flow`` scales filament length, not
-        # the bead passed to the wide-bead formula, and not the feed.
+        # The nominal width stays 1.00 mm. ``flow`` scales filament length.
+        # A sparse segment whose multiplier would exceed 35 mm^3/s is slowed.
+        # Walls, solids, and travels do not read ``flow``.
         flow = getattr(pts, "flow", None)
         for index, (x, y) in enumerate(pts):
             if self.x is None:
@@ -1930,9 +2012,14 @@ class _Out:
             if dist < 5e-4:
                 continue
             e = extrusion_length(width, dist)
+            mult = 1.0
             if flow is not None and index > 0:
-                e *= float(flow[index - 1])
-            self.add(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f} F{feed(speed)}")
+                mult = float(flow[index - 1])
+                e *= mult
+            segment_speed = speed
+            if feature == "Sparse infill":
+                segment_speed = capped_sparse_speed(mult, speed)
+            self.add(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f} F{feed(segment_speed)}")
             self.x, self.y = x, y
             self.filament += e
 
@@ -1995,6 +2082,39 @@ def _production_end(filament, layers):
         ]
     )
     return lines
+
+
+def _layer_busy(moves) -> float:
+    """Seconds of extrusion in the layer, at the speeds the moves already carry."""
+    busy = 0.0
+    for kind, pts, _w, speed, _tag in moves:
+        if kind == "travel" or not speed:
+            continue
+        busy += _length(pts) / speed
+    return busy
+
+
+def _scale_extrusion(moves, scale: float):
+    """Apply one slowdown to every extrusion. Travels stay at the travel feed."""
+    if abs(scale - 1.0) <= 1e-15:
+        return moves
+    scaled = []
+    for kind, pts, width, speed, tag in moves:
+        if kind == "travel":
+            scaled.append((kind, pts, width, speed, tag))
+        else:
+            scaled.append((kind, pts, width, speed * scale, tag))
+    return scaled
+
+
+def _spacing_time_differs(density_percent: int, modifiers) -> bool:
+    """The fixed 26% field is a different length from the spacing field."""
+    if int(density_percent) != REFERENCE_PERCENT:
+        return True
+    for _poly, percent, _scale in modifiers or []:
+        if percent is not None and int(percent) != REFERENCE_PERCENT:
+            return True
+    return False
 
 
 def _slow(moves, floor_s):
@@ -2333,9 +2453,31 @@ def build_gcode(
     moves_by_layer = []
     prev = None
     first_printed = False
-    for section, plan in zip(sections, plans):
+    # A coarser spacing field can be short enough to slow the walls while the
+    # 26% field is not. Short layers take the spacing plan's slowdown so the
+    # walls keep that feed. Long layers are over the floor either way.
+    slow_margin = MIN_LAYER_S * (DENSITY_SCALE[14] / float(DENSITY_SCALE[26])) + 0.25
+    for section, plan, mods in zip(sections, plans, modifiers):
         moves = _emit_paths(section, plan)
-        moves, _scale = _slow(moves, MIN_LAYER_S)
+        has_gyroid = any(kind == "gyroid" for kind, _pts, _w, _s, _tag in moves)
+        if (
+            fixed_gyroid_enabled()
+            and first_printed
+            and has_gyroid
+            and _layer_busy(moves) < slow_margin
+            and _spacing_time_differs(density_percent, mods)
+        ):
+            shadow = _plan_layer(
+                section,
+                bottom_shell=False,
+                density_percent=int(density_percent),
+                modifiers=mods,
+                spacing_only=True,
+            )
+            _shadow, scale = _slow(_emit_paths(section, shadow), MIN_LAYER_S)
+            moves = _scale_extrusion(moves, scale)
+        else:
+            moves, _scale = _slow(moves, MIN_LAYER_S)
         # The approved first layer is F600. A short toe used to be slowed
         # from the outer-wall feed instead, because the empty first belt
         # step consumed the first-layer cap.

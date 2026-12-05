@@ -25,10 +25,12 @@ modifier is the baseline. Sparse extrusions are clipped to those polygons
 in machine millimetres. The rate is deposited filament length (the E word,
 which is the volume up to the constant 1.75 mm filament area) divided by
 that area. A full-width wall bond is the outer 0.230 mm of the sparse
-interior. When that band inside the pad was extruded fuller than the pad's
-own interior, the band is left out of the pad's area and volume so the
-bond does not read as the element's density. The baseline stays the whole
-outside, which is one width. A layer counts only when that same layer has
+interior and is printed at the reference bead. When that band's filament
+per millimetre differs from the interior it belongs to, on the pad or on
+the baseline, the band is left out of that side so the reference bead does
+not read as the preset. The equivalent percent is the global density times
+the volume-per-area ratio, which is 26% times the multiplier ratio when
+every centerline is the 26% gyroid. A layer counts only when that same layer has
 both an eligible pad and an eligible outside. A pad that covers the whole
 sparse interior on a layer is not compared with some other layer; that
 layer is insufficient evidence and the region fails. A layer with pad area
@@ -510,8 +512,9 @@ def resolve_y_offset(material: str | None, fallback: float | None, engine: str |
 def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: float) -> list[dict]:
     """Volume per area for each modifier, one denominator definition.
 
-    Volume is the clipped E. When the pad's wall-bond band is fuller than
-    the pad interior, that band is removed from the pad side only.
+    Volume is the clipped E. When a wall-bond band carries a different
+    filament per millimetre than the interior beside it, that band is
+    removed from the side it sits on.
     """
     shells = _bottom_shell_zs(gcode)
     heights = _layer_heights(gcode, segments)
@@ -549,6 +552,11 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
         area_out = 0.0
         len_out = 0.0
         vol_out = 0.0
+        area_out_core = 0.0
+        len_out_core = 0.0
+        vol_out_core = 0.0
+        len_out_bond = 0.0
+        vol_out_bond = 0.0
         layers = 0
         full_cover = 0
         z_vals: list[float] = []
@@ -605,6 +613,21 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
                 band_len, band_vol = _clipped_deposit(layer_segments, band, min_area=0.05)
                 len_bond += band_len
                 vol_bond += band_vol
+            if not bond.is_empty:
+                out_core = _polygonal(outside_geom.difference(bond))
+                out_band = _polygonal(outside_geom.intersection(bond))
+            else:
+                out_core = outside_geom
+                out_band = Polygon()
+            if out_core.area >= _MIN_REGION_AREA:
+                area_out_core += float(out_core.area)
+                out_core_len, out_core_vol = _clipped_deposit(layer_segments, out_core)
+                len_out_core += out_core_len
+                vol_out_core += out_core_vol
+            if out_band.area >= 0.05:
+                out_band_len, out_band_vol = _clipped_deposit(layer_segments, out_band, min_area=0.05)
+                len_out_bond += out_band_len
+                vol_out_bond += out_band_vol
             if clipped > 0:
                 minx, miny, maxx, maxy = inside.bounds
                 segment_count += sum(
@@ -624,16 +647,26 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
             and len_out > 0
             and vol_out > 0
         ):
+            def _apart(vol_a, len_a, vol_b, len_b) -> bool:
+                if min(len_a, len_b) <= 1.0 or vol_a <= 0 or vol_b <= 0:
+                    return False
+                rate_a = vol_a / len_a
+                rate_b = vol_b / len_b
+                return rate_a > rate_b * _BOND_FULL_RATIO or rate_b > rate_a * _BOND_FULL_RATIO
+
+            pad_apart = _apart(vol_bond, len_bond, vol_core, len_core)
+            base_apart = _apart(vol_out_bond, len_out_bond, vol_out_core, len_out_core)
             use_core = (
-                len_bond > 1.0
+                (pad_apart or base_apart)
                 and len_core > 1.0
                 and area_core >= _MIN_REGION_AREA
                 and vol_core > 0
-                and vol_bond > 0
-                and (vol_bond / len_bond) > (vol_core / len_core) * _BOND_FULL_RATIO
+                and len_out_core > 1.0
+                and area_out_core >= _MIN_REGION_AREA
+                and vol_out_core > 0
             )
             if use_core:
-                ratio = (vol_core / area_core) / (vol_out / area_out)
+                ratio = (vol_core / area_core) / (vol_out_core / area_out_core)
             else:
                 ratio = (vol_in / area_in) / (vol_out / area_out)
         measured.append(
