@@ -290,7 +290,7 @@ def _native_percent(process_overrides: dict | None) -> int:
     return percent
 
 
-def _native_regions(prep_meta: dict, global_percent: int = 26) -> list[dict]:
+def _native_regions(prep_meta: dict, global_percent: int = 26, *, fixed_gyroid: bool = False) -> list[dict]:
     from native_orthotic import NativeUnsupported
 
     subtypes = set(prep_meta.get("volume_subtypes") or [])
@@ -312,9 +312,12 @@ def _native_regions(prep_meta: dict, global_percent: int = 26) -> list[dict]:
             "percent": int(density),
             "pattern": "gyroid",
         }
-        scale = regional_infill_scale(global_percent, int(density))
-        if scale is not None:
-            entry["scale"] = scale
+        # fixed_gyroid skips the spacing period. The default argument is the
+        # live ApexCore path and still reads regional_infill_scale.
+        if not fixed_gyroid:
+            scale = regional_infill_scale(global_percent, int(density))
+            if scale is not None:
+                entry["scale"] = scale
         regions.append(entry)
     declared = prep_meta.get("regions_applied")
     if declared and len(regions) != int(declared):
