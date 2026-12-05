@@ -79,11 +79,23 @@ Production stays on that Orca chain until a physical print of this path is accep
 - Whole-part 20% failed `travel_inside` on two heel chords the 0.02 mm cover accepted (Z 232.893, raw leak 1.393 mm; Z 239.398, raw leak 0.606 mm). Those chords are walked. Extrusion lines still match c3b5927. Whole-part 14, 26, 32, and 38, and the 26/20 pad at scale 3.0, are byte-identical to the engine before that walk.
 - Native failure is `NativeSliceFailed`. Sync slice and the jobs result return HTTP 422 with the reason. Orca is not called.
 - `Dockerfile.server-native-patch` copies `server/chains/apex_core.py` and `server/app.py` as well as the engine and `region_infill.py`. No image was built and nothing was deployed.
+- 5×5 through `POST /v1/slice/jobs`, sample insole, pad box X 110–140, Y −50–50, Z 2.4–6.8. Every cell passed the unchanged validator. Walls, the header through the first move (regions note removed), and the end block (filament line removed) match a no-modifier slice of that base. Sparse segments outside the pad match. The first extrusion is F600, the file contains the belt pin `Y0.090`, and the toolpath is toe-first (low-Z height is more than 2 mm below the high-Z height). Measured percent, left / right:
+
+| base \ element | 14 | 20 | 26 | 32 | 38 |
+| --- | --- | --- | --- | --- | --- |
+| 14 | 13.57 / 13.57 | 18.46 / 18.95 | 23.98 / 24.61 | 29.31 / 29.74 | 34.59 / 35.08 |
+| 20 | 14.15 / 14.53 | 19.06 / 18.37 | 24.41 / 23.59 | 29.56 / 28.89 | 35.18 / 34.48 |
+| 26 | 15.25 / 14.81 | 18.62 / 18.50 | 26.78 / 26.61 | 33.30 / 33.21 | 37.28 / 37.08 |
+| 32 | 15.02 / 15.25 | 20.85 / 20.07 | 26.35 / 25.95 | 32.64 / 32.54 | 38.77 / 38.68 |
+| 38 | 14.61 / 15.31 | 18.75 / 19.22 | 25.13 / 25.41 | 31.48 / 32.03 | 35.18 / 35.56 |
+
+26/20 is the previous result (left 18.62, right 18.50). 32/20 is 20.85 / 20.07, where the old path used period 4.0.
 
 ### Open
 
 - Two modifiers of different density that overlap on a layer are still rejected (`overlapping hardness regions`). There is no precedence rule for which density wins the shared area. Same-density overlap is allowed.
-- The 5×5 jobs matrix and the two-element case are recorded below once the suite finishes. Real order meshes, a hardware print, and the live Railway image were not run. Live image `b4003699` stays the rollback target.
+- A modifier that covers the sparse interior on a layer is still refused: there is no same-layer baseline. Two full-width elements do that. The two-element check uses two partial pads that do not overlap (raw X 110–122 at 38%, X 128–140 at 20%, both Y −50–50, Z 2.4–6.8) inside a 26% part. Measured on the sample: left 36.32% and 19.20%, right 36.96% and 19.52%.
+- Real order meshes, a hardware print, and the live Railway image were not run. Live image `b4003699` stays the rollback target.
 
 ### Decisions
 
