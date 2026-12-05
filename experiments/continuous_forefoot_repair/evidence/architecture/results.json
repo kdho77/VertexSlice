@@ -1,0 +1,2335 @@
+{
+  "binary_sha256": "1bc7e1ba0504dab6d61b7623b741a04c4d6158be1cb8e36857a757af478abe95",
+  "resources": "/agent/repos/VertexSlice/resources",
+  "y_mach_offset": "y_mach_offset = -1.146000",
+  "model": "/tmp/native-exp/livebase/model_belt270.stl",
+  "baseline_parity": {
+    "lines": [
+      134162,
+      134162
+    ],
+    "equal_after_stamp_and_object_id": true
+  },
+  "baseline_raw": {
+    "segments": 75597,
+    "extruded_mm": 29857.71,
+    "footer_filament_mm": 29857.71,
+    "footer_time": "1h 27m 15s",
+    "types": {
+      "Inner wall": 27159,
+      "Internal solid infill": 20,
+      "Outer wall": 26851,
+      "Overhang wall": 44,
+      "Sparse infill": 21523
+    },
+    "opening": {
+      "layers": 438,
+      "outer_only_layers": 130,
+      "gap_fill_layers": 0,
+      "infill_layers": 248,
+      "inner_wall_layers": 308,
+      "mid_opening_mm": {
+        "n": 436,
+        "p10": 0.4093372385338083,
+        "p50": 2.7599066429064463,
+        "p90": 10.023123322698762
+      },
+      "tangent_layers_opening_lt_0.05": 0,
+      "open_layers_gt_0.30": 434
+    },
+    "flow": {
+      "e_over_den": {
+        "n": 23735,
+        "p50": 0.18006,
+        "min": 0.090171,
+        "max": 0.273223
+      },
+      "e_over_len": {
+        "n": 23735,
+        "p50": 0.20374,
+        "min": 0.090608,
+        "max": 0.306579
+      },
+      "pure_y": {
+        "n": 618,
+        "p50": 0.253337,
+        "min": 0.251966,
+        "max": 0.254837
+      },
+      "pure_x": {
+        "n": 2495,
+        "p50": 0.200328,
+        "min": 0.099927,
+        "max": 0.273225
+      }
+    },
+    "envelope": {
+      "xmin": 94.18,
+      "xmax": 185.824,
+      "ymin": 0.021,
+      "ymax": 34.438
+    },
+    "hollow": {
+      "hollow_to_165_mm": 6.5,
+      "hollow_after_165_mm": 535.25,
+      "covered_thick_mm": 20820.25,
+      "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+    }
+  },
+  "baseline_after_efix": {
+    "segments": 75597,
+    "extruded_mm": 27060.87,
+    "footer_filament_mm": 29857.71,
+    "footer_time": "1h 27m 15s",
+    "types": {
+      "Inner wall": 27159,
+      "Internal solid infill": 20,
+      "Outer wall": 26851,
+      "Overhang wall": 44,
+      "Sparse infill": 21523
+    },
+    "opening": {
+      "layers": 438,
+      "outer_only_layers": 130,
+      "gap_fill_layers": 0,
+      "infill_layers": 248,
+      "inner_wall_layers": 308,
+      "mid_opening_mm": {
+        "n": 436,
+        "p10": 0.4093372385338083,
+        "p50": 2.7602013202631177,
+        "p90": 10.040742042514411
+      },
+      "tangent_layers_opening_lt_0.05": 0,
+      "open_layers_gt_0.30": 434
+    },
+    "flow": {
+      "e_over_den": {
+        "n": 23735,
+        "p50": 0.158969,
+        "min": 0.076758,
+        "max": 0.273223
+      },
+      "e_over_len": {
+        "n": 23735,
+        "p50": 0.180061,
+        "min": 0.090168,
+        "max": 0.273223
+      },
+      "pure_y": {
+        "n": 618,
+        "p50": 0.18006,
+        "min": 0.179734,
+        "max": 0.18194
+      },
+      "pure_x": {
+        "n": 2495,
+        "p50": 0.200328,
+        "min": 0.099912,
+        "max": 0.273223
+      }
+    },
+    "envelope": {
+      "xmin": 94.18,
+      "xmax": 185.824,
+      "ymin": 0.021,
+      "ymax": 34.438
+    },
+    "hollow": {
+      "hollow_to_165_mm": 12.75,
+      "hollow_after_165_mm": 754.75,
+      "covered_thick_mm": 20741.25,
+      "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+    }
+  },
+  "experiments": {
+    "gap_everywhere": {
+      "overrides": {
+        "gap_fill_target": "everywhere"
+      },
+      "identical_to_baseline_raw": false,
+      "raw": {
+        "segments": 75597,
+        "extruded_mm": 29857.71,
+        "footer_filament_mm": 29857.71,
+        "footer_time": "1h 27m 15s",
+        "types": {
+          "Inner wall": 27159,
+          "Internal solid infill": 20,
+          "Outer wall": 26851,
+          "Overhang wall": 44,
+          "Sparse infill": 21523
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 130,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 308,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4093372385338083,
+            "p50": 2.7599066429064463,
+            "p90": 10.023123322698762
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 23735,
+            "p50": 0.18006,
+            "min": 0.090171,
+            "max": 0.273223
+          },
+          "e_over_len": {
+            "n": 23735,
+            "p50": 0.20374,
+            "min": 0.090608,
+            "max": 0.306579
+          },
+          "pure_y": {
+            "n": 618,
+            "p50": 0.253337,
+            "min": 0.251966,
+            "max": 0.254837
+          },
+          "pure_x": {
+            "n": 2495,
+            "p50": 0.200328,
+            "min": 0.099927,
+            "max": 0.273225
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 6.5,
+          "hollow_after_165_mm": 535.25,
+          "covered_thick_mm": 20820.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      },
+      "efix_segments": 75597,
+      "after_efix": {
+        "segments": 75597,
+        "extruded_mm": 27060.87,
+        "footer_filament_mm": 29857.71,
+        "footer_time": "1h 27m 15s",
+        "types": {
+          "Inner wall": 27159,
+          "Internal solid infill": 20,
+          "Outer wall": 26851,
+          "Overhang wall": 44,
+          "Sparse infill": 21523
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 130,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 308,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4093372385338083,
+            "p50": 2.7602013202631177,
+            "p90": 10.040742042514411
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 23735,
+            "p50": 0.158969,
+            "min": 0.076758,
+            "max": 0.273223
+          },
+          "e_over_len": {
+            "n": 23735,
+            "p50": 0.180061,
+            "min": 0.090168,
+            "max": 0.273223
+          },
+          "pure_y": {
+            "n": 618,
+            "p50": 0.18006,
+            "min": 0.179734,
+            "max": 0.18194
+          },
+          "pure_x": {
+            "n": 2495,
+            "p50": 0.200328,
+            "min": 0.099912,
+            "max": 0.273223
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 12.75,
+          "hollow_after_165_mm": 754.75,
+          "covered_thick_mm": 20741.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      }
+    },
+    "filter_0": {
+      "overrides": {
+        "filter_out_gap_fill": "0"
+      },
+      "identical_to_baseline_raw": false,
+      "raw": {
+        "segments": 75597,
+        "extruded_mm": 29857.71,
+        "footer_filament_mm": 29857.71,
+        "footer_time": "1h 27m 15s",
+        "types": {
+          "Inner wall": 27159,
+          "Internal solid infill": 20,
+          "Outer wall": 26851,
+          "Overhang wall": 44,
+          "Sparse infill": 21523
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 130,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 308,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4093372385338083,
+            "p50": 2.7599066429064463,
+            "p90": 10.023123322698762
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 23735,
+            "p50": 0.18006,
+            "min": 0.090171,
+            "max": 0.273223
+          },
+          "e_over_len": {
+            "n": 23735,
+            "p50": 0.20374,
+            "min": 0.090608,
+            "max": 0.306579
+          },
+          "pure_y": {
+            "n": 618,
+            "p50": 0.253337,
+            "min": 0.251966,
+            "max": 0.254837
+          },
+          "pure_x": {
+            "n": 2495,
+            "p50": 0.200328,
+            "min": 0.099927,
+            "max": 0.273225
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 6.5,
+          "hollow_after_165_mm": 535.25,
+          "covered_thick_mm": 20820.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      },
+      "efix_segments": 75597,
+      "after_efix": {
+        "segments": 75597,
+        "extruded_mm": 27060.87,
+        "footer_filament_mm": 29857.71,
+        "footer_time": "1h 27m 15s",
+        "types": {
+          "Inner wall": 27159,
+          "Internal solid infill": 20,
+          "Outer wall": 26851,
+          "Overhang wall": 44,
+          "Sparse infill": 21523
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 130,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 308,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4093372385338083,
+            "p50": 2.7602013202631177,
+            "p90": 10.040742042514411
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 23735,
+            "p50": 0.158969,
+            "min": 0.076758,
+            "max": 0.273223
+          },
+          "e_over_len": {
+            "n": 23735,
+            "p50": 0.180061,
+            "min": 0.090168,
+            "max": 0.273223
+          },
+          "pure_y": {
+            "n": 618,
+            "p50": 0.18006,
+            "min": 0.179734,
+            "max": 0.18194
+          },
+          "pure_x": {
+            "n": 2495,
+            "p50": 0.200328,
+            "min": 0.099912,
+            "max": 0.273223
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 12.75,
+          "hollow_after_165_mm": 754.75,
+          "covered_thick_mm": 20741.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      }
+    },
+    "gap_and_filter": {
+      "overrides": {
+        "gap_fill_target": "everywhere",
+        "filter_out_gap_fill": "0"
+      },
+      "identical_to_baseline_raw": false,
+      "raw": {
+        "segments": 75597,
+        "extruded_mm": 29857.71,
+        "footer_filament_mm": 29857.71,
+        "footer_time": "1h 27m 15s",
+        "types": {
+          "Inner wall": 27159,
+          "Internal solid infill": 20,
+          "Outer wall": 26851,
+          "Overhang wall": 44,
+          "Sparse infill": 21523
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 130,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 308,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4093372385338083,
+            "p50": 2.7599066429064463,
+            "p90": 10.023123322698762
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 23735,
+            "p50": 0.18006,
+            "min": 0.090171,
+            "max": 0.273223
+          },
+          "e_over_len": {
+            "n": 23735,
+            "p50": 0.20374,
+            "min": 0.090608,
+            "max": 0.306579
+          },
+          "pure_y": {
+            "n": 618,
+            "p50": 0.253337,
+            "min": 0.251966,
+            "max": 0.254837
+          },
+          "pure_x": {
+            "n": 2495,
+            "p50": 0.200328,
+            "min": 0.099927,
+            "max": 0.273225
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 6.5,
+          "hollow_after_165_mm": 535.25,
+          "covered_thick_mm": 20820.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      },
+      "efix_segments": 75597,
+      "after_efix": {
+        "segments": 75597,
+        "extruded_mm": 27060.87,
+        "footer_filament_mm": 29857.71,
+        "footer_time": "1h 27m 15s",
+        "types": {
+          "Inner wall": 27159,
+          "Internal solid infill": 20,
+          "Outer wall": 26851,
+          "Overhang wall": 44,
+          "Sparse infill": 21523
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 130,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 308,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4093372385338083,
+            "p50": 2.7602013202631177,
+            "p90": 10.040742042514411
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 23735,
+            "p50": 0.158969,
+            "min": 0.076758,
+            "max": 0.273223
+          },
+          "e_over_len": {
+            "n": 23735,
+            "p50": 0.180061,
+            "min": 0.090168,
+            "max": 0.273223
+          },
+          "pure_y": {
+            "n": 618,
+            "p50": 0.18006,
+            "min": 0.179734,
+            "max": 0.18194
+          },
+          "pure_x": {
+            "n": 2495,
+            "p50": 0.200328,
+            "min": 0.099912,
+            "max": 0.273223
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 12.75,
+          "hollow_after_165_mm": 754.75,
+          "covered_thick_mm": 20741.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      }
+    },
+    "min_bead_25": {
+      "overrides": {
+        "min_bead_width": "25%"
+      },
+      "identical_to_baseline_raw": false,
+      "raw": {
+        "segments": 75145,
+        "extruded_mm": 29858.34,
+        "footer_filament_mm": 29858.34,
+        "footer_time": "1h 28m 16s",
+        "types": {
+          "Inner wall": 28194,
+          "Internal solid infill": 15,
+          "Outer wall": 25369,
+          "Overhang wall": 44,
+          "Sparse infill": 21523
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 102,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 336,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4097760364122369,
+            "p50": 2.7599914090074074,
+            "p90": 10.023123322698762
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 22957,
+            "p50": 0.180058,
+            "min": 0.062924,
+            "max": 0.238427
+          },
+          "e_over_len": {
+            "n": 22957,
+            "p50": 0.20052,
+            "min": 0.062932,
+            "max": 0.277475
+          },
+          "pure_y": {
+            "n": 620,
+            "p50": 0.253338,
+            "min": 0.251966,
+            "max": 0.276735
+          },
+          "pure_x": {
+            "n": 1925,
+            "p50": 0.180113,
+            "min": 0.062932,
+            "max": 0.238423
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 6.5,
+          "hollow_after_165_mm": 526.75,
+          "covered_thick_mm": 21604.5,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      },
+      "efix_segments": 75145,
+      "after_efix": {
+        "segments": 75145,
+        "extruded_mm": 27063.16,
+        "footer_filament_mm": 29858.34,
+        "footer_time": "1h 28m 16s",
+        "types": {
+          "Inner wall": 28194,
+          "Internal solid infill": 15,
+          "Outer wall": 25369,
+          "Overhang wall": 44,
+          "Sparse infill": 21523
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 102,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 336,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4097760364122369,
+            "p50": 2.760286086364079,
+            "p90": 10.040742042514411
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 22957,
+            "p50": 0.156671,
+            "min": 0.062914,
+            "max": 0.238398
+          },
+          "e_over_len": {
+            "n": 22957,
+            "p50": 0.180058,
+            "min": 0.062922,
+            "max": 0.238425
+          },
+          "pure_y": {
+            "n": 620,
+            "p50": 0.180061,
+            "min": 0.179734,
+            "max": 0.197435
+          },
+          "pure_x": {
+            "n": 1925,
+            "p50": 0.180098,
+            "min": 0.062922,
+            "max": 0.238411
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 13.0,
+          "hollow_after_165_mm": 742.25,
+          "covered_thick_mm": 21536.75,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      }
+    },
+    "classic": {
+      "overrides": {
+        "wall_generator": "classic"
+      },
+      "identical_to_baseline_raw": false,
+      "raw": {
+        "segments": 61470,
+        "extruded_mm": 27825.07,
+        "footer_filament_mm": 27825.08,
+        "footer_time": "1h 23m 5s",
+        "types": {
+          "Inner wall": 15402,
+          "Internal solid infill": 14,
+          "Outer wall": 25128,
+          "Overhang wall": 42,
+          "Sparse infill": 20884
+        },
+        "opening": {
+          "layers": 437,
+          "outer_only_layers": 147,
+          "gap_fill_layers": 0,
+          "infill_layers": 243,
+          "inner_wall_layers": 290,
+          "mid_opening_mm": {
+            "n": 437,
+            "p10": 0.6589108395759387,
+            "p50": 2.759108579393464,
+            "p90": 9.994253016596183
+          },
+          "tangent_layers_opening_lt_0.05": 4,
+          "open_layers_gt_0.30": 431
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 19905,
+            "p50": 0.180058,
+            "min": 0.160244,
+            "max": 0.180429
+          },
+          "e_over_len": {
+            "n": 19905,
+            "p50": 0.201323,
+            "min": 0.160271,
+            "max": 0.254799
+          },
+          "pure_y": {
+            "n": 654,
+            "p50": 0.253529,
+            "min": 0.251906,
+            "max": 0.254799
+          },
+          "pure_x": {
+            "n": 1679,
+            "p50": 0.180059,
+            "min": 0.160271,
+            "max": 0.180374
+          }
+        },
+        "envelope": {
+          "xmin": 94.172,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.3
+        },
+        "hollow": {
+          "hollow_to_165_mm": 2659.25,
+          "hollow_after_165_mm": 2597.75,
+          "covered_thick_mm": 16990.5,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      },
+      "efix_segments": 61470,
+      "after_efix": {
+        "segments": 61470,
+        "extruded_mm": 25132.47,
+        "footer_filament_mm": 27825.08,
+        "footer_time": "1h 23m 5s",
+        "types": {
+          "Inner wall": 15402,
+          "Internal solid infill": 14,
+          "Outer wall": 25128,
+          "Overhang wall": 42,
+          "Sparse infill": 20884
+        },
+        "opening": {
+          "layers": 437,
+          "outer_only_layers": 147,
+          "gap_fill_layers": 0,
+          "infill_layers": 243,
+          "inner_wall_layers": 290,
+          "mid_opening_mm": {
+            "n": 437,
+            "p10": 0.6589108395759387,
+            "p50": 2.7594032567501356,
+            "p90": 10.011871736411834
+          },
+          "tangent_layers_opening_lt_0.05": 4,
+          "open_layers_gt_0.30": 431
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 19905,
+            "p50": 0.160965,
+            "min": 0.127233,
+            "max": 0.18037
+          },
+          "e_over_len": {
+            "n": 19905,
+            "p50": 0.180058,
+            "min": 0.160244,
+            "max": 0.180432
+          },
+          "pure_y": {
+            "n": 654,
+            "p50": 0.18006,
+            "min": 0.179796,
+            "max": 0.180322
+          },
+          "pure_x": {
+            "n": 1679,
+            "p50": 0.180058,
+            "min": 0.160255,
+            "max": 0.180374
+          }
+        },
+        "envelope": {
+          "xmin": 94.172,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.3
+        },
+        "hollow": {
+          "hollow_to_165_mm": 2680.0,
+          "hollow_after_165_mm": 2875.5,
+          "covered_thick_mm": 16849.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      }
+    },
+    "overlap_20": {
+      "overrides": {
+        "infill_wall_overlap": "20%"
+      },
+      "identical_to_baseline_raw": false,
+      "raw": {
+        "segments": 76147,
+        "extruded_mm": 29995.65,
+        "footer_filament_mm": 29995.65,
+        "footer_time": "1h 27m 40s",
+        "types": {
+          "Inner wall": 27159,
+          "Internal solid infill": 13,
+          "Outer wall": 26851,
+          "Overhang wall": 44,
+          "Sparse infill": 22080
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 130,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 308,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4093372385338083,
+            "p50": 2.7599066429064463,
+            "p90": 10.023123322698762
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 23735,
+            "p50": 0.18006,
+            "min": 0.090171,
+            "max": 0.273223
+          },
+          "e_over_len": {
+            "n": 23735,
+            "p50": 0.20374,
+            "min": 0.090608,
+            "max": 0.306579
+          },
+          "pure_y": {
+            "n": 618,
+            "p50": 0.253337,
+            "min": 0.251966,
+            "max": 0.254837
+          },
+          "pure_x": {
+            "n": 2495,
+            "p50": 0.200328,
+            "min": 0.099927,
+            "max": 0.273225
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 6.5,
+          "hollow_after_165_mm": 535.25,
+          "covered_thick_mm": 20820.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      },
+      "efix_segments": 76147,
+      "after_efix": {
+        "segments": 76147,
+        "extruded_mm": 27173.76,
+        "footer_filament_mm": 29995.65,
+        "footer_time": "1h 27m 40s",
+        "types": {
+          "Inner wall": 27159,
+          "Internal solid infill": 13,
+          "Outer wall": 26851,
+          "Overhang wall": 44,
+          "Sparse infill": 22080
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 130,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 308,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4093372385338083,
+            "p50": 2.7602013202631177,
+            "p90": 10.040742042514411
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 23735,
+            "p50": 0.158969,
+            "min": 0.076758,
+            "max": 0.273223
+          },
+          "e_over_len": {
+            "n": 23735,
+            "p50": 0.180061,
+            "min": 0.090168,
+            "max": 0.273223
+          },
+          "pure_y": {
+            "n": 618,
+            "p50": 0.18006,
+            "min": 0.179734,
+            "max": 0.18194
+          },
+          "pure_x": {
+            "n": 2495,
+            "p50": 0.200328,
+            "min": 0.099912,
+            "max": 0.273223
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 12.75,
+          "hollow_after_165_mm": 754.75,
+          "covered_thick_mm": 20741.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      }
+    },
+    "detect_thin_wall": {
+      "overrides": {
+        "detect_thin_wall": "1"
+      },
+      "identical_to_baseline_raw": false,
+      "raw": {
+        "segments": 75597,
+        "extruded_mm": 29857.71,
+        "footer_filament_mm": 29857.71,
+        "footer_time": "1h 27m 15s",
+        "types": {
+          "Inner wall": 27159,
+          "Internal solid infill": 20,
+          "Outer wall": 26851,
+          "Overhang wall": 44,
+          "Sparse infill": 21523
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 130,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 308,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4093372385338083,
+            "p50": 2.7599066429064463,
+            "p90": 10.023123322698762
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 23735,
+            "p50": 0.18006,
+            "min": 0.090171,
+            "max": 0.273223
+          },
+          "e_over_len": {
+            "n": 23735,
+            "p50": 0.20374,
+            "min": 0.090608,
+            "max": 0.306579
+          },
+          "pure_y": {
+            "n": 618,
+            "p50": 0.253337,
+            "min": 0.251966,
+            "max": 0.254837
+          },
+          "pure_x": {
+            "n": 2495,
+            "p50": 0.200328,
+            "min": 0.099927,
+            "max": 0.273225
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 6.5,
+          "hollow_after_165_mm": 535.25,
+          "covered_thick_mm": 20820.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      },
+      "efix_segments": 75597,
+      "after_efix": {
+        "segments": 75597,
+        "extruded_mm": 27060.87,
+        "footer_filament_mm": 29857.71,
+        "footer_time": "1h 27m 15s",
+        "types": {
+          "Inner wall": 27159,
+          "Internal solid infill": 20,
+          "Outer wall": 26851,
+          "Overhang wall": 44,
+          "Sparse infill": 21523
+        },
+        "opening": {
+          "layers": 438,
+          "outer_only_layers": 130,
+          "gap_fill_layers": 0,
+          "infill_layers": 248,
+          "inner_wall_layers": 308,
+          "mid_opening_mm": {
+            "n": 436,
+            "p10": 0.4093372385338083,
+            "p50": 2.7602013202631177,
+            "p90": 10.040742042514411
+          },
+          "tangent_layers_opening_lt_0.05": 0,
+          "open_layers_gt_0.30": 434
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 23735,
+            "p50": 0.158969,
+            "min": 0.076758,
+            "max": 0.273223
+          },
+          "e_over_len": {
+            "n": 23735,
+            "p50": 0.180061,
+            "min": 0.090168,
+            "max": 0.273223
+          },
+          "pure_y": {
+            "n": 618,
+            "p50": 0.18006,
+            "min": 0.179734,
+            "max": 0.18194
+          },
+          "pure_x": {
+            "n": 2495,
+            "p50": 0.200328,
+            "min": 0.099912,
+            "max": 0.273223
+          }
+        },
+        "envelope": {
+          "xmin": 94.18,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.438
+        },
+        "hollow": {
+          "hollow_to_165_mm": 12.75,
+          "hollow_after_165_mm": 754.75,
+          "covered_thick_mm": 20741.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      }
+    },
+    "stitch_2011_18": {
+      "overrides": {
+        "wall_generator": "classic",
+        "gap_fill_target": "everywhere",
+        "filter_out_gap_fill": "8",
+        "min_bead_width": "25%",
+        "detect_thin_wall": "0"
+      },
+      "identical_to_baseline_raw": false,
+      "raw": {
+        "segments": 71055,
+        "extruded_mm": 29121.25,
+        "footer_filament_mm": 29121.25,
+        "footer_time": "1h 49m 40s",
+        "types": {
+          "Gap infill": 9809,
+          "Inner wall": 15402,
+          "Internal solid infill": 38,
+          "Outer wall": 25128,
+          "Overhang wall": 42,
+          "Sparse infill": 20636
+        },
+        "opening": {
+          "layers": 437,
+          "outer_only_layers": 8,
+          "gap_fill_layers": 337,
+          "infill_layers": 243,
+          "inner_wall_layers": 290,
+          "mid_opening_mm": {
+            "n": 437,
+            "p10": 0.6589108395759387,
+            "p50": 2.759108579393464,
+            "p90": 9.994253016596183
+          },
+          "tangent_layers_opening_lt_0.05": 4,
+          "open_layers_gt_0.30": 431
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 19905,
+            "p50": 0.180058,
+            "min": 0.160244,
+            "max": 0.180429
+          },
+          "e_over_len": {
+            "n": 19905,
+            "p50": 0.201323,
+            "min": 0.160271,
+            "max": 0.254799
+          },
+          "pure_y": {
+            "n": 654,
+            "p50": 0.253529,
+            "min": 0.251906,
+            "max": 0.254799
+          },
+          "pure_x": {
+            "n": 1679,
+            "p50": 0.180059,
+            "min": 0.160271,
+            "max": 0.180374
+          }
+        },
+        "envelope": {
+          "xmin": 94.172,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.3
+        },
+        "hollow": {
+          "hollow_to_165_mm": 25.5,
+          "hollow_after_165_mm": 1057.75,
+          "covered_thick_mm": 21164.25,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      },
+      "efix_segments": 71055,
+      "after_efix": {
+        "segments": 71055,
+        "extruded_mm": 26417.49,
+        "footer_filament_mm": 29121.25,
+        "footer_time": "1h 49m 40s",
+        "types": {
+          "Gap infill": 9809,
+          "Inner wall": 15402,
+          "Internal solid infill": 38,
+          "Outer wall": 25128,
+          "Overhang wall": 42,
+          "Sparse infill": 20636
+        },
+        "opening": {
+          "layers": 437,
+          "outer_only_layers": 8,
+          "gap_fill_layers": 337,
+          "infill_layers": 243,
+          "inner_wall_layers": 290,
+          "mid_opening_mm": {
+            "n": 437,
+            "p10": 0.6589108395759387,
+            "p50": 2.7594032567501356,
+            "p90": 10.011871736411834
+          },
+          "tangent_layers_opening_lt_0.05": 4,
+          "open_layers_gt_0.30": 431
+        },
+        "flow": {
+          "e_over_den": {
+            "n": 19905,
+            "p50": 0.160965,
+            "min": 0.127233,
+            "max": 0.18037
+          },
+          "e_over_len": {
+            "n": 19905,
+            "p50": 0.180058,
+            "min": 0.160244,
+            "max": 0.180432
+          },
+          "pure_y": {
+            "n": 654,
+            "p50": 0.18006,
+            "min": 0.179796,
+            "max": 0.180322
+          },
+          "pure_x": {
+            "n": 1679,
+            "p50": 0.180058,
+            "min": 0.160255,
+            "max": 0.180374
+          }
+        },
+        "envelope": {
+          "xmin": 94.172,
+          "xmax": 185.824,
+          "ymin": 0.021,
+          "ymax": 34.3
+        },
+        "hollow": {
+          "hollow_to_165_mm": 31.0,
+          "hollow_after_165_mm": 1282.0,
+          "covered_thick_mm": 21091.75,
+          "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+        }
+      }
+    }
+  },
+  "coupons": {
+    "short_thin": {
+      "triangles": 12,
+      "configs": {
+        "baseline": {
+          "raw": {
+            "segments": 494,
+            "extruded_mm": 1820.27,
+            "footer_filament_mm": 1820.27,
+            "footer_time": "8m 43s",
+            "types": {
+              "Outer wall": 494
+            },
+            "opening": {
+              "layers": 125,
+              "outer_only_layers": 125,
+              "gap_fill_layers": 0,
+              "infill_layers": 0,
+              "inner_wall_layers": 0,
+              "mid_opening_mm": {
+                "n": 123,
+                "p10": 0.41031665141763973,
+                "p50": 0.41031665141763973,
+                "p90": 0.41031665141763973
+              },
+              "tangent_layers_opening_lt_0.05": 0,
+              "open_layers_gt_0.30": 121
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 494,
+                "p50": 0.200037,
+                "min": 0.099892,
+                "max": 0.200118
+              },
+              "e_over_len": {
+                "n": 494,
+                "p50": 0.200037,
+                "min": 0.099892,
+                "max": 0.28301
+              },
+              "pure_y": {
+                "n": 246,
+                "p50": 0.28301,
+                "min": 0.142787,
+                "max": 0.28301
+              },
+              "pure_x": {
+                "n": 248,
+                "p50": 0.200037,
+                "min": 0.099892,
+                "max": 0.200037
+              }
+            },
+            "envelope": {
+              "xmin": 122.279,
+              "xmax": 157.721,
+              "ymin": 0.0,
+              "ymax": 2.031
+            },
+            "hollow": {
+              "hollow_to_165_mm": 0.0,
+              "hollow_after_165_mm": 0,
+              "covered_thick_mm": 0.0,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          },
+          "efix_segments": 494,
+          "after_efix": {
+            "segments": 494,
+            "extruded_mm": 1788.94,
+            "footer_filament_mm": 1820.27,
+            "footer_time": "8m 43s",
+            "types": {
+              "Outer wall": 494
+            },
+            "opening": {
+              "layers": 125,
+              "outer_only_layers": 125,
+              "gap_fill_layers": 0,
+              "infill_layers": 0,
+              "inner_wall_layers": 0,
+              "mid_opening_mm": {
+                "n": 123,
+                "p10": 0.41031665141763973,
+                "p50": 0.41031665141763973,
+                "p90": 0.41031665141763973
+              },
+              "tangent_layers_opening_lt_0.05": 0,
+              "open_layers_gt_0.30": 121
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 494,
+                "p50": 0.141503,
+                "min": 0.07139,
+                "max": 0.200037
+              },
+              "e_over_len": {
+                "n": 494,
+                "p50": 0.200037,
+                "min": 0.099892,
+                "max": 0.200116
+              },
+              "pure_y": {
+                "n": 246,
+                "p50": 0.200116,
+                "min": 0.10096,
+                "max": 0.200116
+              },
+              "pure_x": {
+                "n": 248,
+                "p50": 0.200037,
+                "min": 0.099892,
+                "max": 0.200037
+              }
+            },
+            "envelope": {
+              "xmin": 122.279,
+              "xmax": 157.721,
+              "ymin": 0.0,
+              "ymax": 2.031
+            },
+            "hollow": {
+              "hollow_to_165_mm": 0.0,
+              "hollow_after_165_mm": 0,
+              "covered_thick_mm": 0.0,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          }
+        },
+        "stitch_2011_18": {
+          "raw": {
+            "segments": 612,
+            "extruded_mm": 1800.08,
+            "footer_filament_mm": 1800.08,
+            "footer_time": "9m 22s",
+            "types": {
+              "Gap infill": 120,
+              "Outer wall": 492
+            },
+            "opening": {
+              "layers": 123,
+              "outer_only_layers": 3,
+              "gap_fill_layers": 120,
+              "infill_layers": 0,
+              "inner_wall_layers": 0,
+              "mid_opening_mm": {
+                "n": 123,
+                "p10": 0.6567796369706462,
+                "p50": 0.6567796369706462,
+                "p90": 0.6567796369706462
+              },
+              "tangent_layers_opening_lt_0.05": 2,
+              "open_layers_gt_0.30": 120
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 490,
+                "p50": 0.180059,
+                "min": 0.180017,
+                "max": 0.180079
+              },
+              "e_over_len": {
+                "n": 490,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.254671
+              },
+              "pure_y": {
+                "n": 244,
+                "p50": 0.254649,
+                "min": 0.254582,
+                "max": 0.254671
+              },
+              "pure_x": {
+                "n": 246,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.180059
+              }
+            },
+            "envelope": {
+              "xmin": 122.5,
+              "xmax": 157.5,
+              "ymin": 0.021,
+              "ymax": 1.718
+            },
+            "hollow": {
+              "hollow_to_165_mm": 0.0,
+              "hollow_after_165_mm": 0,
+              "covered_thick_mm": 0.0,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          },
+          "efix_segments": 612,
+          "after_efix": {
+            "segments": 612,
+            "extruded_mm": 1769.34,
+            "footer_filament_mm": 1800.08,
+            "footer_time": "9m 22s",
+            "types": {
+              "Gap infill": 120,
+              "Outer wall": 492
+            },
+            "opening": {
+              "layers": 123,
+              "outer_only_layers": 3,
+              "gap_fill_layers": 120,
+              "infill_layers": 0,
+              "inner_wall_layers": 0,
+              "mid_opening_mm": {
+                "n": 123,
+                "p10": 0.6567796369706462,
+                "p50": 0.6567796369706462,
+                "p90": 0.6567796369706462
+              },
+              "tangent_layers_opening_lt_0.05": 2,
+              "open_layers_gt_0.30": 120
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 490,
+                "p50": 0.180059,
+                "min": 0.127295,
+                "max": 0.180059
+              },
+              "e_over_len": {
+                "n": 490,
+                "p50": 0.180059,
+                "min": 0.180023,
+                "max": 0.180082
+              },
+              "pure_y": {
+                "n": 244,
+                "p50": 0.180065,
+                "min": 0.180023,
+                "max": 0.180082
+              },
+              "pure_x": {
+                "n": 246,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.180059
+              }
+            },
+            "envelope": {
+              "xmin": 122.5,
+              "xmax": 157.5,
+              "ymin": 0.021,
+              "ymax": 1.718
+            },
+            "hollow": {
+              "hollow_to_165_mm": 0.0,
+              "hollow_after_165_mm": 0,
+              "covered_thick_mm": 0.0,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          }
+        }
+      }
+    },
+    "long_thin": {
+      "triangles": 12,
+      "configs": {
+        "baseline": {
+          "raw": {
+            "segments": 1478,
+            "extruded_mm": 5471.1,
+            "footer_filament_mm": 5471.1,
+            "footer_time": "25m 54s",
+            "types": {
+              "Outer wall": 1478
+            },
+            "opening": {
+              "layers": 371,
+              "outer_only_layers": 371,
+              "gap_fill_layers": 0,
+              "infill_layers": 0,
+              "inner_wall_layers": 0,
+              "mid_opening_mm": {
+                "n": 369,
+                "p10": 0.41031665141763973,
+                "p50": 0.41031665141763973,
+                "p90": 0.41031665141763973
+              },
+              "tangent_layers_opening_lt_0.05": 0,
+              "open_layers_gt_0.30": 367
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 1478,
+                "p50": 0.200037,
+                "min": 0.097618,
+                "max": 0.200118
+              },
+              "e_over_len": {
+                "n": 1478,
+                "p50": 0.200037,
+                "min": 0.097708,
+                "max": 0.28301
+              },
+              "pure_y": {
+                "n": 738,
+                "p50": 0.28301,
+                "min": 0.138053,
+                "max": 0.28301
+              },
+              "pure_x": {
+                "n": 740,
+                "p50": 0.200037,
+                "min": 0.097708,
+                "max": 0.200037
+              }
+            },
+            "envelope": {
+              "xmin": 122.263,
+              "xmax": 157.737,
+              "ymin": 0.0,
+              "ymax": 2.054
+            },
+            "hollow": {
+              "hollow_to_165_mm": 0.0,
+              "hollow_after_165_mm": 0.0,
+              "covered_thick_mm": 0.0,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          },
+          "efix_segments": 1478,
+          "after_efix": {
+            "segments": 1478,
+            "extruded_mm": 5376.36,
+            "footer_filament_mm": 5471.1,
+            "footer_time": "25m 54s",
+            "types": {
+              "Outer wall": 1478
+            },
+            "opening": {
+              "layers": 371,
+              "outer_only_layers": 371,
+              "gap_fill_layers": 0,
+              "infill_layers": 0,
+              "inner_wall_layers": 0,
+              "mid_opening_mm": {
+                "n": 369,
+                "p10": 0.41031665141763973,
+                "p50": 0.41031665141763973,
+                "p90": 0.41031665141763973
+              },
+              "tangent_layers_opening_lt_0.05": 0,
+              "open_layers_gt_0.30": 367
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 1478,
+                "p50": 0.141503,
+                "min": 0.069028,
+                "max": 0.200037
+              },
+              "e_over_len": {
+                "n": 1478,
+                "p50": 0.200037,
+                "min": 0.09762,
+                "max": 0.200116
+              },
+              "pure_y": {
+                "n": 738,
+                "p50": 0.200116,
+                "min": 0.09762,
+                "max": 0.200116
+              },
+              "pure_x": {
+                "n": 740,
+                "p50": 0.200037,
+                "min": 0.097708,
+                "max": 0.200037
+              }
+            },
+            "envelope": {
+              "xmin": 122.263,
+              "xmax": 157.737,
+              "ymin": 0.0,
+              "ymax": 2.054
+            },
+            "hollow": {
+              "hollow_to_165_mm": 0.0,
+              "hollow_after_165_mm": 0.0,
+              "covered_thick_mm": 0.0,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          }
+        },
+        "stitch_2011_18": {
+          "raw": {
+            "segments": 1842,
+            "extruded_mm": 5410.18,
+            "footer_filament_mm": 5410.18,
+            "footer_time": "28m 6s",
+            "types": {
+              "Gap infill": 366,
+              "Outer wall": 1476
+            },
+            "opening": {
+              "layers": 369,
+              "outer_only_layers": 3,
+              "gap_fill_layers": 366,
+              "infill_layers": 0,
+              "inner_wall_layers": 0,
+              "mid_opening_mm": {
+                "n": 369,
+                "p10": 0.6567796369706462,
+                "p50": 0.6567796369706462,
+                "p90": 0.6567796369706462
+              },
+              "tangent_layers_opening_lt_0.05": 2,
+              "open_layers_gt_0.30": 366
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 1474,
+                "p50": 0.180059,
+                "min": 0.180017,
+                "max": 0.180106
+              },
+              "e_over_len": {
+                "n": 1474,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.254709
+              },
+              "pure_y": {
+                "n": 736,
+                "p50": 0.254649,
+                "min": 0.254582,
+                "max": 0.254709
+              },
+              "pure_x": {
+                "n": 738,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.180059
+              }
+            },
+            "envelope": {
+              "xmin": 122.5,
+              "xmax": 157.5,
+              "ymin": 0.021,
+              "ymax": 1.718
+            },
+            "hollow": {
+              "hollow_to_165_mm": 0.0,
+              "hollow_after_165_mm": 0.0,
+              "covered_thick_mm": 0.0,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          },
+          "efix_segments": 1842,
+          "after_efix": {
+            "segments": 1842,
+            "extruded_mm": 5317.18,
+            "footer_filament_mm": 5410.18,
+            "footer_time": "28m 6s",
+            "types": {
+              "Gap infill": 366,
+              "Outer wall": 1476
+            },
+            "opening": {
+              "layers": 369,
+              "outer_only_layers": 3,
+              "gap_fill_layers": 366,
+              "infill_layers": 0,
+              "inner_wall_layers": 0,
+              "mid_opening_mm": {
+                "n": 369,
+                "p10": 0.6567796369706462,
+                "p50": 0.6567796369706462,
+                "p90": 0.6567796369706462
+              },
+              "tangent_layers_opening_lt_0.05": 2,
+              "open_layers_gt_0.30": 366
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 1474,
+                "p50": 0.180059,
+                "min": 0.127295,
+                "max": 0.180059
+              },
+              "e_over_len": {
+                "n": 1474,
+                "p50": 0.180059,
+                "min": 0.180023,
+                "max": 0.180103
+              },
+              "pure_y": {
+                "n": 736,
+                "p50": 0.180065,
+                "min": 0.180023,
+                "max": 0.180103
+              },
+              "pure_x": {
+                "n": 738,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.180059
+              }
+            },
+            "envelope": {
+              "xmin": 122.5,
+              "xmax": 157.5,
+              "ymin": 0.021,
+              "ymax": 1.718
+            },
+            "hollow": {
+              "hollow_to_165_mm": 0.0,
+              "hollow_after_165_mm": 0.0,
+              "covered_thick_mm": 0.0,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          }
+        }
+      }
+    },
+    "wedge": {
+      "triangles": 132,
+      "configs": {
+        "baseline": {
+          "raw": {
+            "segments": 6686,
+            "extruded_mm": 8489.59,
+            "footer_filament_mm": 8489.59,
+            "footer_time": "25m 52s",
+            "types": {
+              "Inner wall": 897,
+              "Outer wall": 1019,
+              "Sparse infill": 4770
+            },
+            "opening": {
+              "layers": 257,
+              "outer_only_layers": 17,
+              "gap_fill_layers": 0,
+              "infill_layers": 127,
+              "inner_wall_layers": 240,
+              "mid_opening_mm": {
+                "n": 254,
+                "p10": 1.3687796369706464,
+                "p50": 4.490779636970646,
+                "p90": 7.644779636970645
+              },
+              "tangent_layers_opening_lt_0.05": 0,
+              "open_layers_gt_0.30": 253
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 1019,
+                "p50": 0.180059,
+                "min": 0.099892,
+                "max": 0.223043
+              },
+              "e_over_len": {
+                "n": 1019,
+                "p50": 0.220766,
+                "min": 0.099892,
+                "max": 0.315323
+              },
+              "pure_y": {
+                "n": 508,
+                "p50": 0.254638,
+                "min": 0.215915,
+                "max": 0.315323
+              },
+              "pure_x": {
+                "n": 511,
+                "p50": 0.180059,
+                "min": 0.099892,
+                "max": 0.223043
+              }
+            },
+            "envelope": {
+              "xmin": 122.235,
+              "xmax": 157.765,
+              "ymin": 0.0,
+              "ymax": 10.272
+            },
+            "hollow": {
+              "hollow_to_165_mm": 75.0,
+              "hollow_after_165_mm": 43.5,
+              "covered_thick_mm": 8281.5,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          },
+          "efix_segments": 6686,
+          "after_efix": {
+            "segments": 6686,
+            "extruded_mm": 8024.57,
+            "footer_filament_mm": 8489.59,
+            "footer_time": "25m 52s",
+            "types": {
+              "Inner wall": 897,
+              "Outer wall": 1019,
+              "Sparse infill": 4770
+            },
+            "opening": {
+              "layers": 257,
+              "outer_only_layers": 17,
+              "gap_fill_layers": 0,
+              "infill_layers": 127,
+              "inner_wall_layers": 240,
+              "mid_opening_mm": {
+                "n": 254,
+                "p10": 1.3687796369706464,
+                "p50": 4.490779636970646,
+                "p90": 7.644779636970645
+              },
+              "tangent_layers_opening_lt_0.05": 0,
+              "open_layers_gt_0.30": 253
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 1019,
+                "p50": 0.155505,
+                "min": 0.099892,
+                "max": 0.223043
+              },
+              "e_over_len": {
+                "n": 1019,
+                "p50": 0.180059,
+                "min": 0.099892,
+                "max": 0.223043
+              },
+              "pure_y": {
+                "n": 508,
+                "p50": 0.180056,
+                "min": 0.152674,
+                "max": 0.222967
+              },
+              "pure_x": {
+                "n": 511,
+                "p50": 0.180059,
+                "min": 0.099892,
+                "max": 0.223043
+              }
+            },
+            "envelope": {
+              "xmin": 122.235,
+              "xmax": 157.765,
+              "ymin": 0.0,
+              "ymax": 10.272
+            },
+            "hollow": {
+              "hollow_to_165_mm": 142.5,
+              "hollow_after_165_mm": 88.0,
+              "covered_thick_mm": 8169.5,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          }
+        },
+        "stitch_2011_18": {
+          "raw": {
+            "segments": 6193,
+            "extruded_mm": 8406.98,
+            "footer_filament_mm": 8406.98,
+            "footer_time": "26m 46s",
+            "types": {
+              "Gap infill": 122,
+              "Inner wall": 764,
+              "Outer wall": 1020,
+              "Sparse infill": 4287
+            },
+            "opening": {
+              "layers": 255,
+              "outer_only_layers": 3,
+              "gap_fill_layers": 122,
+              "infill_layers": 108,
+              "inner_wall_layers": 191,
+              "mid_opening_mm": {
+                "n": 255,
+                "p10": 1.3367796369706464,
+                "p50": 4.490779636970646,
+                "p90": 7.644779636970645
+              },
+              "tangent_layers_opening_lt_0.05": 3,
+              "open_layers_gt_0.30": 252
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 1018,
+                "p50": 0.180059,
+                "min": 0.180002,
+                "max": 0.180102
+              },
+              "e_over_len": {
+                "n": 1018,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.254702
+              },
+              "pure_y": {
+                "n": 508,
+                "p50": 0.254637,
+                "min": 0.254561,
+                "max": 0.254702
+              },
+              "pure_x": {
+                "n": 510,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.180059
+              }
+            },
+            "envelope": {
+              "xmin": 122.5,
+              "xmax": 157.5,
+              "ymin": 0.021,
+              "ymax": 9.864
+            },
+            "hollow": {
+              "hollow_to_165_mm": 58.0,
+              "hollow_after_165_mm": 43.0,
+              "covered_thick_mm": 8299.0,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          },
+          "efix_segments": 6193,
+          "after_efix": {
+            "segments": 6193,
+            "extruded_mm": 7962.23,
+            "footer_filament_mm": 8406.98,
+            "footer_time": "26m 46s",
+            "types": {
+              "Gap infill": 122,
+              "Inner wall": 764,
+              "Outer wall": 1020,
+              "Sparse infill": 4287
+            },
+            "opening": {
+              "layers": 255,
+              "outer_only_layers": 3,
+              "gap_fill_layers": 122,
+              "infill_layers": 108,
+              "inner_wall_layers": 191,
+              "mid_opening_mm": {
+                "n": 255,
+                "p10": 1.3367796369706464,
+                "p50": 4.490779636970646,
+                "p90": 7.644779636970645
+              },
+              "tangent_layers_opening_lt_0.05": 3,
+              "open_layers_gt_0.30": 252
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 1018,
+                "p50": 0.180059,
+                "min": 0.127279,
+                "max": 0.180059
+              },
+              "e_over_len": {
+                "n": 1018,
+                "p50": 0.180059,
+                "min": 0.18,
+                "max": 0.180098
+              },
+              "pure_y": {
+                "n": 508,
+                "p50": 0.180055,
+                "min": 0.18,
+                "max": 0.180098
+              },
+              "pure_x": {
+                "n": 510,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.180059
+              }
+            },
+            "envelope": {
+              "xmin": 122.5,
+              "xmax": 157.5,
+              "ymin": 0.021,
+              "ymax": 9.864
+            },
+            "hollow": {
+              "hollow_to_165_mm": 110.5,
+              "hollow_after_165_mm": 86.0,
+              "covered_thick_mm": 8203.5,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          }
+        }
+      }
+    },
+    "arch": {
+      "triangles": 196,
+      "configs": {
+        "baseline": {
+          "raw": {
+            "segments": 5902,
+            "extruded_mm": 8138.35,
+            "footer_filament_mm": 8138.35,
+            "footer_time": "24m 47s",
+            "types": {
+              "Inner wall": 890,
+              "Outer wall": 986,
+              "Sparse infill": 4026
+            },
+            "opening": {
+              "layers": 248,
+              "outer_only_layers": 12,
+              "gap_fill_layers": 0,
+              "infill_layers": 129,
+              "inner_wall_layers": 236,
+              "mid_opening_mm": {
+                "n": 246,
+                "p10": 1.5307796369706463,
+                "p50": 4.638779636970646,
+                "p90": 6.227779636970646
+              },
+              "tangent_layers_opening_lt_0.05": 0,
+              "open_layers_gt_0.30": 244
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 986,
+                "p50": 0.180059,
+                "min": 0.099892,
+                "max": 0.224186
+              },
+              "e_over_len": {
+                "n": 986,
+                "p50": 0.221196,
+                "min": 0.099892,
+                "max": 0.316989
+              },
+              "pure_y": {
+                "n": 492,
+                "p50": 0.254636,
+                "min": 0.154825,
+                "max": 0.316989
+              },
+              "pure_x": {
+                "n": 494,
+                "p50": 0.180059,
+                "min": 0.099892,
+                "max": 0.224186
+              }
+            },
+            "envelope": {
+              "xmin": 122.294,
+              "xmax": 157.706,
+              "ymin": 0.0,
+              "ymax": 7.375
+            },
+            "hollow": {
+              "hollow_to_165_mm": 76.5,
+              "hollow_after_165_mm": 38.0,
+              "covered_thick_mm": 8145.5,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          },
+          "efix_segments": 5902,
+          "after_efix": {
+            "segments": 5902,
+            "extruded_mm": 7744.89,
+            "footer_filament_mm": 8138.35,
+            "footer_time": "24m 47s",
+            "types": {
+              "Inner wall": 890,
+              "Outer wall": 986,
+              "Sparse infill": 4026
+            },
+            "opening": {
+              "layers": 248,
+              "outer_only_layers": 12,
+              "gap_fill_layers": 0,
+              "infill_layers": 129,
+              "inner_wall_layers": 236,
+              "mid_opening_mm": {
+                "n": 246,
+                "p10": 1.5307796369706463,
+                "p50": 4.638779636970646,
+                "p90": 6.227779636970646
+              },
+              "tangent_layers_opening_lt_0.05": 0,
+              "open_layers_gt_0.30": 244
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 986,
+                "p50": 0.155505,
+                "min": 0.07741,
+                "max": 0.224186
+              },
+              "e_over_len": {
+                "n": 986,
+                "p50": 0.180059,
+                "min": 0.099892,
+                "max": 0.224186
+              },
+              "pure_y": {
+                "n": 492,
+                "p50": 0.180054,
+                "min": 0.109475,
+                "max": 0.224146
+              },
+              "pure_x": {
+                "n": 494,
+                "p50": 0.180059,
+                "min": 0.099892,
+                "max": 0.224186
+              }
+            },
+            "envelope": {
+              "xmin": 122.294,
+              "xmax": 157.706,
+              "ymin": 0.0,
+              "ymax": 7.375
+            },
+            "hollow": {
+              "hollow_to_165_mm": 151.5,
+              "hollow_after_165_mm": 74.0,
+              "covered_thick_mm": 8034.5,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          }
+        },
+        "stitch_2011_18": {
+          "raw": {
+            "segments": 5319,
+            "extruded_mm": 8059.14,
+            "footer_filament_mm": 8059.14,
+            "footer_time": "25m 37s",
+            "types": {
+              "Gap infill": 118,
+              "Inner wall": 772,
+              "Outer wall": 984,
+              "Sparse infill": 3445
+            },
+            "opening": {
+              "layers": 246,
+              "outer_only_layers": 3,
+              "gap_fill_layers": 118,
+              "infill_layers": 104,
+              "inner_wall_layers": 193,
+              "mid_opening_mm": {
+                "n": 246,
+                "p10": 1.5307796369706463,
+                "p50": 4.638779636970646,
+                "p90": 6.227779636970646
+              },
+              "tangent_layers_opening_lt_0.05": 2,
+              "open_layers_gt_0.30": 244
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 982,
+                "p50": 0.180059,
+                "min": 0.180004,
+                "max": 0.180085
+              },
+              "e_over_len": {
+                "n": 982,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.254679
+              },
+              "pure_y": {
+                "n": 490,
+                "p50": 0.254635,
+                "min": 0.254565,
+                "max": 0.254679
+              },
+              "pure_x": {
+                "n": 492,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.180059
+              }
+            },
+            "envelope": {
+              "xmin": 122.5,
+              "xmax": 157.5,
+              "ymin": 0.021,
+              "ymax": 7.375
+            },
+            "hollow": {
+              "hollow_to_165_mm": 70.0,
+              "hollow_after_165_mm": 31.5,
+              "covered_thick_mm": 8158.5,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          },
+          "efix_segments": 5319,
+          "after_efix": {
+            "segments": 5319,
+            "extruded_mm": 7686.63,
+            "footer_filament_mm": 8059.14,
+            "footer_time": "25m 37s",
+            "types": {
+              "Gap infill": 118,
+              "Inner wall": 772,
+              "Outer wall": 984,
+              "Sparse infill": 3445
+            },
+            "opening": {
+              "layers": 246,
+              "outer_only_layers": 3,
+              "gap_fill_layers": 118,
+              "infill_layers": 104,
+              "inner_wall_layers": 193,
+              "mid_opening_mm": {
+                "n": 246,
+                "p10": 1.5307796369706463,
+                "p50": 4.638779636970646,
+                "p90": 6.227779636970646
+              },
+              "tangent_layers_opening_lt_0.05": 2,
+              "open_layers_gt_0.30": 244
+            },
+            "flow": {
+              "e_over_den": {
+                "n": 982,
+                "p50": 0.180059,
+                "min": 0.127283,
+                "max": 0.180059
+              },
+              "e_over_len": {
+                "n": 982,
+                "p50": 0.180059,
+                "min": 0.180005,
+                "max": 0.180086
+              },
+              "pure_y": {
+                "n": 490,
+                "p50": 0.180054,
+                "min": 0.180005,
+                "max": 0.180086
+              },
+              "pure_x": {
+                "n": 492,
+                "p50": 0.180059,
+                "min": 0.180059,
+                "max": 0.180059
+              }
+            },
+            "envelope": {
+              "xmin": 122.5,
+              "xmax": 157.5,
+              "ymin": 0.021,
+              "ymax": 7.375
+            },
+            "hollow": {
+              "hollow_to_165_mm": 137.5,
+              "hollow_after_165_mm": 60.5,
+              "covered_thick_mm": 8062.0,
+              "predicate": "thickness>=3.0 air>1.0 column 0.25 mm"
+            }
+          }
+        }
+      }
+    }
+  },
+  "move_identity": {
+    "gap_everywhere": "G0/G1/G2/G3 identical to baseline raw (85060 moves, 0 differ). Header records the new keys.",
+    "filter_0": "moves identical",
+    "gap_and_filter": "moves identical; header filter_out_gap_fill=0 and gap_fill_target=everywhere",
+    "detect_thin_wall": "moves identical",
+    "min_bead_50_and_100_on_classic_coupon": "short_thin classic+everywhere+filter 0 at min_bead 50% and 100% both emit gap width 0.284 mm, overlap into each skin -0.187 mm, same as 25%"
+  }
+}

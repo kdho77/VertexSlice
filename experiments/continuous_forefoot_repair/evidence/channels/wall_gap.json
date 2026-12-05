@@ -1,0 +1,156 @@
+{
+  "evidence": "emitted G-code measured directly; pre-efix E is reconstructed",
+  "efix_roundtrip_segments": {
+    "matched": 68777,
+    "compared": 68777
+  },
+  "hollow_columns_after_165": 3019,
+  "component_columns": 3019,
+  "unaccounted_columns": 0,
+  "large_tunnel_columns": 3002,
+  "excluded_small_components": [
+    {
+      "layers": [
+        166,
+        170
+      ],
+      "columns": 9,
+      "width_mm": 2.25,
+      "x_mm": [
+        183.5,
+        184.0
+      ],
+      "max_layer_width_mm": 0.5
+    },
+    {
+      "layers": [
+        416,
+        416
+      ],
+      "columns": 1,
+      "width_mm": 0.25,
+      "x_mm": [
+        163.25,
+        163.5
+      ],
+      "max_layer_width_mm": 0.25
+    },
+    {
+      "layers": [
+        417,
+        417
+      ],
+      "columns": 1,
+      "width_mm": 0.25,
+      "x_mm": [
+        162.25,
+        162.5
+      ],
+      "max_layer_width_mm": 0.25
+    },
+    {
+      "layers": [
+        418,
+        418
+      ],
+      "columns": 1,
+      "width_mm": 0.25,
+      "x_mm": [
+        112.5,
+        112.75
+      ],
+      "max_layer_width_mm": 0.25
+    },
+    {
+      "layers": [
+        418,
+        418
+      ],
+      "columns": 1,
+      "width_mm": 0.25,
+      "x_mm": [
+        161.25,
+        161.5
+      ],
+      "max_layer_width_mm": 0.25
+    },
+    {
+      "layers": [
+        419,
+        419
+      ],
+      "columns": 1,
+      "width_mm": 0.25,
+      "x_mm": [
+        113.5,
+        113.75
+      ],
+      "max_layer_width_mm": 0.25
+    },
+    {
+      "layers": [
+        419,
+        419
+      ],
+      "columns": 1,
+      "width_mm": 0.25,
+      "x_mm": [
+        160.0,
+        160.25
+      ],
+      "max_layer_width_mm": 0.25
+    },
+    {
+      "layers": [
+        420,
+        420
+      ],
+      "columns": 1,
+      "width_mm": 0.25,
+      "x_mm": [
+        158.5,
+        158.75
+      ],
+      "max_layer_width_mm": 0.25
+    },
+    {
+      "layers": [
+        422,
+        422
+      ],
+      "columns": 1,
+      "width_mm": 0.25,
+      "x_mm": [
+        116.75,
+        117.0
+      ],
+      "max_layer_width_mm": 0.25
+    }
+  ],
+  "overlap_mm": 0.15,
+  "min_bead_mm": 0.5,
+  "flow_cap": 16.8,
+  "bonded_columns": 2739,
+  "locally_bondable_columns": 3002,
+  "nominal_1mm_bonded_columns": 0,
+  "min_feed": 675.6080584187894,
+  "tunnel_columns_evaluated": 3002,
+  "bonded_fraction": 0.9123917388407728,
+  "residual_columns": 263,
+  "runs_that_do_not_reach_both_walls": 0,
+  "filament_mm": 532.0223732758176,
+  "variable_filament_mm": 310.3822819212225,
+  "variable_extrude_minutes": 0.9753897609449123,
+  "variable_min_feed": 567.553871213769,
+  "steps_below_10mm_s": 11,
+  "extrude_minutes": 1.29726743589209,
+  "return_travel_minutes": 0.12545913672791043,
+  "max_flow": 16.800000000000004,
+  "width_mm_min_median_max": [
+    1.2195045187091045,
+    1.901842631065397,
+    3.3421718636459676
+  ],
+  "max_turn_deg": 11.460331414365163,
+  "runs": 494
+}

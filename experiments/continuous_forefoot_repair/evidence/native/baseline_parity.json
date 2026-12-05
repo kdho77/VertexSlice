@@ -1,0 +1,36 @@
+{
+  "binary_sha256": "5ae27175edefea7cc5d2dfe52434972c4fac3767be0bec33b2a2b8c58e2e2e82",
+  "binary_build_id": "916fc3ddd714a707d5e4d4d2fbe7b063435d0c05",
+  "artifact": "orca-slicer-97f117af1c48e94cf9403e0ee113abe0391ceed0",
+  "actions_run": 45938047218,
+  "workflow_log_sha256_line": "5ae27175edefea7cc5d2dfe52434972c4fac3767be0bec33b2a2b8c58e2e2e82  orca-slicer",
+  "repeat_slice_identical_after_stamp_strip": true,
+  "reference_gcode": "cand_apex_core_orthocad.gcode",
+  "reference_sliced_by": "ghcr.io/kdho77/vertexslice-server@sha256:dd5127f59f5acc9674ae0bc5e48705432481db5d61f23cb8c90b4e0c0cbf1fa4",
+  "normalized_sha256_ours": "d9400e50ff051c697139c254c24ad61e5739253f53538b8be38d7e5780b99275",
+  "normalized_sha256_reference": "0557d875933ce16a24151b2e4c6e88275528d44ce7b5b1b19cdd6bf6e12d7107",
+  "lines_after_metadata_strip": [
+    132935,
+    133968
+  ],
+  "differing_lines_in_overlap": 132752,
+  "first_raw_move": "G1 X147.954 Y.069 Z1.952 F12720",
+  "first_reference_move": "G1 X132.050 Y0.136 Z1.952 F12720",
+  "envelope_x_ours": [
+    94.181,
+    185.823
+  ],
+  "envelope_x_reference": [
+    94.18,
+    185.824
+  ],
+  "config_keys_that_differ": [
+    "estimated first layer printing time (normal mode)",
+    "estimated printing time (normal mode)",
+    "filament used [cm3]",
+    "filament used [g]",
+    "filament used [mm]",
+    "total filament used [g]"
+  ],
+  "experiments_run": []
+}
