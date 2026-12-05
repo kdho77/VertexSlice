@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import struct
 import sys
@@ -1044,6 +1045,66 @@ class NativeGeometryTest(unittest.TestCase):
                 os.environ.pop("VS_APEX_CORE_NATIVE", None)
             else:
                 os.environ["VS_APEX_CORE_NATIVE"] = old
+
+    def test_curved_forefoot_pad_measures_near_requested(self):
+        """A 20% gyroid pad on a thin curved insole, not the flat sample.
+
+        The mesh is synthetic: about 239 mm, a tapering forefoot a few
+        millimetres thick, a curved crown, and one arch flange so the toolpath
+        has a hand. No name and no leader. One pad sits in the solid forefoot.
+        One pad also covers air past the thin toe and the side walls. The right
+        foot is the Y mirror. A pad left at the global 26% is refused.
+        """
+        import native_orthotic
+        from server.region_infill import verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+
+        left = _curved_forefoot_tris()
+        boxes = {
+            "air": _forefoot_pad_box(15.0, 80.0, 100.0, 180.0),
+            "solid": _forefoot_pad_box(80.0, 110.0, 115.0, 165.0),
+        }
+        for foot_name, mesh in (("built", left), ("mirrored", _mirror_y(left))):
+            for label, box in boxes.items():
+                with tempfile.TemporaryDirectory() as td:
+                    work = Path(td)
+                    src = work / "model.3mf"
+                    _write_soft_pad_3mf(src, mesh, box)
+                    _dest, meta = prepare_belt_3mf(
+                        src, dest_dir=work / "prep", x_center_mm=140, print_direction="toe_first"
+                    )
+                    mod = meta["placed_modifiers"][0]
+                    regions = [{"triangles": mod["triangles"], "percent": 20, "pattern": "gyroid"}]
+                    text, report = native_orthotic.slice_stl(
+                        meta["placed_main_stl"], density_percent=26, regions=regions
+                    )
+                    base, _base_report = native_orthotic.slice_stl(
+                        meta["placed_main_stl"], density_percent=26
+                    )
+                    measured = verify_sliced_regions(
+                        src, text, material="apex_core", global_density_pct=26
+                    )["regions"][0]
+                    ignored = verify_sliced_regions(
+                        src, base, material="apex_core", global_density_pct=26
+                    )["regions"][0]
+                    print(
+                        f"curved {foot_name} {label} foot={report.get('foot')} "
+                        f"measured={measured['measured_pct']} ignored={ignored['measured_pct']}",
+                        flush=True,
+                    )
+                    self.assertIn(report.get("foot"), ("LEFT", "RIGHT"))
+                    self.assertTrue(measured["verified"], measured["reason"])
+                    self.assertLessEqual(abs(measured["measured_pct"] - 20.0), 3.5)
+                    self.assertFalse(ignored["verified"], ignored)
+                    self.assertGreater(abs(ignored["measured_pct"] - 20.0), 3.5)
+                    self.assertGreater(ignored["measured_pct"], 26.0)
+                    self.assertEqual(_wall_xy(text), _wall_xy(base))
+                    only_mod, only_base = _outside_sparse_diff(text, base, mod)
+                    self.assertEqual(only_mod, [], f"{foot_name} {label} sparse outside the pad changed")
+                    for seg in only_base:
+                        self.assertLess(_seg_len(seg), 0.05, seg)
+                    self.assertEqual(_first_extrude_feed(text), "600")
+                    self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
 
     def test_preset_density_changes_infill_length(self):
         from shapely.geometry import LineString, Polygon
@@ -2097,6 +2158,82 @@ def _mesh_xml(object_id: int, tris) -> str:
         + "\n".join(faces)
         + "\n    </triangles>\n   </mesh>\n  </object>"
     )
+
+
+def _curved_forefoot_tris(length: float = 239.0):
+    """Public stand-in for a belt insole with a thin, tapering forefoot.
+
+    About 239 mm long. The toe is a few millimetres thick and the crown is
+    lower at the edges than on the centre line. A flange on one side makes
+    the arch distinct enough for the handedness check. There is no engraved
+    name and no leader block.
+    """
+    nx, ny = 36, 8
+    columns = []
+    for i in range(nx + 1):
+        raw_x = length * i / nx
+        placed_y = length - raw_x
+        if placed_y < 55:
+            base = 22 + 12 * placed_y / 55
+        elif placed_y < 140:
+            base = 34 + 8 * (placed_y - 55) / 85
+        else:
+            base = 42 - 8 * (placed_y - 140) / 99
+        neg, pos = base * 0.8, base * 1.15
+        if placed_y < 40:
+            thickness = 2.2 + 1.6 * placed_y / 40
+        elif placed_y < 90:
+            thickness = 3.8 + 7.0 * (placed_y - 40) / 50
+        elif placed_y < 160:
+            thickness = 10.8 + 5 * (placed_y - 90) / 70
+        else:
+            thickness = 15.8 + 3 * (placed_y - 160) / 79
+        row = []
+        for j in range(ny + 1):
+            side = -1 + 2 * j / ny
+            y = side * (neg if side < 0 else pos)
+            zt = max(1.7, thickness * (1 - 0.25 * side * side))
+            if 80 < placed_y < 175 and side > 0.4:
+                zt += 14 * ((side - 0.4) / 0.6) * math.sin(math.pi * (placed_y - 80) / 95)
+            row.append((raw_x, y, zt))
+        columns.append(row)
+    tris = []
+
+    def quad(a, b, c, d):
+        tris.append((a, b, c))
+        tris.append((a, c, d))
+
+    for i in range(nx):
+        for j in range(ny):
+            b00 = (columns[i][j][0], columns[i][j][1], 0.0)
+            b10 = (columns[i + 1][j][0], columns[i + 1][j][1], 0.0)
+            b11 = (columns[i + 1][j + 1][0], columns[i + 1][j + 1][1], 0.0)
+            b01 = (columns[i][j + 1][0], columns[i][j + 1][1], 0.0)
+            quad(b00, b01, b11, b10)
+            quad(columns[i][j], columns[i + 1][j], columns[i + 1][j + 1], columns[i][j + 1])
+        sole0 = (columns[i][0][0], columns[i][0][1], 0.0)
+        sole1 = (columns[i + 1][0][0], columns[i + 1][0][1], 0.0)
+        quad(sole0, sole1, columns[i + 1][0], columns[i][0])
+        top0 = (columns[i][ny][0], columns[i][ny][1], 0.0)
+        top1 = (columns[i + 1][ny][0], columns[i + 1][ny][1], 0.0)
+        quad(top0, columns[i][ny], columns[i + 1][ny], top1)
+    for j in range(ny):
+        heel0 = (columns[nx][j][0], columns[nx][j][1], 0.0)
+        heel1 = (columns[nx][j + 1][0], columns[nx][j + 1][1], 0.0)
+        quad(heel0, columns[nx][j], columns[nx][j + 1], heel1)
+        toe0 = (columns[0][j][0], columns[0][j][1], 0.0)
+        toe1 = (columns[0][j + 1][0], columns[0][j + 1][1], 0.0)
+        quad(toe0, toe1, columns[0][j + 1], columns[0][j])
+    return tris
+
+
+def _forefoot_pad_box(y0, y1, x0, x1, z0=2.39, z1=6.80, length=239.0):
+    """Raw-frame box for a pad whose placed Y is ``y0``–``y1`` and placed X is near ``x0``–``x1``.
+
+    Placement reverses raw X into placed Y and centers raw Y at machine X 140.
+    An asymmetric mesh does not land on exactly those X limits.
+    """
+    return (length - y1, x0 - 140.0, z0, length - y0, x1 - 140.0, z1)
 
 
 def _mirror_y(tris):
