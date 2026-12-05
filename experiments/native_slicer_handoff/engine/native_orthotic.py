@@ -59,22 +59,19 @@ PROD_FIRST = 10.0
 BOTTOM_SHELL_LAYERS = 3
 TOP_SHELL_LAYERS = 0
 # Period scale for the approved 26% gyroid. Not retuned: the reference print
-# uses this spacing. Other presets are the scale whose volumetric fraction on
-# the same filled rectangle is (percent/26) times the 26% fraction.
+# uses this spacing. 20% is the scale whose extruded length per area, inside
+# the soft-pad slab, is 20/26 of the 26% field just outside that slab. The
+# rectangle scale 3.144 deposits about 31% in that slab. The other presets
+# stay the rectangle scales.
 GYROID_DENSITY_SCALE = 2.12
 DENSITY_SCALE = {
     14: 3.664,
-    20: 3.144,
+    20: 4.0,
     26: GYROID_DENSITY_SCALE,
     32: 2.018,
     38: 1.523,
 }
-# Nearest-line spacing of that locked 26% field, in the model XZ plane the
-# regional-hardness validator measures. A modifier is filled with parallel
-# waves at this spacing times 26/percent. The isosurface scale above does not
-# track that ratio inside a thin pad (20% at 3.144 measured about 13% or, on
-# some phases, about 50%).
-GYROID_26_LINE_SPACING_MM = 3.04
+_GYROID_STEP = 0.45
 MIN_AREA = 0.5
 # An open chain longer than this is missing wall, not a coincident vertex.
 OPEN_CHAIN_MAX_MM = 1.0
@@ -644,72 +641,41 @@ def _components(geom):
     return []
 
 
-def _gyroid_in(region, machine_z, scale):
+def _aligned_bounds(bounds, origin, step: float):
+    """Expand ``bounds`` onto the grid that starts at ``origin``.
+
+    The gyroid field is absolute in part coordinates. Snapping the sample
+    window onto the outside field's grid keeps the pad on that same phase.
+    """
+    minx, miny, maxx, maxy = (float(value) for value in bounds)
+    ox, oy = origin
+    minx = ox + math.floor((minx - ox) / step) * step
+    miny = oy + math.floor((miny - oy) / step) * step
+    maxx = ox + math.ceil((maxx - ox) / step) * step
+    maxy = oy + math.ceil((maxy - oy) / step) * step
+    return minx, miny, maxx, maxy
+
+
+def _gyroid_in(region, machine_z, scale, grid_origin=None):
     if region is None or region.is_empty or region.area < 1.0:
         return []
     kept = []
     for piece in _components(region) or _rings(region):
-        minx, miny, maxx, maxy = piece.bounds
+        bounds = piece.bounds
+        if grid_origin is not None:
+            bounds = _aligned_bounds(bounds, grid_origin, _GYROID_STEP)
+        minx, miny, maxx, maxy = bounds
         if maxx - minx <= 0.4 or maxy - miny <= 0.3:
             continue
         raw = gyroid_chains(
             (minx, miny, maxx, maxy),
             machine_z,
-            step=0.45,
+            step=_GYROID_STEP,
             k=GYROID_K / scale,
             anchor_rectangle=False,
         )
         kept.extend(_clip_chains(raw, piece))
     return kept
-
-
-def _modifier_spacing_mm(percent: int, base_percent: int) -> float:
-    """Line spacing whose ratio to the locked 26% field is base/region density."""
-    return GYROID_26_LINE_SPACING_MM * (float(base_percent) / float(percent))
-
-
-def _modifier_waves(region, spacing: float):
-    """Parallel waves clipped to ``region``.
-
-    Lines run along machine Y and repeat along machine X. Machine X is model X,
-    which is the axis the regional-hardness check uses for nearest-line spacing.
-    A thin Z slab is short in machine Y and still holds several of these lines.
-    Every wave uses the same phase, so the gap stays ``spacing``.
-    """
-    if region is None or region.is_empty or spacing <= 0.4:
-        return []
-    minx, miny, maxx, maxy = (float(value) for value in region.bounds)
-    span_x = maxx - minx
-    span_y = maxy - miny
-    if span_x < 0.4 or span_y < 0.4:
-        return []
-    amplitude = min(0.35, 0.08 * spacing)
-    period = max(spacing * 2.0, 6.0)
-    count = max(2, int(math.ceil(span_y / 0.8)))
-
-    def wave(origin):
-        pts = []
-        for index in range(count + 1):
-            y = miny + span_y * index / count
-            wobble = amplitude * math.sin(2.0 * math.pi * (y - miny) / period)
-            pts.append((origin + wobble, y))
-        return pts
-
-    if span_x < spacing:
-        origins = [minx + span_x / 2.0]
-    else:
-        cursor = minx + (span_x % spacing) / 2.0
-        limit = minx + span_x
-        origins = []
-        while cursor <= limit - 0.05:
-            origins.append(cursor)
-            cursor += spacing
-        if not origins:
-            origins = [minx + span_x / 2.0]
-    chains = []
-    for origin in origins:
-        chains.extend(_clip_chains([wave(origin)], region))
-    return chains
 
 
 def _order_chains(chains, start):
@@ -874,10 +840,10 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
             if bottom_shell:
                 infill = _concentric(region, wall_w)
             else:
-                # The 26% field is built on the whole interior, then clipped.
-                # A modifier's own box would shift the grid origin and move the
-                # gyroid outside that box. The no-modifier slice uses this same
-                # full-interior grid, so those lines stay put.
+                # The global field is built on the whole interior, then clipped.
+                # A modifier is the same gyroid family on that same grid, at the
+                # region's period, clipped to the pad. A pad-sized grid would
+                # shift the sample phase and move the lines outside the pad.
                 pieces = _split_density(region, modifiers or [])
                 base_scale = scale_for_percent(density_percent)
                 if any(percent is not None for _piece, percent in pieces):
@@ -886,15 +852,21 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
                     if outside:
                         kept = _clip_chains(full, unary_union(outside))
                         infill.extend(kept)
+                    origin = (float(region.bounds[0]), float(region.bounds[1]))
                     cursor = infill[-1][-1] if infill and infill[-1] else None
                     for piece, percent in pieces:
                         if percent is None or piece is None or piece.is_empty or piece.area < 0.5:
                             continue
-                        spacing = _modifier_spacing_mm(percent, density_percent)
-                        waves = _order_chains(_modifier_waves(piece, spacing), cursor)
-                        infill.extend(waves)
-                        if waves:
-                            cursor = waves[-1][-1]
+                        pad = _gyroid_in(
+                            piece,
+                            section["c"],
+                            scale_for_percent(percent),
+                            grid_origin=origin,
+                        )
+                        pad = _order_chains(pad, cursor)
+                        infill.extend(pad)
+                        if pad:
+                            cursor = pad[-1][-1]
                 else:
                     infill.extend(_gyroid_in(region, section["c"], base_scale))
                 sparse = bool(infill)
