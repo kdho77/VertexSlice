@@ -11,11 +11,17 @@ placed model frame (the frame ``prepare_belt_3mf`` writes) as::
 Hardness follows how much sparse infill is deposited, not the gap between
 neighboring gyroid lines. A thin slab can make that gap read about half or
 double the requested density while the extruded length is unchanged. Each
-layer's deposited amount is extruded path length divided by that layer's
-footprint area. The region's density is the global density times the median
-ratio of that rate inside the modifier to the rate outside it on the same
-layer. A region is verified only when that estimate lands on the requested
-preset.
+layer's deposited amount is extruded path length divided by the area of the
+sparse infill itself. A gap between patches, including the pad and the air
+under a curved top, is not counted. Two baselines are used. When the pad is a
+horizontal band through a taller part, the gyroid does not span the band, so
+the path footprint under-counts it; the baseline is the same model-Z band on
+the rest of the foot, and the area is the part's width times the band height.
+When the pad covers a thin cross-section, the baseline is the outside infill
+on layers that miss the pad, and the area is the path footprint. Same-layer
+outside is the fallback only when neither reference exists. Layers where
+either patch is only a sliver are ignored. A region is verified only when
+that estimate lands on the requested preset.
 """
 from __future__ import annotations
 
@@ -249,12 +255,49 @@ def _median(values: list[float]) -> float | None:
     return float(statistics.median(values))
 
 
-def _layer_rates(segments: list[dict]) -> dict[float, float]:
-    """Extruded path length per unit footprint area, one value per belt layer.
+# A patch smaller than this is a wall sliver or a clipped corner. Its
+# length/area jumps around and is not a density sample.
+_MIN_PATCH_AREA = 20.0
+_MIN_PATCH_LEN = 2.0
 
-    The footprint is that layer's own point cloud in the model XZ plane, so a
-    thin pad is not divided by the whole insole's box and a tall foot is not
-    divided by the pad's.
+
+def _split_around(segments: list[dict], box: dict, gz: float) -> list[list[dict]]:
+    """Split outside infill so its bounding box cannot swallow the pad.
+
+    On a belt layer the pad is a rectangle. Infill below it, above it, and on
+    either side are separate patches. One box around all of them counts the
+    pad, and the empty corners under a curved top, as if they were infill.
+    """
+    z_lo = max(box["zmin"], gz - box["ymax"])
+    z_hi = min(box["zmax"], gz - box["ymin"])
+    below: list[dict] = []
+    above: list[dict] = []
+    left: list[dict] = []
+    right: list[dict] = []
+    other: list[dict] = []
+    for seg in segments:
+        z0 = min(seg["mz0"], seg["mz1"])
+        z1 = max(seg["mz0"], seg["mz1"])
+        x0 = min(seg["mx0"], seg["mx1"])
+        x1 = max(seg["mx0"], seg["mx1"])
+        if z_hi > z_lo and z1 < z_lo - 0.4:
+            below.append(seg)
+        elif z_hi > z_lo and z0 > z_hi + 0.4:
+            above.append(seg)
+        elif x1 < box["xmin"] - 0.4:
+            left.append(seg)
+        elif x0 > box["xmax"] + 0.4:
+            right.append(seg)
+        else:
+            other.append(seg)
+    return [patch for patch in (below, above, left, right, other) if patch]
+
+
+def _layer_rates(segments: list[dict], box: dict | None = None) -> dict[float, float]:
+    """Extruded path length per unit of sparse-infill area, one value per layer.
+
+    With a modifier box, the outside infill is split around that box so the
+    empty slab is not part of the area. Without one, the lines are one patch.
     """
     by_layer: dict[float, list[dict]] = {}
     for seg in segments:
@@ -262,8 +305,11 @@ def _layer_rates(segments: list[dict]) -> dict[float, float]:
     rates: dict[float, float] = {}
     for key, layer in by_layer.items():
         length = sum(seg["length"] for seg in layer)
-        area = _cloud_area(layer)
-        if length > 0.5 and area > 1.0:
+        if box is None:
+            area = _cloud_area(layer)
+        else:
+            area = sum(_cloud_area(patch) for patch in _split_around(layer, box, key))
+        if length >= _MIN_PATCH_LEN and area >= _MIN_PATCH_AREA:
             rates[key] = length / area
     return rates
 
@@ -369,12 +415,12 @@ def _clip_segment(seg: dict, box: dict, inset: float) -> dict | None:
 
 
 def _inside_rates(segments: list[dict], box: dict, inset: float) -> tuple[dict[float, float], list[dict]]:
-    """Length per area inside the modifier.
+    """Length per sparse-infill area inside the modifier.
 
-    When the infill spans the modifier's cross-section, the area is that
-    cross-section: a sparser gyroid must not shrink the footprint and look
-    denser. When the lines only occupy a band inside a taller box, the area
-    is the band they actually cover.
+    The area is the clipped infill's own footprint, not the modifier box. A box
+    that sticks into air or across a wall still only counts the plastic that
+    was laid down. A band cut through a taller part is handled separately:
+    the footprint does not span that band.
     """
     clipped = [piece for seg in segments if (piece := _clip_segment(seg, box, inset)) is not None]
     by_layer: dict[float, list[dict]] = {}
@@ -383,36 +429,155 @@ def _inside_rates(segments: list[dict], box: dict, inset: float) -> tuple[dict[f
     rates: dict[float, float] = {}
     for gz, layer in by_layer.items():
         length = sum(seg["length"] for seg in layer)
-        cloud = _cloud_area(layer)
-        geo = _section_area(box, gz, inset)
-        if geo > 1.0 and cloud > 0.55 * geo:
-            area = geo
-        else:
-            area = cloud
-        if length > 0.5 and area > 1.0:
+        area = _cloud_area(layer)
+        if length >= _MIN_PATCH_LEN and area >= _MIN_PATCH_AREA:
             rates[gz] = length / area
     return rates, clipped
 
 
-def _deposit_ratio(inside: list[dict], base: list[dict], box: dict, inset: float) -> tuple[float | None, int, list[dict]]:
-    """Median of (inside rate / outside rate) on layers that have both.
+def _z_portion(seg: dict, z0: float, z1: float) -> float:
+    """Length of the part of ``seg`` whose model Z lies in ``[z0, z1]``."""
+    start, end = seg["mz0"], seg["mz1"]
+    span = end - start
+    if abs(span) < 1e-9:
+        return seg["length"] if z0 <= start <= z1 else 0.0
+    ta = (z0 - start) / span
+    tb = (z1 - start) / span
+    if ta > tb:
+        ta, tb = tb, ta
+    ta = max(0.0, ta)
+    tb = min(1.0, tb)
+    if tb <= ta:
+        return 0.0
+    return seg["length"] * (tb - ta)
 
-    Outside infill on the same layer is the global-density baseline. The
-    inside rate is extruded length per unit of the modifier footprint.
+
+def _section_height(box: dict, gz: float, inset: float) -> float:
+    shrunk = _shrunk_box(box, inset)
+    if shrunk is None:
+        return 0.0
+    z_lo = max(shrunk["zmin"], gz - shrunk["ymax"])
+    z_hi = min(shrunk["zmax"], gz - shrunk["ymin"])
+    return max(0.0, z_hi - z_lo)
+
+
+def _band_slice_ratio(
+    inside: list[dict],
+    all_segments: list[dict],
+    box: dict,
+    inset: float,
+) -> float | None:
+    """Density ratio for a pad that is a horizontal band through a taller part.
+
+    The gyroid waves do not cross that band, so the path footprint is smaller
+    than the band and a whole-layer baseline reads high. Compare the band with
+    the same model-Z band elsewhere on the foot, where the infill is still the
+    global field. Area on both sides is the part's width times the band height.
+    """
+    by_layer: dict[float, list[dict]] = {}
+    for seg in all_segments:
+        by_layer.setdefault(round(seg["gz"], 2), []).append(seg)
+    inside_by_layer: dict[float, list[dict]] = {}
+    for seg in inside:
+        piece = _clip_segment(seg, box, inset)
+        if piece is not None:
+            inside_by_layer.setdefault(round(piece["gz"], 2), []).append(piece)
+    if len(inside_by_layer) < 4:
+        return None
+    excesses: list[float] = []
+    inside_rates: dict[float, float] = {}
+    shrunk = _shrunk_box(box, inset) or box
+    for gz, pieces in inside_by_layer.items():
+        layer = by_layer.get(gz, [])
+        if not layer:
+            continue
+        zs = [value for seg in layer for value in (seg["mz0"], seg["mz1"])]
+        height = _section_height(box, gz, inset)
+        if height <= 0.3:
+            continue
+        excesses.append((max(zs) - min(zs)) - height)
+        xs = [seg["mx"] for seg in layer]
+        width = min(max(xs), shrunk["xmax"]) - max(min(xs), shrunk["xmin"])
+        length = sum(seg["length"] for seg in pieces)
+        area = width * height
+        if length >= _MIN_PATCH_LEN and area >= _MIN_PATCH_AREA and width > 1.0:
+            inside_rates[gz] = length / area
+    # A thin forefoot is about as tall as the pad, so this baseline does not
+    # apply. A band through the sample leaves several millimetres of foot
+    # above it on the same belt layer.
+    if len(excesses) < 4 or float(statistics.median(excesses)) < 2.0:
+        return None
+    if len(inside_rates) < 4:
+        return None
+    lo = min(inside_rates)
+    hi = max(inside_rates)
+    ref_rates: list[float] = []
+    for gz, layer in by_layer.items():
+        if lo - 1.0 <= gz <= hi + 1.0:
+            continue
+        xs = [seg["mx"] for seg in layer]
+        zs = [value for seg in layer for value in (seg["mz0"], seg["mz1"])]
+        if max(xs) - min(xs) < 2.0:
+            continue
+        band_lo = max(box["zmin"], min(zs))
+        band_hi = min(box["zmax"], max(zs))
+        if band_hi - band_lo < 0.4:
+            continue
+        length = sum(_z_portion(seg, box["zmin"], box["zmax"]) for seg in layer)
+        area = (max(xs) - min(xs)) * (band_hi - band_lo)
+        if length >= _MIN_PATCH_LEN and area >= _MIN_PATCH_AREA:
+            ref_rates.append(length / area)
+    if len(ref_rates) < 4:
+        return None
+    return float(statistics.median(inside_rates.values()) / statistics.median(ref_rates))
+
+
+def _deposit_ratio(
+    inside: list[dict],
+    base: list[dict],
+    box: dict,
+    inset: float,
+    all_segments: list[dict] | None = None,
+) -> tuple[float | None, int, list[dict]]:
+    """Inside deposit over the global-density deposit.
+
+    A band cut through a taller part is compared with that same model-Z band
+    on the rest of the foot. Everywhere else, including a pad that covers a
+    thin forefoot, the baseline is the outside infill on layers that miss the
+    pad. Same-layer outside is the fallback when no such layer exists.
     """
     inside_rates, clipped = _inside_rates(inside, box, inset)
-    base_rates = _layer_rates(base)
+    band = _band_slice_ratio(inside, all_segments or inside, box, inset)
+    if band is not None:
+        return band, len(inside_rates) or len(clipped), clipped
+    base_rates = _layer_rates(base, box)
+    # Layers that miss the pad are a global-density field with a full cross-section.
+    # On a thin forefoot the pad covers the layer, so the outside remnant is a
+    # sliver and is not the baseline.
+    reference = base_rates
+    if inside_rates:
+        lo = min(inside_rates)
+        hi = max(inside_rates)
+        away = {key: rate for key, rate in base_rates.items() if key < lo - 1.0 or key > hi + 1.0}
+        if len(away) >= 4:
+            reference = away
     ratios: list[float] = []
     for key, rate_in in inside_rates.items():
         rate_out = base_rates.get(key)
         if rate_out is None or rate_out <= 0:
             continue
         ratios.append(rate_in / rate_out)
+    if reference and inside_rates and reference is not base_rates:
+        return (
+            float(statistics.median(inside_rates.values()) / statistics.median(reference.values())),
+            len(inside_rates),
+            clipped,
+        )
     if len(ratios) >= 3:
         return float(statistics.median(ratios)), len(ratios), clipped
-    if inside_rates and base_rates:
+    if inside_rates and reference:
         return (
-            float(statistics.median(inside_rates.values()) / statistics.median(base_rates.values())),
+            float(statistics.median(inside_rates.values()) / statistics.median(reference.values())),
             len(inside_rates),
             clipped,
         )
@@ -450,7 +615,9 @@ def analyze_regions(
             inside = [seg for seg in segments if _clip_segment(seg, region, 0.0) is not None]
         spacing_samples = _layer_spacings(inside)
         spacing = _median(spacing_samples)
-        ratio, _layers_used, clipped = _deposit_ratio(inside, base_segments, region, used_inset)
+        ratio, _layers_used, clipped = _deposit_ratio(
+            inside, base_segments, region, used_inset, segments
+        )
         length = sum(seg["length"] for seg in clipped)
         measured = None if ratio is None else global_density_pct * ratio
         method = "deposit" if measured is not None else "none"

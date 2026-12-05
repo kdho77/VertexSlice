@@ -59,14 +59,15 @@ PROD_FIRST = 10.0
 BOTTOM_SHELL_LAYERS = 3
 TOP_SHELL_LAYERS = 0
 # Period scale for the approved 26% gyroid. Not retuned: the reference print
-# uses this spacing. 20% is the scale whose extruded length per area, inside
-# the soft-pad slab, is 20/26 of the 26% field just outside that slab. The
-# rectangle scale 3.144 deposits about 31% in that slab. The other presets
-# stay the rectangle scales.
+# uses this spacing. 20% is the scale whose extruded length inside the pad
+# matches a uniform 20% field in that same pad, on a flat slab and on a thin
+# curved forefoot. Scale 4.0 (and the rectangle scale 3.144) deposit about
+# 13% there. The other presets stay the rectangle scales. Keep 20% coarser
+# than 2.12 so a 20% rectangle stays shorter than the locked 26% field.
 GYROID_DENSITY_SCALE = 2.12
 DENSITY_SCALE = {
     14: 3.664,
-    20: 4.0,
+    20: 3.0,
     26: GYROID_DENSITY_SCALE,
     32: 2.018,
     38: 1.523,
