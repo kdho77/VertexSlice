@@ -816,6 +816,47 @@ def _belt_beads(part):
     return beads
 
 
+def _restore_wall_bond(infill, full, pieces, walls, target_gap):
+    """Put back the base gyroid tip a regional clip removed and did not replace.
+
+    The base field is built on the whole interior, then ``_clip_chains`` keeps
+    only the part outside the element. That drops the chain that met the wall.
+    ``_gyroid_in`` may then emit no printable line in the element, so the next
+    chain stops short of the inner wall. The missing tip is the part of the
+    base chain that lies in the element and is closer to the wall than the
+    infill that remains. A layer that already meets the wall is returned as
+    the same list, so a preset that does not hit this clip is unchanged.
+    """
+    if not infill or not full:
+        return infill
+    mods = [
+        piece
+        for piece, percent, _scale in pieces
+        if percent is not None and piece is not None and not piece.is_empty
+    ]
+    if not mods:
+        return infill
+    wall_lines = [LineString(pts) for feature, pts, _w, _s in walls if feature == "inner" and len(pts) >= 2]
+    if not wall_lines:
+        wall_lines = [LineString(pts) for _feature, pts, _w, _s in walls if len(pts) >= 2]
+    if not wall_lines:
+        return infill
+    wall_geom = unary_union(wall_lines)
+    measured = min(LineString(chain).distance(wall_geom) for chain in infill if len(chain) >= 2)
+    # Already on the designed bond. One hundredth of a millimetre covers the
+    # float on a chain that was clipped to the bond edge. The short case sits
+    # several tenths inside that edge.
+    if measured <= target_gap + 0.01:
+        return infill
+    zone = wall_geom.buffer(measured - 1e-6).intersection(unary_union(mods))
+    if zone.is_empty:
+        return infill
+    tips = _clip_chains(full, zone)
+    if not tips:
+        return infill
+    return infill + tips
+
+
 def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modifiers=None):
     """Two walls, then gyroid at the requested density. A thin section stays walls only.
 
@@ -904,6 +945,7 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
                         infill.extend(pad)
                         if pad:
                             cursor = pad[-1][-1]
+                    infill = _restore_wall_bond(infill, full, pieces, walls, gap)
                 else:
                     infill.extend(_gyroid_in(region, section["c"], base_scale))
                 sparse = bool(infill)

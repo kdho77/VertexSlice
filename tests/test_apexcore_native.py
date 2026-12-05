@@ -549,6 +549,90 @@ class RegionalScaleTest(unittest.TestCase):
                 self.assertAlmostEqual(scale, expect, places=6)
 
 
+class WallBondClipTest(unittest.TestCase):
+    """A 20% element over the 32% wall bond must not leave the gyroid short of the wall.
+
+    The section is a rounded 14 by 10 mm slab. The element is a 0.55 mm disk on
+    each place the 32% gyroid meets the bond edge. Clipping the base field to
+    the outside of those disks removes that bond, and the 20% field emits no
+    line there. Before the tip is put back the overlap is -0.211 mm. Bare 32%
+    and the same element at 26/20 stay at 0.230 mm.
+    """
+
+    def _overlap(self, plan):
+        import native_orthotic
+
+        gap = native_orthotic._bond_gap(plan)
+        self.assertIsNotNone(gap)
+        wall_w = plan["wall_w"]
+        gyroid_w = plan["gyroid_w"] or wall_w
+        return (wall_w + gyroid_w) / 2.0 - gap
+
+    def test_clipped_wall_bond_is_restored(self):
+        import native_orthotic
+        from shapely.geometry import LineString, Point, box
+        from shapely.ops import unary_union
+
+        z = 2.4
+        poly = box(-0.4, -0.8, 13.6, 9.2).buffer(1.2)
+        section = {
+            "index": 0,
+            "c": z,
+            "polys": [poly],
+            "thickness": 8.0,
+            "open_chains": 0,
+            "open_mm": 0.0,
+            "loops": 1,
+        }
+        bare = native_orthotic._plan_layer(section, bottom_shell=False, density_percent=32)
+        region = bare["bond_region"]
+        boundary = region.boundary
+        scale32 = native_orthotic.scale_for_percent(32)
+        full = native_orthotic._gyroid_in(region, z, scale32)
+        contacts = []
+        for chain in full:
+            for x, y in chain:
+                if boundary.distance(Point(x, y)) <= 0.02:
+                    contacts.append(Point(x, y).buffer(0.55))
+        self.assertGreaterEqual(len(contacts), 4)
+        element = unary_union(contacts)
+        scale20_in_32 = scale32 * (32.0 / 20.0)
+        scale20_in_26 = 3.0
+        pieces = native_orthotic._split_density(region, [(element, 20, scale20_in_32)])
+        outside = [piece for piece, percent, _scale in pieces if percent is None]
+        kept = native_orthotic._clip_chains(full, unary_union(outside))
+        pad_piece = next(piece for piece, percent, _scale in pieces if percent is not None)
+        pad = native_orthotic._gyroid_in(
+            pad_piece,
+            z,
+            scale20_in_32,
+            grid_origin=(float(region.bounds[0]), float(region.bounds[1])),
+        )
+        self.assertEqual(pad, [])
+        kept_gap = min(LineString(chain).distance(boundary) for chain in kept)
+        # Designed bond is 0.770 mm inside the inner wall. The clip leaves the
+        # next chain 0.441 mm further in: overlap 0.230 - 0.441 = -0.211.
+        clipped_overlap = 0.230 - kept_gap
+        self.assertAlmostEqual(clipped_overlap, -0.211, places=3)
+
+        restored = native_orthotic._plan_layer(
+            section,
+            bottom_shell=False,
+            density_percent=32,
+            modifiers=[(element, 20, scale20_in_32)],
+        )
+        soft = native_orthotic._plan_layer(
+            section,
+            bottom_shell=False,
+            density_percent=26,
+            modifiers=[(element, 20, scale20_in_26)],
+        )
+        self.assertAlmostEqual(self._overlap(bare), 0.230, places=3)
+        self.assertAlmostEqual(self._overlap(soft), 0.230, places=3)
+        self.assertAlmostEqual(self._overlap(restored), 0.230, places=3)
+        self.assertGreaterEqual(self._overlap(restored), native_orthotic.BOND_MIN_MM)
+
+
 class RegionalPresetMatrixTest(unittest.TestCase):
     """Base x element over 14/20/26/32/38, both feet, through POST /v1/slice/jobs."""
 
