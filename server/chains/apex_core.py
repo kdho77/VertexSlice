@@ -80,7 +80,6 @@ def run_apex_core(
         # One key. slice_apexcore_g2b applies it after the locked-profile check.
         env["VS_SPARSE_INFILL_DENSITY"] = str(density)
     t0 = time.perf_counter()
-    native_fallback = None
     if os.environ.get("VS_APEX_CORE_NATIVE", "").strip() == "1":
         engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
         if str(engine) not in sys.path:
@@ -90,39 +89,37 @@ def run_apex_core(
         try:
             text, native_report = _slice_native(prepped, prep_meta, process_overrides)
         except (NativeUnsupported, NativeValidationError, ValueError, OSError) as exc:
-            native_fallback = str(exc)
-        else:
-            elapsed = time.perf_counter() - t0
-            limit = native_time_limit_s()
-            if elapsed > limit:
-                native_fallback = (
-                    f"native slice {elapsed:.2f}s exceeded {limit:.0f}s"
-                )
-            else:
-                final.write_text(text, encoding="utf-8")
-                stats = {
-                    "chain": CHAIN_APEX_CORE,
-                    "elapsed_s": round(elapsed, 3),
-                    "native": "1",
-                    "belt_y_mach_offset_mm": 0,
-                    "native_validation": "pass",
-                    "native_layers": native_report.get("layers"),
-                    "native_foot": native_report.get("foot"),
-                    "native_leaders": native_report.get("leaders"),
-                    "native_max_loops": native_report.get("max_loops"),
-                    "native_layers_with_holes": native_report.get("layers_with_holes"),
-                    "native_density": f"{native_report.get('density_percent')}%",
-                    "native_regions": len(native_report.get("regions") or []),
-                    "preprocessed_stl": prep_meta.get("preprocessed_stl"),
-                    "rotation_z_deg": prep_meta.get("rotation_z_deg"),
-                    "x_center_mm": prep_meta.get("x_center_mm"),
-                    "binary": "",
-                }
-                if prep_meta.get("regions_applied") is not None:
-                    stats["regions_applied"] = prep_meta["regions_applied"]
-                if owned:
-                    stats["work_dir"] = str(work)
-                return final, stats
+            raise NativeSliceFailed(str(exc)) from exc
+        elapsed = time.perf_counter() - t0
+        limit = native_time_limit_s()
+        if elapsed > limit:
+            raise NativeSliceFailed(
+                f"native slice {elapsed:.2f}s exceeded {limit:.0f}s"
+            )
+        final.write_text(text, encoding="utf-8")
+        stats = {
+            "chain": CHAIN_APEX_CORE,
+            "elapsed_s": round(elapsed, 3),
+            "native": "1",
+            "belt_y_mach_offset_mm": 0,
+            "native_validation": "pass",
+            "native_layers": native_report.get("layers"),
+            "native_foot": native_report.get("foot"),
+            "native_leaders": native_report.get("leaders"),
+            "native_max_loops": native_report.get("max_loops"),
+            "native_layers_with_holes": native_report.get("layers_with_holes"),
+            "native_density": f"{native_report.get('density_percent')}%",
+            "native_regions": len(native_report.get("regions") or []),
+            "preprocessed_stl": prep_meta.get("preprocessed_stl"),
+            "rotation_z_deg": prep_meta.get("rotation_z_deg"),
+            "x_center_mm": prep_meta.get("x_center_mm"),
+            "binary": "",
+        }
+        if prep_meta.get("regions_applied") is not None:
+            stats["regions_applied"] = prep_meta["regions_applied"]
+        if owned:
+            stats["work_dir"] = str(work)
+        return final, stats
     # The slicer is the long stage. Later stages are pure Python.
     # Caller timeout is honored (the HTTP handler stays under the 270s proxy cutoff).
     timeouts = [timeout_s, 120, 120, 120, 60]
@@ -183,20 +180,29 @@ def run_apex_core(
         stats["rework_elapsed_s"] = rework_elapsed
         stats["rework_stopped"] = rework.get("stopped")
         stats["rework_output_sha256"] = rework.get("output_sha256")
-    if native_fallback:
-        stats["native_fallback"] = native_fallback
     if owned:
         stats["work_dir"] = str(work)
     return final, stats
 
 
+class NativeSliceFailed(RuntimeError):
+    """Native ApexCore refused the file. The Orca chain does not run."""
+
+    def __init__(self, reason: str):
+        text = str(reason).strip()
+        if not (text.startswith("native ApexCore") or text.startswith("native slice")):
+            text = f"native ApexCore failed: {text}"
+        super().__init__(text)
+
+
 # Default native budget. A launch slice of 17–18 s stays on this path.
-# `VS_APEX_CORE_NATIVE_TIMEOUT_S` overrides it. Longer than the limit, and the Orca chain runs.
+# `VS_APEX_CORE_NATIVE_TIMEOUT_S` overrides it. Longer than the limit, and
+# the request fails. The Orca chain does not run.
 NATIVE_TIME_LIMIT_S = 25.0
 
 
 def native_time_limit_s() -> float:
-    """Seconds before a native slice falls back to Orca.
+    """Seconds before a native slice is refused.
 
     Unset, empty, or unreadable `VS_APEX_CORE_NATIVE_TIMEOUT_S` keeps
     `NATIVE_TIME_LIMIT_S`. The flag-off path never reads this.
@@ -214,19 +220,32 @@ def native_time_limit_s() -> float:
 
 
 # Period for a 20% pad inside a 26% part. Whole-part 20% stays
-# DENSITY_SCALE[20] (4.0) and is not this number. Calibrated on a flat slab
-# and a curved forefoot, both feet, a pad in the solid and a pad that also
-# covers wall and air. Scale 4.0 on those pads measures about 14%.
+# DENSITY_SCALE[20] (4.0) and is not this number. Kept so the sample pad
+# stays on the spacing that measures about 18.3%. The fixed-gyroid flag
+# does not use this period.
 REGIONAL_SOFT_PAD_SCALE = 3.0
 REGIONAL_SOFT_PAD_PERCENT = 20
 REGIONAL_SOFT_PAD_GLOBAL = 26
 
 
 def regional_infill_scale(global_percent: int, region_percent: int) -> float | None:
-    """Scale override for a soft pad. None keeps the global preset table."""
-    if int(region_percent) == REGIONAL_SOFT_PAD_PERCENT and int(global_percent) == REGIONAL_SOFT_PAD_GLOBAL:
+    """Gyroid period for one modifier, taken from that base's own spacing.
+
+    None means the modifier uses the base field. Equal percents are that
+    case. A 20% region in a 26% part stays at 3.0. Every other pair is the
+    base period times base/region. ``DENSITY_SCALE[region]`` is not used.
+    ``VERTEXSLICE_APEXCORE_FIXED_GYROID=1`` returns None for every pair:
+    there is one period, the 26% gyroid, and hardness is extrusion volume.
+    """
+    global_percent = int(global_percent)
+    region_percent = int(region_percent)
+    from native_orthotic import fixed_gyroid_enabled, scale_for_percent
+
+    if fixed_gyroid_enabled() or region_percent == global_percent:
+        return None
+    if global_percent == REGIONAL_SOFT_PAD_GLOBAL and region_percent == REGIONAL_SOFT_PAD_PERCENT:
         return REGIONAL_SOFT_PAD_SCALE
-    return None
+    return scale_for_percent(global_percent) * (global_percent / float(region_percent))
 
 
 def _slice_native(prepped: Path, prep_meta: dict, process_overrides: dict | None):
