@@ -816,6 +816,47 @@ def _belt_beads(part):
     return beads
 
 
+def _restore_wall_bond(infill, full, pieces, walls, target_gap):
+    """Put back the base gyroid tip a regional clip removed and did not replace.
+
+    The base field is built on the whole interior, then ``_clip_chains`` keeps
+    only the part outside the element. That drops the chain that met the wall.
+    ``_gyroid_in`` may then emit no printable line in the element, so the next
+    chain stops short of the inner wall. The missing tip is the part of the
+    base chain that lies in the element and is closer to the wall than the
+    infill that remains. A layer that already meets the wall is returned as
+    the same list, so a preset that does not hit this clip is unchanged.
+    """
+    if not infill or not full:
+        return infill
+    mods = [
+        piece
+        for piece, percent, _scale in pieces
+        if percent is not None and piece is not None and not piece.is_empty
+    ]
+    if not mods:
+        return infill
+    wall_lines = [LineString(pts) for feature, pts, _w, _s in walls if feature == "inner" and len(pts) >= 2]
+    if not wall_lines:
+        wall_lines = [LineString(pts) for _feature, pts, _w, _s in walls if len(pts) >= 2]
+    if not wall_lines:
+        return infill
+    wall_geom = unary_union(wall_lines)
+    measured = min(LineString(chain).distance(wall_geom) for chain in infill if len(chain) >= 2)
+    # Already on the designed bond. One hundredth of a millimetre covers the
+    # float on a chain that was clipped to the bond edge. The short case sits
+    # several tenths inside that edge.
+    if measured <= target_gap + 0.01:
+        return infill
+    zone = wall_geom.buffer(measured - 1e-6).intersection(unary_union(mods))
+    if zone.is_empty:
+        return infill
+    tips = _clip_chains(full, zone)
+    if not tips:
+        return infill
+    return infill + tips
+
+
 def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modifiers=None):
     """Two walls, then gyroid at the requested density. A thin section stays walls only.
 
@@ -871,8 +912,18 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
                 # A modifier is the same gyroid family on that same grid, at the
                 # region's period, clipped to the pad. A pad-sized grid would
                 # shift the sample phase and move the lines outside the pad.
-                pieces = _split_density(region, modifiers or [])
                 base_scale = scale_for_percent(density_percent)
+                # Same period as the base: the base field already fills that
+                # volume. Cutting it out and drawing it again splits chains
+                # on the modifier boundary.
+                active_mods = []
+                for poly, percent, scale in modifiers or []:
+                    if percent is not None and math.isclose(
+                        _piece_scale(int(percent), scale), base_scale, rel_tol=0.0, abs_tol=1e-9
+                    ):
+                        continue
+                    active_mods.append((poly, percent, scale))
+                pieces = _split_density(region, active_mods)
                 if any(percent is not None for _piece, percent, _scale in pieces):
                     full = _gyroid_in(region, section["c"], base_scale)
                     outside = [piece for piece, percent, _scale in pieces if percent is None]
@@ -894,6 +945,7 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
                         infill.extend(pad)
                         if pad:
                             cursor = pad[-1][-1]
+                    infill = _restore_wall_bond(infill, full, pieces, walls, gap)
                 else:
                     infill.extend(_gyroid_in(region, section["c"], base_scale))
                 sparse = bool(infill)
@@ -1306,11 +1358,28 @@ def _route_segment(start, end, poly, grown):
     line = LineString([start, end])
     # A belt-row endpoint sits 0.41 mm below the old half-bead inset. The
     # 0.02 mm cover still accepts the straight chord while it clips the raw
-    # outline on the way down. That clip is walked. Other chords keep the cover.
+    # outline on the way down. That clip is walked. A longer chord the same
+    # cover accepts, but whose raw leak is past the rim, is the notch
+    # motion_defects rejects (whole-part 20% at the sample heel). That chord
+    # is walked too. Shorter skims stay straight, so a preset that already
+    # passes does not move.
     belt_end = abs(float(start[1]) - BELT_Y) <= 0.02 or abs(float(end[1]) - BELT_Y) <= 0.02
-    if grown is not None and grown.covers(line):
-        if not belt_end or _outside_mm([start, end], poly) <= RIM_OUTSIDE_MM:
-            return [start, end]
+
+    def _raw_leak(segment: LineString) -> float:
+        coords = [(float(point[0]), float(point[1])) for point in segment.coords]
+        return _outside_mm(coords, poly)
+
+    def _must_walk(segment: LineString) -> bool:
+        raw = _raw_leak(segment)
+        if raw <= RIM_OUTSIDE_MM:
+            return False
+        if belt_end:
+            return True
+        return segment.length >= 8.0 and raw < 0.7 * segment.length
+
+    parent_walk = _must_walk(line)
+    if grown is not None and grown.covers(line) and not parent_walk:
+        return [start, end]
     snapped_start, start_out = _snap_boundary(start, poly)
     snapped_end, end_out = _snap_boundary(end, poly)
     if start_out and math.hypot(snapped_start[0] - start[0], snapped_start[1] - start[1]) > 0.6:
@@ -1318,17 +1387,23 @@ def _route_segment(start, end, poly, grown):
     if end_out and math.hypot(snapped_end[0] - end[0], snapped_end[1] - end[1]) > 0.6:
         return None
     inner = LineString([snapped_start, snapped_end])
-    if grown is not None and grown.covers(inner):
-        if not belt_end or _outside_mm([snapped_start, snapped_end], poly) <= RIM_OUTSIDE_MM:
-            path = [start, snapped_start, snapped_end, end]
-            return _dedupe_path(path)
+    if grown is not None and grown.covers(inner) and not _must_walk(inner):
+        path = [start, snapped_start, snapped_end, end]
+        return _dedupe_path(path)
+
     def _keep_gap(gap):
         if grown is None or not grown.covers(gap):
             return False
+        raw = _raw_leak(gap)
+        # The parent chord is the notch. A short outside piece of it is still
+        # that notch, so it is walked with the boundary instead of kept.
+        if parent_walk and raw > RIM_OUTSIDE_MM:
+            return False
+        if _must_walk(gap):
+            return False
         if not belt_end:
             return True
-        coords = [(float(x), float(y)) for x, y in gap.coords]
-        return _outside_mm(coords, poly) <= RIM_OUTSIDE_MM
+        return raw <= RIM_OUTSIDE_MM
 
     pieces = _line_parts(poly.intersection(inner))
     path = [start]

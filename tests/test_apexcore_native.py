@@ -277,14 +277,15 @@ class NativeFallbackTest(unittest.TestCase):
             else:
                 os.environ["VS_APEX_CORE_NATIVE"] = old
 
-    def test_unsupported_density_falls_back(self):
+    def test_unsupported_density_is_refused(self):
+        from server.chains.apex_core import NativeSliceFailed
+
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
-            path, stats = self._run(self._stl(work), work, {"sparse_infill_density": "22%"})
-            self.assertIn("native_fallback", stats)
-            self.assertIn("22%", stats["native_fallback"])
-            self.assertNotIn("native", stats)
-            self.assertIn(b"G1 X1.000 Y2.000 E0.01000", path.read_bytes())
+            with self.assertRaises(NativeSliceFailed) as caught:
+                self._run(self._stl(work), work, {"sparse_infill_density": "22%"})
+            self.assertIn("22%", str(caught.exception))
+            self.assertFalse((work / "out" / "apex_core.gcode").is_file())
 
     def test_wall_loops_above_two_falls_back_and_one_does_not(self):
         import native_orthotic
@@ -305,10 +306,12 @@ class NativeFallbackTest(unittest.TestCase):
                 self.assertNotIn("native_fallback", kept)
             with tempfile.TemporaryDirectory() as td:
                 work = Path(td)
-                path, stats = self._run(self._stl(work), work, {"wall_loops": 3})
-                self.assertIn("wall_loops", stats["native_fallback"])
-                self.assertNotIn("native", stats)
-                self.assertTrue(path.is_file())
+                from server.chains.apex_core import NativeSliceFailed
+
+                with self.assertRaises(NativeSliceFailed) as caught:
+                    self._run(self._stl(work), work, {"wall_loops": 3})
+                self.assertIn("wall_loops", str(caught.exception))
+                self.assertFalse((work / "out" / "apex_core.gcode").is_file())
         finally:
             if old is None:
                 os.environ.pop("VS_APEX_CORE_NATIVE", None)
@@ -318,6 +321,7 @@ class NativeFallbackTest(unittest.TestCase):
     def test_validator_failure_and_time_limit_fall_back(self):
         import native_orthotic
         from native_orthotic import NativeValidationError
+        from server.chains.apex_core import NativeSliceFailed
 
         old = os.environ.get("VS_APEX_CORE_NATIVE")
         os.environ["VS_APEX_CORE_NATIVE"] = "1"
@@ -329,24 +333,25 @@ class NativeFallbackTest(unittest.TestCase):
                 def fail(*_a, **_k):
                     raise NativeValidationError({"checks": [{"check": "travel_inside", "ok": False}]})
 
-                path, stats = self._patched(stl, work, fail)
-                self.assertIn("travel_inside", stats["native_fallback"])
-                self.assertNotIn("native", stats)
-                self.assertTrue(path.is_file())
+                with self.assertRaises(NativeSliceFailed) as caught:
+                    self._patched(stl, work, fail)
+                self.assertIn("travel_inside", str(caught.exception))
+                self.assertFalse((work / "out" / "apex_core.gcode").is_file())
             with tempfile.TemporaryDirectory() as td:
                 work = Path(td)
                 stl = self._stl(work)
                 with mock.patch("server.chains.apex_core.NATIVE_TIME_LIMIT_S", 0.0):
-                    path, stats = self._patched(
-                        stl,
-                        work,
-                        lambda *_a, **_k: (
-                            "; native fixture\n",
-                            {"layers": 1, "foot": "LEFT", "density_percent": 26, "regions": []},
-                        ),
-                    )
-                self.assertIn("exceeded", stats["native_fallback"])
-                self.assertNotIn("native", stats)
+                    with self.assertRaises(NativeSliceFailed) as caught:
+                        self._patched(
+                            stl,
+                            work,
+                            lambda *_a, **_k: (
+                                "; native fixture\n",
+                                {"layers": 1, "foot": "LEFT", "density_percent": 26, "regions": []},
+                            ),
+                        )
+                self.assertIn("exceeded", str(caught.exception))
+                self.assertFalse((work / "out" / "apex_core.gcode").is_file())
         finally:
             if old is None:
                 os.environ.pop("VS_APEX_CORE_NATIVE", None)
@@ -364,7 +369,7 @@ class NativeFallbackTest(unittest.TestCase):
             return run_apex_core(stl, work_dir=work / "out")
 
     def test_native_timeout_env_overrides_the_default(self):
-        """VS_APEX_CORE_NATIVE_TIMEOUT_S sets the fallback. Unset stays 25 s."""
+        """VS_APEX_CORE_NATIVE_TIMEOUT_S sets the refusal. Unset stays 25 s."""
         from server.chains.apex_core import native_time_limit_s
 
         key = "VS_APEX_CORE_NATIVE_TIMEOUT_S"
@@ -405,9 +410,12 @@ class NativeFallbackTest(unittest.TestCase):
                 work = Path(td)
                 stl = self._stl(work)
                 os.environ[key] = "0"
-                _path, stats = self._patched(stl, work, keep)
-                self.assertIn("exceeded 0s", stats["native_fallback"])
-                self.assertNotIn("native", stats)
+                from server.chains.apex_core import NativeSliceFailed
+
+                with self.assertRaises(NativeSliceFailed) as caught:
+                    self._patched(stl, work, keep)
+                self.assertIn("exceeded 0s", str(caught.exception))
+                self.assertFalse((work / "out" / "apex_core.gcode").is_file())
         finally:
             if old_limit is None:
                 os.environ.pop(key, None)
@@ -438,35 +446,429 @@ class NativeFallbackTest(unittest.TestCase):
             )
         self.assertIn("overlapping hardness", str(caught.exception))
 
-    def test_open_mesh_falls_back(self):
+    def test_open_mesh_is_refused(self):
+        from server.chains.apex_core import NativeSliceFailed
+
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
-            path, stats = self._run(self._stl(work), work)
-            self.assertIn("native_fallback", stats)
-            self.assertNotIn("native", stats)
-            self.assertTrue(path.is_file())
+            with self.assertRaises(NativeSliceFailed) as caught:
+                self._run(self._stl(work), work)
+            self.assertIn("native ApexCore failed", str(caught.exception))
+            self.assertFalse((work / "out" / "apex_core.gcode").is_file())
 
-    def test_unknown_pattern_and_region_type_fall_back(self):
+    def test_unknown_pattern_and_region_type_are_refused(self):
+        from server.chains.apex_core import NativeSliceFailed
         from tests.test_threemf_modifiers import write_modifier_3mf
 
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
             src = work / "pad.3mf"
             write_modifier_3mf(src, pattern="grid")
-            path, stats = self._run(src, work)
-            self.assertIn("pattern", stats["native_fallback"])
-            self.assertNotIn("native", stats)
-            self.assertTrue(path.is_file())
+            with self.assertRaises(NativeSliceFailed) as caught:
+                self._run(src, work)
+            self.assertIn("pattern", str(caught.exception))
+            self.assertFalse((work / "out" / "apex_core.gcode").is_file())
 
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
             src = work / "odd.3mf"
             write_modifier_3mf(src)
             _inject_subtype(src, "support_blocker")
-            path, stats = self._run(src, work)
-            self.assertIn("unknown region type", stats["native_fallback"])
-            self.assertNotIn("native", stats)
-            self.assertTrue(path.is_file())
+            with self.assertRaises(NativeSliceFailed) as caught:
+                self._run(src, work)
+            self.assertIn("unknown region type", str(caught.exception))
+            self.assertFalse((work / "out" / "apex_core.gcode").is_file())
+
+    def test_jobs_path_returns_the_native_refusal(self):
+        """POST /v1/slice/jobs names the native refusal. Orca does not run."""
+        import time
+
+        from fastapi.testclient import TestClient
+
+        from server.app import app
+
+        old = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                payload = self._stl(work).read_bytes()
+                client = TestClient(app)
+                accepted = client.post(
+                    "/v1/slice/jobs",
+                    data={"profile_id": "apex-v2-insole-medium", "material": "apex_core", "infill_density": "22"},
+                    files={"model": ("open.stl", payload, "model/stl")},
+                )
+                self.assertEqual(accepted.status_code, 202, accepted.text)
+                job_id = accepted.json()["job_id"]
+                deadline = time.monotonic() + 60
+                body = {}
+                while time.monotonic() < deadline:
+                    body = client.get(f"/v1/slice/jobs/{job_id}").json()
+                    if body["status"] in ("succeeded", "failed"):
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(body.get("status"), "failed", body)
+                self.assertIn("22%", body.get("error") or "")
+                result = client.get(f"/v1/slice/jobs/{job_id}/result")
+                self.assertEqual(result.status_code, 422, result.text)
+                self.assertIn("22%", result.json()["detail"])
+                self.assertNotIn("G1 X1", result.text)
+                sync = client.post(
+                    "/v1/slice",
+                    data={"profile_id": "apex-v2-insole-medium", "material": "apex_core", "infill_density": "22"},
+                    files={"model": ("open.stl", payload, "model/stl")},
+                )
+                self.assertEqual(sync.status_code, 422, sync.text)
+                self.assertIn("22%", sync.json()["detail"])
+        finally:
+            if old is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old
+
+
+class RegionalScaleTest(unittest.TestCase):
+    """Regional period comes from the base spacing. 26% / 20% stays 3.0."""
+
+    def test_preset_pairs(self):
+        import native_orthotic
+        from server.chains.apex_core import regional_infill_scale
+
+        presets = (14, 20, 26, 32, 38)
+        for base in presets:
+            for element in presets:
+                scale = regional_infill_scale(base, element)
+                if base == element:
+                    self.assertIsNone(scale)
+                    continue
+                if base == 26 and element == 20:
+                    self.assertEqual(scale, 3.0)
+                    continue
+                expect = native_orthotic.scale_for_percent(base) * (base / float(element))
+                self.assertAlmostEqual(scale, expect, places=6)
+
+
+class WallBondClipTest(unittest.TestCase):
+    """A 20% element over the 32% wall bond must not leave the gyroid short of the wall.
+
+    The section is a rounded 14 by 10 mm slab. The element is a 0.55 mm disk on
+    each place the 32% gyroid meets the bond edge. Clipping the base field to
+    the outside of those disks removes that bond, and the 20% field emits no
+    line there. Before the tip is put back the overlap is -0.211 mm. Bare 32%
+    and the same element at 26/20 stay at 0.230 mm.
+    """
+
+    def _overlap(self, plan):
+        import native_orthotic
+
+        gap = native_orthotic._bond_gap(plan)
+        self.assertIsNotNone(gap)
+        wall_w = plan["wall_w"]
+        gyroid_w = plan["gyroid_w"] or wall_w
+        return (wall_w + gyroid_w) / 2.0 - gap
+
+    def test_clipped_wall_bond_is_restored(self):
+        import native_orthotic
+        from shapely.geometry import LineString, Point, box
+        from shapely.ops import unary_union
+
+        z = 2.4
+        poly = box(-0.4, -0.8, 13.6, 9.2).buffer(1.2)
+        section = {
+            "index": 0,
+            "c": z,
+            "polys": [poly],
+            "thickness": 8.0,
+            "open_chains": 0,
+            "open_mm": 0.0,
+            "loops": 1,
+        }
+        bare = native_orthotic._plan_layer(section, bottom_shell=False, density_percent=32)
+        region = bare["bond_region"]
+        boundary = region.boundary
+        scale32 = native_orthotic.scale_for_percent(32)
+        full = native_orthotic._gyroid_in(region, z, scale32)
+        contacts = []
+        for chain in full:
+            for x, y in chain:
+                if boundary.distance(Point(x, y)) <= 0.02:
+                    contacts.append(Point(x, y).buffer(0.55))
+        self.assertGreaterEqual(len(contacts), 4)
+        element = unary_union(contacts)
+        scale20_in_32 = scale32 * (32.0 / 20.0)
+        scale20_in_26 = 3.0
+        pieces = native_orthotic._split_density(region, [(element, 20, scale20_in_32)])
+        outside = [piece for piece, percent, _scale in pieces if percent is None]
+        kept = native_orthotic._clip_chains(full, unary_union(outside))
+        pad_piece = next(piece for piece, percent, _scale in pieces if percent is not None)
+        pad = native_orthotic._gyroid_in(
+            pad_piece,
+            z,
+            scale20_in_32,
+            grid_origin=(float(region.bounds[0]), float(region.bounds[1])),
+        )
+        self.assertEqual(pad, [])
+        kept_gap = min(LineString(chain).distance(boundary) for chain in kept)
+        # Designed bond is 0.770 mm inside the inner wall. The clip leaves the
+        # next chain 0.441 mm further in: overlap 0.230 - 0.441 = -0.211.
+        clipped_overlap = 0.230 - kept_gap
+        self.assertAlmostEqual(clipped_overlap, -0.211, places=3)
+
+        restored = native_orthotic._plan_layer(
+            section,
+            bottom_shell=False,
+            density_percent=32,
+            modifiers=[(element, 20, scale20_in_32)],
+        )
+        soft = native_orthotic._plan_layer(
+            section,
+            bottom_shell=False,
+            density_percent=26,
+            modifiers=[(element, 20, scale20_in_26)],
+        )
+        self.assertAlmostEqual(self._overlap(bare), 0.230, places=3)
+        self.assertAlmostEqual(self._overlap(soft), 0.230, places=3)
+        self.assertAlmostEqual(self._overlap(restored), 0.230, places=3)
+        self.assertGreaterEqual(self._overlap(restored), native_orthotic.BOND_MIN_MM)
+
+
+class RegionalPresetMatrixTest(unittest.TestCase):
+    """Base x element over 14/20/26/32/38, both feet, through POST /v1/slice/jobs."""
+
+    SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
+    PRESETS = (14, 20, 26, 32, 38)
+    PROFILES = {
+        14: "apex-v2-insole-extra-soft",
+        20: "apex-v2-insole-soft",
+        26: "apex-v2-insole-medium",
+        32: "apex-v2-insole-hard",
+        38: "apex-v2-insole-extra-hard",
+    }
+    BOX = (110.0, -50.0, 2.4, 140.0, 50.0, 6.8)
+    _base_gcode: dict = {}
+
+    def _base(self, foot: str, percent: int, stl: Path) -> str:
+        import native_orthotic
+        from server.chains.apex_core import prepare_belt_stl
+
+        key = (foot, percent)
+        if key not in self._base_gcode:
+            placed, _meta = prepare_belt_stl(stl)
+            text, _report = native_orthotic.slice_stl(placed, density_percent=percent)
+            self._base_gcode[key] = text
+        return self._base_gcode[key]
+
+    def _job(self, client, filename: str, payload: bytes, profile: str, mime: str):
+        import time
+
+        accepted = client.post(
+            "/v1/slice/jobs",
+            data={"profile_id": profile, "material": "apex_core"},
+            files={"model": (filename, payload, mime)},
+        )
+        self.assertEqual(accepted.status_code, 202, accepted.text[:500])
+        job_id = accepted.json()["job_id"]
+        deadline = time.monotonic() + 180
+        body = {}
+        while time.monotonic() < deadline:
+            body = client.get(f"/v1/slice/jobs/{job_id}").json()
+            if body["status"] in ("succeeded", "failed"):
+                break
+            time.sleep(0.2)
+        result = client.get(f"/v1/slice/jobs/{job_id}/result")
+        if result.status_code == 200:
+            return 200, result.text, ""
+        try:
+            detail = result.json().get("detail", result.text)
+        except Exception:
+            detail = result.text
+        return result.status_code, "", str(detail)
+
+    def _shell(self, text: str, base_text: str) -> None:
+        self.assertEqual(_wall_xy(text), _wall_xy(base_text))
+        self.assertEqual(_header_through_start(text), _header_through_start(base_text))
+        self.assertEqual(_end_block(text), _end_block(base_text))
+        self.assertEqual(_first_extrude_feed(text), "600")
+        self.assertEqual(_first_extrude_feed(base_text), "600")
+        self.assertIn("Y0.090", text)
+        self.assertIn("Y0.090", base_text)
+        toe, low, high = _toe_first_toolpath(text)
+        self.assertTrue(toe, f"toe-first low={low} high={high}")
+        self.assertIn("; print_direction = toe_first", text)
+
+    def test_jobs_matrix_both_feet(self):
+        import time
+
+        from fastapi.testclient import TestClient
+        from meshio import read_stl
+
+        from server.app import app
+        from server.region_infill import verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+
+        left = [tuple(map(tuple, tri)) for tri in read_stl(self.SAMPLE)]
+        feet = (("LEFT", left, self.SAMPLE),)
+        old = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        rows = []
+        failures = []
+        Path("/tmp/matrix_results.txt").write_text("", encoding="utf-8")
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                right_stl = work / "right.stl"
+                _y_mirror_stl(self.SAMPLE, right_stl)
+                feet = (("LEFT", left, self.SAMPLE), ("RIGHT", _mirror_y(left), right_stl))
+                client = TestClient(app)
+                for foot, mesh, stl in feet:
+                    for base in self.PRESETS:
+                        base_text = self._base(foot, base, stl)
+                        for element in self.PRESETS:
+                            src = work / f"{foot}_{base}_{element}.3mf"
+                            _write_soft_pad_3mf(src, mesh, self.BOX, density=f"{element}%")
+                            t0 = time.perf_counter()
+                            code, text, detail = self._job(
+                                client, src.name, src.read_bytes(), self.PROFILES[base], "model/3mf"
+                            )
+                            wall = time.perf_counter() - t0
+                            label = f"{foot} base {base} element {element}"
+                            if code != 200:
+                                rows.append((foot, base, element, None, detail[:180]))
+                                failures.append(f"{label} HTTP {code}: {detail[:300]}")
+                                line = f"MATRIX {label} FAIL {code} {detail[:180]}"
+                                print(line, flush=True)
+                                with open("/tmp/matrix_results.txt", "a", encoding="utf-8") as handle:
+                                    handle.write(line + "\n")
+                                continue
+                            report = verify_sliced_regions(
+                                src, text, material="apex_core", global_density_pct=base, engine="native"
+                            )
+                            region = report["regions"][0]
+                            measured = region["measured_pct"]
+                            rows.append((foot, base, element, measured, region["reason"]))
+                            line = (
+                                f"MATRIX {label} measured={measured} verified={region['verified']} "
+                                f"wall={wall:.1f}s"
+                            )
+                            print(line, flush=True)
+                            with open("/tmp/matrix_results.txt", "a", encoding="utf-8") as handle:
+                                handle.write(line + "\n")
+                            if not region["verified"]:
+                                failures.append(f"{label} {region['reason']}")
+                                continue
+                            try:
+                                self._shell(text, base_text)
+                                _placed, meta = prepare_belt_3mf(
+                                    src, dest_dir=work / f"prep_{foot}_{base}_{element}",
+                                    x_center_mm=140, print_direction="toe_first",
+                                )
+                                only_mod, only_base = _outside_sparse_diff(
+                                    text, base_text, meta["placed_modifiers"][0]
+                                )
+                                if only_mod:
+                                    failures.append(f"{label} sparse outside the pad changed")
+                                for seg in only_base:
+                                    if _seg_len(seg) >= 0.05:
+                                        failures.append(f"{label} base sparse missing {seg}")
+                                        break
+                            except AssertionError as exc:
+                                failures.append(f"{label} {exc}")
+        finally:
+            if old is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old
+        print("MATRIX_TABLE foot base element measured", flush=True)
+        with open("/tmp/matrix_results.txt", "a", encoding="utf-8") as handle:
+            handle.write("MATRIX_TABLE foot base element measured\n")
+            for foot, base, element, measured, reason in rows:
+                shown = "FAIL" if measured is None else f"{measured:.2f}"
+                line = f"MATRIX_CELL {foot} {base} {element} {shown} {reason}"
+                print(line, flush=True)
+                handle.write(line + "\n")
+        self.assertFalse(failures, "\n".join(failures))
+
+    def test_two_elements_different_densities(self):
+        import time
+
+        from fastapi.testclient import TestClient
+        from meshio import read_stl
+
+        from server.app import app
+        from server.region_infill import verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+
+        left = [tuple(map(tuple, tri)) for tri in read_stl(self.SAMPLE)]
+        old = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                right_stl = work / "right.stl"
+                _y_mirror_stl(self.SAMPLE, right_stl)
+                client = TestClient(app)
+                # Two partial pads inside the box that already leaves a baseline.
+                # A heel/fore pair that spans the whole section covers the sparse
+                # interior, and the validator refuses it for lack of a same-layer
+                # outside. These two do not overlap.
+                hard = (110.0, -50.0, 2.4, 122.0, 50.0, 6.8)
+                soft = (128.0, -50.0, 2.4, 140.0, 50.0, 6.8)
+                for foot, mesh, stl in (
+                    ("LEFT", left, self.SAMPLE),
+                    ("RIGHT", _mirror_y(left), right_stl),
+                ):
+                    src = work / f"two_{foot}.3mf"
+                    _write_insole_regions_3mf(src, mesh, hard, soft)
+                    t0 = time.perf_counter()
+                    code, text, detail = self._job(
+                        client, src.name, src.read_bytes(), self.PROFILES[26], "model/3mf"
+                    )
+                    wall = time.perf_counter() - t0
+                    self.assertEqual(code, 200, f"{foot} {detail[:400]}")
+                    report = verify_sliced_regions(
+                        src, text, material="apex_core", global_density_pct=26, engine="native"
+                    )
+                    by_id = {item["id"]: item for item in report["regions"]}
+                    line = (
+                        f"TWO {foot} wall={wall:.1f}s "
+                        + " ".join(
+                            f"id={item['id']} req={item['requested_pct']} measured={item['measured_pct']}"
+                            for item in report["regions"]
+                        )
+                    )
+                    print(line, flush=True)
+                    with open("/tmp/matrix_results.txt", "a", encoding="utf-8") as handle:
+                        handle.write(line + "\n")
+                    self.assertEqual(len(report["regions"]), 2)
+                    for item in report["regions"]:
+                        self.assertTrue(item["verified"], item)
+                    self.assertEqual({item["requested_pct"] for item in report["regions"]}, {20, 38})
+                    base_text = self._base(foot, 26, stl)
+                    self._shell(text, base_text)
+                    _placed, meta = prepare_belt_3mf(
+                        src, dest_dir=work / f"prep_{foot}", x_center_mm=140, print_direction="toe_first"
+                    )
+                    self.assertEqual(len(meta["placed_modifiers"]), 2)
+                    only_mods = []
+                    only_bases = []
+                    for box in meta["placed_modifiers"]:
+                        only_mod, only_base = _outside_sparse_diff(text, base_text, box)
+                        only_mods.append(set(only_mod))
+                        only_bases.append(set(only_base))
+                    # A rounded stub shorter than 0.05 mm is the same dust the
+                    # single-pad check ignores on the base side.
+                    changed = {seg for seg in set.intersection(*only_mods) if _seg_len(seg) >= 0.05}
+                    self.assertEqual(changed, set(), f"{foot} sparse outside both pads changed")
+                    for seg in set.intersection(*only_bases):
+                        self.assertLess(_seg_len(seg), 0.05, seg)
+                    self.assertIn("regions 20%, 38%.", text)
+                    self.assertTrue(by_id)
+        finally:
+            if old is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old
 
 
 def _inject_subtype(path: Path, subtype: str) -> None:
@@ -1266,7 +1668,11 @@ class NativeGeometryTest(unittest.TestCase):
                 for percent in (20, 26):
                     current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
                     previous, _old = reference.slice_stl(placed, density_percent=percent)
-                    self.assertEqual(_extrusion_paths(current), _extrusion_paths(previous))
+                    if percent == 20:
+                        # Deposited lines match. The two heel skims are walked.
+                        self.assertEqual(_extruding_lines(current), _extruding_lines(previous))
+                    else:
+                        self.assertEqual(_extrusion_paths(current), _extrusion_paths(previous))
             finally:
                 native_orthotic._validate = saved
                 reference._validate = saved_old
@@ -1412,7 +1818,14 @@ class NativeGeometryTest(unittest.TestCase):
                 for percent in (20, 26):
                     current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
                     reference, _old_report = old.slice_stl(placed, density_percent=percent)
-                    self.assertEqual(_extrusion_paths(current), _extrusion_paths(reference))
+                    if percent == 26:
+                        self.assertEqual(_extrusion_paths(current), _extrusion_paths(reference))
+                        continue
+                    # Same deposited lines. Two heel travels that left the
+                    # outline are walked, so the travel lines are not the
+                    # c3b5927 lines. 14/32/38 were already inside and do not move.
+                    self.assertEqual(_extruding_lines(current), _extruding_lines(reference))
+                    self.assertNotEqual(_extrusion_paths(current), _extrusion_paths(reference))
             finally:
                 native_orthotic._validate = saved
                 old._validate = saved_old
@@ -2591,6 +3004,11 @@ def _extrusion_paths(gcode: str) -> list[str]:
     return kept
 
 
+def _extruding_lines(gcode: str) -> list[str]:
+    """G1 lines that deposit plastic. Travel is not included."""
+    return [line for line in _extrusion_paths(gcode) if line.startswith("G1") and " E" in line]
+
+
 def _seam_gap(gcode: str, part_tris, mod_tris) -> dict:
     """Distance from the shared pad cut to each gyroid field.
 
@@ -3000,14 +3418,95 @@ def _reject_gcode(client, src: Path, gcode_text: str) -> int:
 
 
 def _header_through_start(gcode: str) -> str:
+    import re
+
     lines = []
     for line in gcode.splitlines():
         if line.startswith("; layer height"):
-            line = line.replace(" regions 20%.", "")
+            line = re.sub(r" regions [0-9%, ]+\.", "", line)
         lines.append(line)
         if line.startswith("G1 X"):
             break
     return "\n".join(lines)
+
+
+def _first_layer_belt(gcode: str) -> tuple[str, list[str]]:
+    """First extruding feed, and the feeds of Y=0.090 extrusions on that layer."""
+    in_layer = False
+    feed = ""
+    belt = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            if in_layer:
+                break
+            in_layer = True
+            continue
+        if not in_layer:
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if not head.startswith("G1"):
+            continue
+        words = {}
+        for part in head.split()[1:]:
+            if len(part) > 1 and part[0] in "XYEF":
+                words[part[0]] = part[1:]
+        if "E" not in words:
+            continue
+        if not feed:
+            feed = words.get("F", "")
+        if "Y" not in words:
+            continue
+        try:
+            y = float(words["Y"])
+        except ValueError:
+            continue
+        if abs(y - 0.090) <= 0.001:
+            belt.append(words.get("F", ""))
+    return feed, belt
+
+
+def _toe_first_toolpath(gcode: str) -> tuple[bool, float | None, float | None]:
+    """Low-Z end is the thin toe. Height is the max extruding Y on that end."""
+    layers: list[tuple[float, list[float]]] = []
+    layer_z = None
+    ys: list[float] = []
+
+    def flush() -> None:
+        if layer_z is not None:
+            layers.append((layer_z, list(ys)))
+
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            flush()
+            layer_z = float(raw.split(":", 1)[1])
+            ys = []
+            continue
+        if layer_z is None:
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if not head.startswith("G1") or " E" not in head:
+            continue
+        for part in head.split()[1:]:
+            if part.startswith("Y") and len(part) > 1:
+                ys.append(float(part[1:]))
+    flush()
+    if not layers:
+        return False, None, None
+    z0 = min(item[0] for item in layers)
+    z1 = max(item[0] for item in layers)
+    span = max(z1 - z0, 1e-6)
+    low: list[float] = []
+    high: list[float] = []
+    for item_z, item_ys in layers:
+        if item_z <= z0 + 0.15 * span:
+            low.extend(item_ys)
+        elif item_z >= z1 - 0.15 * span:
+            high.extend(item_ys)
+    if not low or not high:
+        return False, None, None
+    height_low = max(low)
+    height_high = max(high)
+    return height_low + 2.0 < height_high, height_low, height_high
 
 
 def _end_block(gcode: str) -> str:
