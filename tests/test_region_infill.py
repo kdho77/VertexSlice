@@ -38,6 +38,16 @@ def parallel_gcode(*, y_off: float, xs: list[float], mz0: float, mz1: float, mod
     return "\n".join(lines) + "\n"
 
 
+def _xs(box: dict, step: float, margin: float) -> list[float]:
+    """Lines inset from a box. Kept for the 3MF HTTP check that imports this name."""
+    x = box["xmin"] + margin
+    out = []
+    while x <= box["xmax"] - margin:
+        out.append(round(x, 3))
+        x += step
+    return out
+
+
 def _fill_xs(xmin: float, xmax: float, step: float) -> list[float]:
     """Lines across a band, one per ``step``, centered so each sits inside it."""
     width = xmax - xmin
