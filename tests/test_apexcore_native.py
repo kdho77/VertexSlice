@@ -953,6 +953,86 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertIn("sparse infill 26% gyroid. regions 20%, 38%.", text)
         self.assertIn("G1 E-1.5 F1800", text)
 
+    def test_soft_pad_modifier_passes_production_validator(self):
+        """POST /v1/slice of a 20% pad on the 26% profile must satisfy the regional check.
+
+        The pad is the production failure window: OrthoCAD inline 3MF, part id 3,
+        sparse infill 20%, overlapping the sample insole around Z 2.4–6.8.
+        The right foot is the same mesh mirrored in Y. Output outside the pad
+        matches a no-modifier slice of the same placed mesh.
+        """
+        import time
+
+        from fastapi.testclient import TestClient
+        from meshio import read_stl
+
+        import native_orthotic
+        from server.app import app
+        from server.region_infill import verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+
+        tris = [tuple(map(tuple, tri)) for tri in read_stl(self.SAMPLE)]
+        box = (110.0, -50.0, 2.4, 140.0, 50.0, 6.8)
+        feet = (("LEFT", tris), ("RIGHT", _mirror_y(tris)))
+        old = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        try:
+            client = TestClient(app)
+            for foot, mesh in feet:
+                with tempfile.TemporaryDirectory() as td:
+                    work = Path(td)
+                    src = work / "model.3mf"
+                    _write_soft_pad_3mf(src, mesh, box)
+                    t0 = time.perf_counter()
+                    response = client.post(
+                        "/v1/slice",
+                        data={"profile_id": "apex-v2-insole-medium", "material": "apex_core"},
+                        files={"model": ("model.3mf", src.read_bytes(), "model/3mf")},
+                    )
+                    wall = time.perf_counter() - t0
+                    self.assertEqual(response.status_code, 200, response.text[:800])
+                    text = response.text
+                    self.assertEqual(response.headers.get("x-vertexslice-regions-verified"), "1")
+                    self.assertEqual(response.headers.get("x-infill-density"), "26%")
+                    report = verify_sliced_regions(
+                        src, text, material="apex_core", global_density_pct=26
+                    )
+                    region = report["regions"][0]
+                    print(
+                        f"soft_pad {foot} wall={wall:.2f}s measured={region['measured_pct']} "
+                        f"requested={region['requested_pct']} spacing={region['spacing_mm']} "
+                        f"base={region['base_spacing_mm']} layers={region['layers']} "
+                        f"z={region['z_min_mm']}-{region['z_max_mm']} "
+                        f"overlap={region['overlap_fraction']}",
+                        flush=True,
+                    )
+                    self.assertTrue(region["verified"], region["reason"])
+                    self.assertLessEqual(abs(region["measured_pct"] - 20.0), 3.5)
+                    self.assertEqual(region["id"], "3")
+                    self.assertGreater(region["overlap_fraction"], 0.9)
+                    _placed, meta = prepare_belt_3mf(
+                        src, dest_dir=work / "prep", x_center_mm=140, print_direction="toe_first"
+                    )
+                    base_text, base_report = native_orthotic.slice_stl(
+                        meta["placed_main_stl"], density_percent=26
+                    )
+                    self.assertEqual(base_report["foot"], foot)
+                    self.assertEqual(_wall_xy(text), _wall_xy(base_text))
+                    only_mod, only_base = _outside_sparse_diff(text, base_text, meta["placed_modifiers"][0])
+                    self.assertEqual(only_mod, [], f"{foot} sparse outside the pad is not the base slice")
+                    for seg in only_base:
+                        self.assertLess(_seg_len(seg), 0.05, seg)
+                    self.assertEqual(_header_through_start(text), _header_through_start(base_text))
+                    self.assertEqual(_end_block(text), _end_block(base_text))
+                    self.assertEqual(_first_extrude_feed(text), "600")
+                    self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
+                    self.assertIn("G1 E-1.5 F1800", text)
+        finally:
+            if old is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old
+
     def test_preset_density_changes_infill_length(self):
         from shapely.geometry import LineString, Polygon
 
@@ -2005,6 +2085,189 @@ def _mesh_xml(object_id: int, tris) -> str:
         + "\n".join(faces)
         + "\n    </triangles>\n   </mesh>\n  </object>"
     )
+
+
+def _mirror_y(tris):
+    mirrored = []
+    for tri in tris:
+        verts = [(float(vert[0]), -float(vert[1]), float(vert[2])) for vert in tri]
+        mirrored.append(tuple(reversed(verts)))
+    return mirrored
+
+
+def _write_soft_pad_3mf(path: Path, main_tris, box, density: str = "20%") -> None:
+    """OrthoCAD inline pack: shell object 2, modifier object 3, part id 3 at ``density``."""
+    import zipfile
+
+    root = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xml:lang="en-US" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+        ' <metadata name="Application">OrthoCAD</metadata>\n'
+        " <resources>\n"
+        f"{_mesh_xml(2, main_tris)}\n"
+        f"{_mesh_xml(3, _box_tris(*box))}\n"
+        '  <object id="1" type="model">\n'
+        "   <components>\n"
+        '    <component objectid="2" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n'
+        '    <component objectid="3" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n'
+        "   </components>\n"
+        "  </object>\n"
+        " </resources>\n"
+        ' <build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0" printable="1"/></build>\n'
+        "</model>\n"
+    )
+    settings = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<config>\n"
+        ' <object id="1">\n'
+        '  <part id="2" subtype="normal_part"><metadata key="name" value="shell"/></part>\n'
+        '  <part id="3" subtype="modifier_part">\n'
+        '   <metadata key="name" value="met_pad"/>\n'
+        f'   <metadata key="sparse_infill_density" value="{density}"/>\n'
+        '   <metadata key="sparse_infill_pattern" value="gyroid"/>\n'
+        "  </part>\n"
+        " </object>\n"
+        "</config>\n"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+        ' <Relationship Target="/3D/3dmodel.model" Id="rel-model" '
+        'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n'
+        "</Relationships>\n"
+    )
+    types = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+        ' <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n'
+        "</Types>\n"
+    )
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        zout.writestr("[Content_Types].xml", types)
+        zout.writestr("_rels/.rels", rels)
+        zout.writestr("3D/3dmodel.model", root)
+        zout.writestr("Metadata/model_settings.config", settings)
+
+
+def _wall_xy(gcode: str):
+    feature = ""
+    points = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if feature not in ("Outer wall", "Inner wall") or not head.startswith("G1"):
+            continue
+        words = {}
+        for part in head.split()[1:]:
+            if len(part) > 1 and part[0] in "XYE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    pass
+        if words.get("E", 0.0) <= 1e-6 or ("X" not in words and "Y" not in words):
+            continue
+        points.append((words.get("X"), words.get("Y")))
+    return points
+
+
+def _outside_sparse_diff(modified: str, base: str, box: dict, margin: float = 1.2):
+    """Sparse segments whose both ends sit outside the modifier, as rounded XY."""
+    import math
+
+    sqrt2 = math.sqrt(2.0)
+
+    def collect(gcode: str):
+        feature = ""
+        x = y = z = None
+        found = []
+        for raw in gcode.splitlines():
+            if raw.startswith(";TYPE:"):
+                feature = raw.split(":", 1)[1].strip()
+                continue
+            head = raw.split(";", 1)[0].strip()
+            if not head.startswith("G0") and not head.startswith("G1"):
+                continue
+            words = {}
+            for part in head.split()[1:]:
+                if len(part) > 1 and part[0] in "XYZE":
+                    try:
+                        words[part[0]] = float(part[1:])
+                    except ValueError:
+                        pass
+            px, py = x, y
+            if "X" in words:
+                x = words["X"]
+            if "Y" in words:
+                y = words["Y"]
+            if "Z" in words and "X" not in words and "Y" not in words:
+                z = words["Z"]
+                continue
+            if "Z" in words:
+                z = words["Z"]
+            if feature != "Sparse infill" or words.get("E", 0.0) <= 1e-6 or None in (px, py, x, y, z):
+                continue
+
+            def model(mx, my, belt=z):
+                mz = my / sqrt2
+                return mx, belt - mz, mz
+
+            a = model(px, py)
+            b = model(x, y)
+
+            def inside(point):
+                return (
+                    box["xmin"] - margin <= point[0] <= box["xmax"] + margin
+                    and box["ymin"] - margin <= point[1] <= box["ymax"] + margin
+                    and box["zmin"] - margin <= point[2] <= box["zmax"] + margin
+                )
+
+            if inside(a) or inside(b):
+                continue
+            found.append((round(px, 3), round(py, 3), round(x, 3), round(y, 3)))
+        return found
+
+    mod_set = set(collect(modified))
+    base_set = set(collect(base))
+    return sorted(mod_set - base_set), sorted(base_set - mod_set)
+
+
+def _seg_len(seg) -> float:
+    import math
+
+    return math.hypot(seg[2] - seg[0], seg[3] - seg[1])
+
+
+def _header_through_start(gcode: str) -> str:
+    lines = []
+    for line in gcode.splitlines():
+        if line.startswith("; layer height"):
+            line = line.replace(" regions 20%.", "")
+        lines.append(line)
+        if line.startswith("G1 X"):
+            break
+    return "\n".join(lines)
+
+
+def _end_block(gcode: str) -> str:
+    lines = gcode.splitlines()
+    start = max(index for index, line in enumerate(lines) if line == "M106 S0")
+    kept = []
+    for line in lines[start:]:
+        if line.startswith("; filament used"):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def _first_extrude_feed(gcode: str) -> str:
+    for line in gcode.splitlines():
+        head = line.split(";", 1)[0].strip()
+        if head.startswith("G1") and " E" in head and " F" in head:
+            return head.split("F", 1)[1].split()[0]
+    return ""
 
 
 def _write_insole_regions_3mf(path: Path, main_tris, heel, fore) -> None:
