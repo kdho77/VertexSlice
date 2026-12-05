@@ -69,6 +69,12 @@ DENSITY_SCALE = {
     32: 2.018,
     38: 1.523,
 }
+# Nearest-line spacing of that locked 26% field, in the model XZ plane the
+# regional-hardness validator measures. A modifier is filled with parallel
+# waves at this spacing times 26/percent. The isosurface scale above does not
+# track that ratio inside a thin pad (20% at 3.144 measured about 13% or, on
+# some phases, about 50%).
+GYROID_26_LINE_SPACING_MM = 3.04
 MIN_AREA = 0.5
 # An open chain longer than this is missing wall, not a coincident vertex.
 OPEN_CHAIN_MAX_MM = 1.0
@@ -657,6 +663,83 @@ def _gyroid_in(region, machine_z, scale):
     return kept
 
 
+def _modifier_spacing_mm(percent: int, base_percent: int) -> float:
+    """Line spacing whose ratio to the locked 26% field is base/region density."""
+    return GYROID_26_LINE_SPACING_MM * (float(base_percent) / float(percent))
+
+
+def _modifier_waves(region, spacing: float):
+    """Parallel waves clipped to ``region``.
+
+    Lines run along machine Y and repeat along machine X. Machine X is model X,
+    which is the axis the regional-hardness check uses for nearest-line spacing.
+    A thin Z slab is short in machine Y and still holds several of these lines.
+    Every wave uses the same phase, so the gap stays ``spacing``.
+    """
+    if region is None or region.is_empty or spacing <= 0.4:
+        return []
+    minx, miny, maxx, maxy = (float(value) for value in region.bounds)
+    span_x = maxx - minx
+    span_y = maxy - miny
+    if span_x < 0.4 or span_y < 0.4:
+        return []
+    amplitude = min(0.35, 0.08 * spacing)
+    period = max(spacing * 2.0, 6.0)
+    count = max(2, int(math.ceil(span_y / 0.8)))
+
+    def wave(origin):
+        pts = []
+        for index in range(count + 1):
+            y = miny + span_y * index / count
+            wobble = amplitude * math.sin(2.0 * math.pi * (y - miny) / period)
+            pts.append((origin + wobble, y))
+        return pts
+
+    if span_x < spacing:
+        origins = [minx + span_x / 2.0]
+    else:
+        cursor = minx + (span_x % spacing) / 2.0
+        limit = minx + span_x
+        origins = []
+        while cursor <= limit - 0.05:
+            origins.append(cursor)
+            cursor += spacing
+        if not origins:
+            origins = [minx + span_x / 2.0]
+    chains = []
+    for origin in origins:
+        chains.extend(_clip_chains([wave(origin)], region))
+    return chains
+
+
+def _order_chains(chains, start):
+    """Greedy order, flipping a chain so each hop starts at the nearer end.
+
+    A fixed left-to-right sweep leaves one long diagonal from the surrounding
+    gyroid into the pad, and that diagonal clips a notch in the outline.
+    """
+    pending = [pts for pts in chains if len(pts) >= 2]
+    ordered = []
+    cursor = start
+    while pending:
+        best_i = 0
+        best_d = None
+        best_flip = False
+        for index, pts in enumerate(pending):
+            d_start = 0.0 if cursor is None else (cursor[0] - pts[0][0]) ** 2 + (cursor[1] - pts[0][1]) ** 2
+            d_end = 0.0 if cursor is None else (cursor[0] - pts[-1][0]) ** 2 + (cursor[1] - pts[-1][1]) ** 2
+            if best_d is None or d_start < best_d:
+                best_d, best_i, best_flip = d_start, index, False
+            if d_end < best_d:
+                best_d, best_i, best_flip = d_end, index, True
+        chosen = pending.pop(best_i)
+        if best_flip:
+            chosen = list(reversed(chosen))
+        ordered.append(chosen)
+        cursor = chosen[-1]
+    return ordered
+
+
 def _split_density(region, modifiers):
     """Cut the infill region into (geometry, percent) pieces. Modifiers must not overlap."""
     if not modifiers:
@@ -791,9 +874,29 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
             if bottom_shell:
                 infill = _concentric(region, wall_w)
             else:
-                for piece, percent in _split_density(region, modifiers or []):
-                    use = density_percent if percent is None else percent
-                    infill.extend(_gyroid_in(piece, section["c"], scale_for_percent(use)))
+                # The 26% field is built on the whole interior, then clipped.
+                # A modifier's own box would shift the grid origin and move the
+                # gyroid outside that box. The no-modifier slice uses this same
+                # full-interior grid, so those lines stay put.
+                pieces = _split_density(region, modifiers or [])
+                base_scale = scale_for_percent(density_percent)
+                if any(percent is not None for _piece, percent in pieces):
+                    full = _gyroid_in(region, section["c"], base_scale)
+                    outside = [piece for piece, percent in pieces if percent is None]
+                    if outside:
+                        kept = _clip_chains(full, unary_union(outside))
+                        infill.extend(kept)
+                    cursor = infill[-1][-1] if infill and infill[-1] else None
+                    for piece, percent in pieces:
+                        if percent is None or piece is None or piece.is_empty or piece.area < 0.5:
+                            continue
+                        spacing = _modifier_spacing_mm(percent, density_percent)
+                        waves = _order_chains(_modifier_waves(piece, spacing), cursor)
+                        infill.extend(waves)
+                        if waves:
+                            cursor = waves[-1][-1]
+                else:
+                    infill.extend(_gyroid_in(region, section["c"], base_scale))
                 sparse = bool(infill)
     return {
         "walls": walls,
