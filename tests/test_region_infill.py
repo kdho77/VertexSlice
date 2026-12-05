@@ -77,7 +77,7 @@ class AnalyzerTest(unittest.TestCase):
             self.assertGreater(got["overlap_fraction"], 0.5)
             self.assertGreaterEqual(got["layers"], 4)
             self.assertLess(got["z_min_mm"], got["z_max_mm"])
-            self.assertEqual(got["method"], "spacing")
+            self.assertEqual(got["method"], "deposit")
 
     def test_unchanged_spacing_is_not_verified(self):
         with tempfile.TemporaryDirectory() as tmp:

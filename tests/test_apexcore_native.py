@@ -1027,6 +1027,18 @@ class NativeGeometryTest(unittest.TestCase):
                     self.assertEqual(_first_extrude_feed(text), "600")
                     self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
                     self.assertIn("G1 E-1.5 F1800", text)
+                    ignored = verify_sliced_regions(
+                        src, base_text, material="apex_core", global_density_pct=26
+                    )
+                    ignored_region = ignored["regions"][0]
+                    print(
+                        f"soft_pad {foot} ignored measured={ignored_region['measured_pct']} "
+                        f"verified={ignored_region['verified']}",
+                        flush=True,
+                    )
+                    self.assertFalse(ignored_region["verified"], ignored_region)
+                    self.assertGreater(abs(ignored_region["measured_pct"] - 20.0), 3.5)
+                    self.assertGreater(ignored_region["measured_pct"], 26.0)
         finally:
             if old is None:
                 os.environ.pop("VS_APEX_CORE_NATIVE", None)
