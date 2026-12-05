@@ -1,0 +1,62 @@
+# Thin image: live server image + native ApexCore engine. No slicer recompile.
+name: GHCR server native-engine patch
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cursor/docker-native-engine-1204
+      - cursor/native-soft-zone-1204
+    paths:
+      - 'Dockerfile.server-native-patch'
+      - 'scripts/native_smoke.py'
+      - 'scripts/native_softpad_smoke.py'
+      - '.github/workflows/ghcr-server-native-patch.yml'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build_smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          lfs: "true"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.server-native-patch
+          push: true
+          tags: ghcr.io/kdho77/vertexslice-server:native-patch-${{ github.sha }}
+      - name: Engine present and real native slice inside the image
+        run: |
+          img=ghcr.io/kdho77/vertexslice-server@${{ steps.build.outputs.digest }}
+          docker pull "$img"
+          docker run --rm -e VS_APEX_CORE_NATIVE=1 \
+            -v "$PWD/scripts/native_smoke.py:/tmp/native_smoke.py:ro" \
+            -v "$PWD/validation/test_models/orthocad_sample_top_insole.stl:/tmp/sample.stl:ro" \
+            "$img" /app/venv/bin/python /tmp/native_smoke.py /tmp/sample.stl
+          docker run --rm -e VS_APEX_CORE_NATIVE=1 \
+            -v "$PWD/scripts/native_softpad_smoke.py:/tmp/native_softpad_smoke.py:ro" \
+            -v "$PWD/validation/test_models/orthocad_sample_top_insole.stl:/tmp/sample.stl:ro" \
+            "$img" /app/venv/bin/python /tmp/native_softpad_smoke.py /tmp/sample.stl
+      - name: Health
+        run: |
+          img=ghcr.io/kdho77/vertexslice-server@${{ steps.build.outputs.digest }}
+          cid=$(docker run -d -p 18080:8080 "$img")
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/health && break; sleep 2; done
+          curl -sf http://127.0.0.1:18080/health
+          docker rm -f "$cid"
+      - name: Digest
+        run: echo "digest=${{ steps.build.outputs.digest }}"

@@ -1,31 +1,51 @@
 """Measure sparse-infill density inside modifier volumes from finished G-code.
 
-Belt G-code is machine space. With the locked transform, a point maps back to the
-placed model frame (the frame ``prepare_belt_3mf`` writes) as::
+The 3MF is the geometry. The G-code is the evidence. This module decides
+whether they agree. It does not read the slicer's own area estimate, the
+toolpath's bounding box, or the requested density.
+
+Belt G-code is machine space. A point maps back to the placed model frame
+(the frame ``prepare_belt_3mf`` writes) as::
 
     model X = gcode X
     model Z = (gcode Y - y_mach_offset) / √2
     model Y = gcode Z - model Z
 
-``y_mach_offset`` is the locked chain value: -1.146 ApexCore, -1.151 ApexLight.
-Gyroid line spacing scales as 1/density, so a region's density is the global
-density times (base spacing / region spacing). Path length per footprint area
-is the fallback when a region is too small for a spacing sample. A region is
-verified only when that estimate lands on the requested preset.
+Orca keeps its locked gantry trim: -1.146 mm on ApexCore, -1.151 mm on
+ApexLight. Native ApexCore does not apply that trim, so native G-code is
+read with ``y_mach_offset = 0``. Passing ``engine="native"`` selects that.
+A file whose header says ``native ApexCore`` is read the same way when the
+caller does not name an engine.
+
+Each belt plane ``model Y + model Z = gcode Z`` is cut from the placed part
+mesh and from the modifier mesh. The wall band (two 1.00 mm beads, overlap
+0.230 mm) is removed, and the first three belt layers are bottom shells.
+What remains inside the modifier is the pad. What remains outside every
+modifier is the baseline. Sparse extrusions are clipped to those polygons
+in machine millimetres, and the two rates (length / area) use that same
+rule. A layer counts only when that same layer has both an eligible pad
+and an eligible outside. A pad that covers the whole sparse interior on a
+layer is not compared with some other layer; that layer is insufficient
+evidence and the region fails. A layer with pad area and no pad infill
+still counts, at rate 0. There is no line-footprint area and no cloud area.
 """
 from __future__ import annotations
 
 import math
-import statistics
+import re
 import tempfile
 from pathlib import Path
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Polygon
+from shapely.ops import polygonize, unary_union
 
 _SQRT2 = math.sqrt(2.0)
 # Locked in slice_apexcore_g2b.CORE_Y_OFFSET and apex_light VS_FORCE_OFFSET.
 CORE_Y_MACH_OFFSET_MM = -1.146
 LIGHT_Y_MACH_OFFSET_MM = -1.151
 _MATCH_ABS_PCT = 3.5
-_MIN_INSIDE = 8
 
 
 def y_mach_offset_mm(material: str | None, fallback: float | None = None) -> float:
@@ -129,21 +149,16 @@ def parse_sparse_segments(gcode: str, y_off: float) -> list[dict]:
                 "mx": (mx0 + mx1) / 2,
                 "my": (my0 + my1) / 2,
                 "mz": (mz0 + mz1) / 2,
+                "gx0": px,
+                "gy0": py,
+                "gx1": x,
+                "gy1": y,
                 "gz": z,
                 "length": length,
                 "e": extruded,
             }
         )
     return segments
-
-
-def _inside(pt: tuple[float, float, float], box: dict, inset: float) -> bool:
-    x, y, z = pt
-    return (
-        box["xmin"] + inset <= x <= box["xmax"] - inset
-        and box["ymin"] + inset <= y <= box["ymax"] - inset
-        and box["zmin"] + inset <= z <= box["zmax"] - inset
-    )
 
 
 def _box_volume(box: dict) -> float:
@@ -159,66 +174,393 @@ def _intersection_volume(a: dict, b: dict) -> float:
     return dx * dy * dz
 
 
-def _cloud_area(segments: list[dict]) -> float:
-    """XY is model X; the other in-plane axis is model Z (belt cross-section)."""
-    if not segments:
+# Approved ApexCore process. Not read from a toolpath and not from the
+# requested density. Two 1.00 mm walls, 0.230 mm overlap, three bottom shells.
+# The outer centerline is half a bead in from the STL. Each further wall steps
+# by one bead minus the overlap. The sparse interior starts one bond past the
+# inner centerline, where a bead of the same width overlaps that wall by 0.230.
+APEX_WALL_LOOPS = 2
+APEX_WALL_WIDTH_MM = 1.0
+APEX_WALL_OVERLAP_MM = 0.230
+APEX_BOTTOM_SHELL_LAYERS = 3
+# The gyroid filler drops a region under 1.0 mm². The density splitter keeps
+# pieces down to 0.5 mm², so a sliver between those two is cut out of the base
+# and then not filled. This check uses the filler's cutoff. The splitter is
+# left as it is.
+_MIN_REGION_AREA = 1.0
+_SECTION_SNAP_MM = 0.02
+_Z_COMMENT = re.compile(r"^;Z:([+-]?(?:\d+\.\d*|\.\d+|\d+))")
+
+
+def sparse_inset_mm(
+    wall_loops: int = APEX_WALL_LOOPS,
+    wall_width: float = APEX_WALL_WIDTH_MM,
+    overlap: float = APEX_WALL_OVERLAP_MM,
+) -> float:
+    """Distance from the STL surface to the sparse interior, in machine mm."""
+    if wall_loops <= 0 or wall_width <= 0:
         return 0.0
-    xs = [seg["mx"] for seg in segments]
-    zs = [v for seg in segments for v in (seg["mz0"], seg["mz1"])]
-    return max(0.0, max(xs) - min(xs)) * max(0.0, max(zs) - min(zs))
+    inner_center = wall_width / 2.0 + (wall_loops - 1) * (wall_width - overlap)
+    bond = wall_width - overlap
+    return inner_center + bond
 
 
-def _polylines(segments: list[dict]) -> list[list[dict]]:
-    lines: list[list[dict]] = []
-    current: list[dict] = []
-    for seg in segments:
-        if current:
-            prev = current[-1]
-            if math.hypot(seg["mx0"] - prev["mx1"], seg["mz0"] - prev["mz1"]) > 0.05:
-                lines.append(current)
-                current = []
-        current.append(seg)
-    if current:
-        lines.append(current)
-    return lines
+SPARSE_INSET_MM = sparse_inset_mm()
 
 
-def _layer_spacings(segments: list[dict]) -> list[float]:
-    by_layer: dict[float, list[dict]] = {}
-    for seg in segments:
-        by_layer.setdefault(round(seg["gz"], 2), []).append(seg)
-    samples: list[float] = []
-    for layer in by_layer.values():
-        clouds = []
-        for line in _polylines(layer):
-            if sum(seg["length"] for seg in line) < 0.8:
+
+def _percent(value) -> float:
+    if isinstance(value, str):
+        return float(value.strip().rstrip("%"))
+    return float(value)
+
+
+def _polygonal(geom):
+    if geom is None or geom.is_empty:
+        return Polygon()
+    kind = geom.geom_type
+    if kind == "Polygon":
+        return geom
+    if kind == "MultiPolygon":
+        return geom
+    if kind == "GeometryCollection":
+        parts = [part for part in geom.geoms if part.geom_type in ("Polygon", "MultiPolygon") and not part.is_empty]
+        if not parts:
+            return Polygon()
+        return unary_union(parts)
+    return Polygon()
+
+
+def _ring_contains(solid, point) -> bool:
+    if solid is None or solid.is_empty:
+        return False
+    if solid.geom_type == "MultiPolygon":
+        return any(_ring_contains(part, point) for part in solid.geoms)
+    if solid.geom_type != "Polygon":
+        return False
+    shell = Polygon(solid.exterior)
+    return (not shell.is_empty) and bool(shell.contains(point))
+
+
+def _assemble_faces(faces: list):
+    """Solids from polygonize faces, with hole faces removed.
+
+    A closed section is one polygon. A section with a hole comes back as the
+    material ring plus the hole's interior. The hole sits inside the outer
+    ring and is not part of the material, so it is dropped. A face that
+    overlaps the material is subtracted. A separate solid, such as a leader,
+    does not sit inside that ring and is kept.
+    """
+    pending = sorted((face for face in faces if face.area > 0.05), key=lambda face: face.area, reverse=True)
+    kept = []
+    for face in pending:
+        point = face.representative_point()
+        absorbed = False
+        for index, solid in enumerate(kept):
+            if not _ring_contains(solid, point):
                 continue
-            pts = [(seg["mx"], seg["mz"]) for seg in line]
-            step = max(1, len(pts) // 6)
-            clouds.append(pts[::step])
-        if len(clouds) < 2:
+            if solid.contains(point):
+                kept[index] = _polygonal(solid.difference(face))
+            absorbed = True
+            break
+        if not absorbed:
+            kept.append(face)
+    kept = [solid for solid in kept if solid is not None and not solid.is_empty]
+    if not kept:
+        return Polygon()
+    return _polygonal(unary_union(kept))
+
+
+def load_stl_triangles(path: Path) -> np.ndarray:
+    """Triangles from a binary or ASCII STL, shape ``(n, 3, 3)``."""
+    data = Path(path).read_bytes()
+    if len(data) >= 84:
+        count = int.from_bytes(data[80:84], "little")
+        if count >= 0 and 84 + count * 50 == len(data):
+            dtype = np.dtype([("normal", "<f4", (3,)), ("verts", "<f4", (3, 3)), ("attr", "<u2")])
+            return np.asarray(np.frombuffer(data, dtype=dtype, offset=84, count=count)["verts"], dtype=np.float64)
+    text = data.decode("utf-8", errors="replace")
+    verts: list[list[float]] = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[0] == "vertex":
+            verts.append([float(parts[1]), float(parts[2]), float(parts[3])])
+    if len(verts) < 3 or len(verts) % 3:
+        raise ValueError(f"unreadable STL: {path}")
+    return np.asarray(verts, dtype=np.float64).reshape(-1, 3, 3)
+
+
+def _as_tris(tris) -> np.ndarray:
+    arr = np.asarray(tris, dtype=np.float64)
+    if arr.size == 0:
+        return np.zeros((0, 3, 3), dtype=np.float64)
+    return arr.reshape(-1, 3, 3)
+
+
+def _snap_xy(point, y_off: float) -> tuple[float, float]:
+    x = float(point[0])
+    y = float(point[2]) * _SQRT2 + y_off
+    step = _SECTION_SNAP_MM
+    return (round(x / step) * step, round(y / step) * step)
+
+
+def section_machine_polygon(tris, gz: float, y_off: float):
+    """Belt-plane cross-section as a polygon in gcode X, Y.
+
+    The plane is ``model Y + model Z = gz``. Machine Y is
+    ``model Z * √2 + y_off``, so the polygon lines up with the G-code that
+    was parsed with the same offset. Wall inset in this plane is isotropic
+    millimetres.
+    """
+    raw = _as_tris(tris)
+    if raw.shape[0] == 0:
+        return Polygon()
+    yz = raw[:, :, 1] + raw[:, :, 2]
+    if gz < float(yz.min()) - 1e-6 or gz > float(yz.max()) + 1e-6:
+        return Polygon()
+    field = yz - float(gz)
+    tol = 1e-7
+    order = ((0, 1), (1, 2), (2, 0))
+    f0 = np.stack([field[:, a] for a, _b in order], axis=1)
+    f1 = np.stack([field[:, b] for _a, b in order], axis=1)
+    on_plane = (np.abs(f0) <= tol) & (np.abs(f1) <= tol)
+    crosses = (f0 * f1) < 0.0
+    touches = (np.abs(f0) <= tol) ^ (np.abs(f1) <= tol)
+    used = on_plane | crosses | touches
+    if not np.any(used):
+        return Polygon()
+    denom = f0 - f1
+    param = np.zeros_like(f0)
+    np.divide(f0, denom, out=param, where=np.abs(denom) > 1e-15)
+    np.clip(param, 0.0, 1.0, out=param)
+    param = np.where(np.abs(f0) <= tol, 0.0, param)
+    param = np.where((np.abs(f1) <= tol) & (np.abs(f0) > tol), 1.0, param)
+    start = np.stack([raw[:, a, :] for a, _b in order], axis=1)
+    end = np.stack([raw[:, b, :] for _a, b in order], axis=1)
+    hit = start + param[..., None] * (end - start)
+    lines = []
+    for index in np.flatnonzero(np.any(used, axis=1)):
+        points = []
+        for edge in range(3):
+            if on_plane[index, edge]:
+                points.append(_snap_xy(start[index, edge], y_off))
+                points.append(_snap_xy(end[index, edge], y_off))
+            elif crosses[index, edge] or touches[index, edge]:
+                points.append(_snap_xy(hit[index, edge], y_off))
+        unique = []
+        for point in points:
+            if all((point[0] - other[0]) ** 2 + (point[1] - other[1]) ** 2 > 1e-12 for other in unique):
+                unique.append(point)
+        if len(unique) == 2:
+            lines.append(LineString(unique))
+        elif len(unique) >= 3:
+            ring = unique + unique[:1]
+            for left, right in zip(ring, ring[1:]):
+                if (left[0] - right[0]) ** 2 + (left[1] - right[1]) ** 2 > 1e-12:
+                    lines.append(LineString([left, right]))
+    if not lines:
+        return Polygon()
+    faces = [face for face in polygonize(unary_union(lines)) if face.area > 0.05]
+    geom = _assemble_faces(faces)
+    if not geom.is_valid:
+        geom = _polygonal(geom.buffer(0))
+    return geom
+
+
+def _sparse_interior(section, inset: float):
+    if section is None or section.is_empty:
+        return Polygon()
+    solid = section if section.is_valid else _polygonal(section.buffer(0))
+    if solid.is_empty:
+        return Polygon()
+    opened = solid.buffer(-float(inset), join_style=2, mitre_limit=2.0)
+    opened = _polygonal(opened)
+    if opened.is_empty or opened.area < _MIN_REGION_AREA:
+        return Polygon()
+    return opened
+
+
+def _bottom_shell_zs(gcode: str, count: int = APEX_BOTTOM_SHELL_LAYERS) -> set[float]:
+    """First ``count`` belt planes named by ``;Z:``. No marker means no shells to drop.
+
+    The synthetic parallel-line fixture has no ``;Z:`` lines, so none of its
+    layers are treated as bottom shells. Native files emit ``;Z:`` in print
+    order, and the first three of those are the approved bottom shells.
+    """
+    found: list[float] = []
+    for raw in gcode.splitlines():
+        match = _Z_COMMENT.match(raw.strip())
+        if not match:
             continue
-        for i, cloud in enumerate(clouds):
-            for x, z in cloud:
-                best = None
-                for j, other in enumerate(clouds):
-                    if i == j:
-                        continue
-                    for ox, oz in other:
-                        dist = math.hypot(x - ox, z - oz)
-                        if dist < 0.45:
-                            continue
-                        if best is None or dist < best:
-                            best = dist
-                if best is not None and best < 20:
-                    samples.append(best)
-    return samples
+        height = round(float(match.group(1)), 3)
+        if not found or found[-1] != height:
+            found.append(height)
+        if len(found) >= count:
+            break
+    return set(found[:count])
 
 
-def _median(values: list[float]) -> float | None:
-    if not values:
+def _layer_heights(gcode: str, segments: list[dict]) -> list[float]:
+    heights: list[float] = []
+    seen: set[float] = set()
+    for raw in gcode.splitlines():
+        match = _Z_COMMENT.match(raw.strip())
+        if not match:
+            continue
+        height = round(float(match.group(1)), 3)
+        if height not in seen:
+            seen.add(height)
+            heights.append(height)
+    for seg in segments:
+        height = round(float(seg["gz"]), 3)
+        if height not in seen:
+            seen.add(height)
+            heights.append(height)
+    return heights
+
+
+def _segments_on(segments: list[dict], height: float) -> list[dict]:
+    return [seg for seg in segments if round(float(seg["gz"]), 3) == height]
+
+
+def _clipped_length(segments: list[dict], poly) -> float:
+    if not segments or poly is None or poly.is_empty or poly.area < _MIN_REGION_AREA:
+        return 0.0
+    coords = np.empty((len(segments), 2, 2), dtype=np.float64)
+    count = 0
+    for seg in segments:
+        x0 = float(seg["gx0"])
+        y0 = float(seg["gy0"])
+        x1 = float(seg["gx1"])
+        y1 = float(seg["gy1"])
+        if (x0 - x1) ** 2 + (y0 - y1) ** 2 < 1e-12:
+            continue
+        coords[count, 0, 0] = x0
+        coords[count, 0, 1] = y0
+        coords[count, 1, 0] = x1
+        coords[count, 1, 1] = y1
+        count += 1
+    if count == 0:
+        return 0.0
+    clipped = shapely.intersection(shapely.linestrings(coords[:count]), poly)
+    return float(shapely.length(clipped).sum())
+
+
+def _model_z_span(poly, y_off: float) -> tuple[float, float] | None:
+    if poly is None or poly.is_empty:
         return None
-    return float(statistics.median(values))
+    _minx, miny, _maxx, maxy = poly.bounds
+    z0 = (miny - y_off) / _SQRT2
+    z1 = (maxy - y_off) / _SQRT2
+    return (min(z0, z1), max(z0, z1))
+
+
+def _native_gcode(gcode: str) -> bool:
+    return "native ApexCore" in gcode
+
+
+def resolve_y_offset(material: str | None, fallback: float | None, engine: str | None, gcode: str) -> float:
+    """Native toolpaths stay on the mesh. Orca keeps the locked gantry trim."""
+    if engine == "native" or (engine is None and _native_gcode(gcode)):
+        return 0.0
+    return y_mach_offset_mm(material, fallback)
+
+
+def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: float) -> list[dict]:
+    """Area-weighted length/area for each modifier, one denominator definition."""
+    shells = _bottom_shell_zs(gcode)
+    heights = _layer_heights(gcode, segments)
+    by_height = {height: _segments_on(segments, height) for height in heights}
+    part_cache: dict[float, object] = {}
+    mod_cache: dict[tuple[int, float], object] = {}
+
+    def part_at(height: float):
+        if height not in part_cache:
+            part_cache[height] = _sparse_interior(section_machine_polygon(part_tris, height, y_off), inset)
+        return part_cache[height]
+
+    def mod_at(index: int, height: float):
+        key = (index, height)
+        if key not in mod_cache:
+            mod_cache[key] = section_machine_polygon(regions[index]["triangles"], height, y_off)
+        return mod_cache[key]
+
+    measured = []
+    for index, region in enumerate(regions):
+        area_in = 0.0
+        len_in = 0.0
+        area_out = 0.0
+        len_out = 0.0
+        layers = 0
+        full_cover = 0
+        z_vals: list[float] = []
+        segment_count = 0
+        for height in heights:
+            if height in shells:
+                continue
+            sparse = part_at(height)
+            if sparse.is_empty:
+                continue
+            mod_sections = [mod_at(other, height) for other in range(len(regions))]
+            inside = _polygonal(sparse.intersection(mod_sections[index]))
+            outside_geom = sparse
+            for section in mod_sections:
+                if section is None or section.is_empty:
+                    continue
+                outside_geom = _polygonal(outside_geom.difference(section))
+            layer_segments = by_height.get(height, [])
+            inside_ok = inside.area >= _MIN_REGION_AREA
+            outside_ok = outside_geom.area >= _MIN_REGION_AREA
+            if inside_ok and not outside_ok:
+                # This layer has a pad and no outside on the same section.
+                # Another layer's field is not a baseline for it.
+                full_cover += 1
+                layers += 1
+                span = _model_z_span(inside, y_off)
+                if span is not None:
+                    z_vals.extend(span)
+                continue
+            if not inside_ok or not outside_ok:
+                continue
+            layers += 1
+            area_in += float(inside.area)
+            clipped = _clipped_length(layer_segments, inside)
+            len_in += clipped
+            area_out += float(outside_geom.area)
+            len_out += _clipped_length(layer_segments, outside_geom)
+            if clipped > 0:
+                minx, miny, maxx, maxy = inside.bounds
+                segment_count += sum(
+                    1
+                    for seg in layer_segments
+                    if minx <= (float(seg["gx0"]) + float(seg["gx1"])) / 2.0 <= maxx
+                    and miny <= (float(seg["gy0"]) + float(seg["gy1"])) / 2.0 <= maxy
+                )
+            span = _model_z_span(inside, y_off)
+            if span is not None:
+                z_vals.extend(span)
+        ratio = None
+        if (
+            full_cover == 0
+            and area_in >= _MIN_REGION_AREA
+            and area_out >= _MIN_REGION_AREA
+            and len_out > 0
+        ):
+            ratio = (len_in / area_in) / (len_out / area_out)
+        measured.append(
+            {
+                "area_in": area_in,
+                "len_in": len_in,
+                "area_out": area_out,
+                "len_out": len_out,
+                "layers": layers,
+                "full_cover": full_cover,
+                "z_vals": z_vals,
+                "segments": segment_count,
+                "ratio": ratio,
+            }
+        )
+    return measured
 
 
 def analyze_regions(
@@ -228,86 +570,98 @@ def analyze_regions(
     part_bounds: dict,
     global_density_pct: float,
     y_off: float,
+    part_tris=None,
+    wall_inset_mm: float | None = None,
 ) -> dict:
-    """Compare each modifier's sparse infill with the surrounding base."""
+    """Compare each modifier's sparse infill with the rest of the part.
+
+    ``part_tris`` is the placed part mesh. Without it there is no geometry
+    to measure, and the region is not verified.
+    """
     segments = parse_sparse_segments(gcode, y_off)
-    inset = 1.5
-    base_box = part_bounds
-    base_segments = []
-    for seg in segments:
-        pt = (seg["mx"], seg["my"], seg["mz"])
-        if not _inside(pt, base_box, 2.0):
-            continue
-        if any(_inside(pt, region, -1.0) for region in regions):
-            continue
-        base_segments.append(seg)
-    base_spacing = _median(_layer_spacings(base_segments))
-    base_length = sum(seg["length"] for seg in base_segments)
-    base_area = _cloud_area(base_segments)
-    base_density = (base_length / base_area) if base_area else 0.0
+    inset = SPARSE_INSET_MM if wall_inset_mm is None else float(wall_inset_mm)
+    if part_tris is None:
+        rows = [
+            {
+                "area_in": 0.0,
+                "len_in": 0.0,
+                "area_out": 0.0,
+                "len_out": 0.0,
+                "layers": 0,
+                "full_cover": 0,
+                "z_vals": [],
+                "segments": 0,
+                "ratio": None,
+            }
+            for _region in regions
+        ]
+    else:
+        rows = _measure_region(gcode, segments, part_tris, regions, y_off, inset)
     reports = []
-    for region in regions:
-        inside = [seg for seg in segments if _inside((seg["mx"], seg["my"], seg["mz"]), region, inset)]
-        if len(inside) < _MIN_INSIDE:
-            inside = [seg for seg in segments if _inside((seg["mx"], seg["my"], seg["mz"]), region, 0.0)]
-        spacing_samples = _layer_spacings(inside)
-        spacing = _median(spacing_samples)
-        length = sum(seg["length"] for seg in inside)
-        area = _cloud_area(inside)
-        length_density = (length / area) if area else 0.0
-        spacing_pct = None
-        if spacing and base_spacing and base_spacing > 0 and len(spacing_samples) >= 8:
-            spacing_pct = global_density_pct * (base_spacing / spacing)
-        length_pct = None
-        if length_density > 0 and base_density > 0:
-            length_pct = global_density_pct * (length_density / base_density)
-        measured = spacing_pct if spacing_pct is not None else length_pct
-        method = "spacing" if spacing_pct is not None else ("length" if length_pct is not None else "none")
-        overlap = _intersection_volume(region, part_bounds)
-        volume = _box_volume(region)
-        layers = sorted({round(seg["gz"], 2) for seg in inside})
-        z_vals = [v for seg in inside for v in (seg["mz0"], seg["mz1"])]
+    for region, row in zip(regions, rows):
+        requested = _percent(region["density"])
+        measured = None if row["ratio"] is None else global_density_pct * row["ratio"]
         verified, reason = _verdict(
             measured,
-            float(region["density"]),
+            requested,
             global_density_pct,
-            len(inside),
+            row["area_in"],
+            row["area_out"],
+            row["len_out"],
+            full_cover=row.get("full_cover", 0),
         )
+        overlap = _intersection_volume(region, part_bounds)
+        volume = _box_volume(region)
+        z_vals = row["z_vals"]
         reports.append(
             {
                 "id": region.get("id"),
                 "requested_pct": region["density"],
                 "measured_pct": None if measured is None else round(measured, 2),
-                "method": method,
-                "spacing_mm": None if spacing is None else round(spacing, 3),
-                "base_spacing_mm": None if base_spacing is None else round(base_spacing, 3),
-                "length_mm": round(length, 2),
-                "base_length_mm": round(base_length, 2),
-                "length_pct": None if length_pct is None else round(length_pct, 2),
+                "method": "deposit" if measured is not None else "none",
+                "spacing_mm": None,
+                "base_spacing_mm": None,
+                "length_mm": round(row["len_in"], 2),
+                "base_length_mm": round(row["len_out"], 2),
+                "length_pct": None if measured is None else round(measured, 2),
+                "area_in_mm2": round(row["area_in"], 2),
+                "area_out_mm2": round(row["area_out"], 2),
                 "overlap_mm3": round(overlap, 1),
                 "overlap_fraction": round(overlap / volume, 3) if volume else 0.0,
-                "layers": len(layers),
+                "layers": row["layers"],
                 "z_min_mm": None if not z_vals else round(min(z_vals), 2),
                 "z_max_mm": None if not z_vals else round(max(z_vals), 2),
-                "segments": len(inside),
+                "segments": row["segments"],
                 "verified": verified,
                 "reason": reason,
             }
         )
-    verified_n = sum(1 for item in reports if item["verified"])
     return {
         "prepared": len(regions),
-        "verified": verified_n,
+        "verified": sum(1 for item in reports if item["verified"]),
         "global_density_pct": global_density_pct,
-        "base_segments": len(base_segments),
+        "base_segments": len(segments),
         "regions": reports,
     }
 
 
-def _verdict(measured: float | None, requested: float, global_pct: float, inside_count: int) -> tuple[bool, str]:
-    if inside_count < _MIN_INSIDE:
-        return False, f"only {inside_count} sparse-infill segments inside the region"
-    if measured is None:
+def _verdict(
+    measured: float | None,
+    requested: float,
+    global_pct: float,
+    area_in: float,
+    area_out: float,
+    length_out: float,
+    full_cover: int = 0,
+) -> tuple[bool, str]:
+    if full_cover:
+        return False, (
+            f"pad covers the sparse interior on {full_cover} layers; "
+            "no same-layer baseline"
+        )
+    if area_in < _MIN_REGION_AREA:
+        return False, "no sparse interior inside the modifier"
+    if area_out < _MIN_REGION_AREA or length_out <= 0 or measured is None:
         return False, "no base sparse infill to compare against"
     tol = max(_MATCH_ABS_PCT, 0.15 * requested)
     err = abs(measured - requested)
@@ -347,6 +701,7 @@ def verify_sliced_regions(
     print_direction: str = "toe_first",
     belt_insole_place: bool = True,
     y_offset_fallback: float | None = None,
+    engine: str | None = None,
 ) -> dict:
     """Place the 3MF the same way the slice did, then measure each modifier."""
     from server.threemf_modifiers import prepare_belt_3mf
@@ -359,7 +714,15 @@ def verify_sliced_regions(
             print_direction=direction,
             place=belt_insole_place,
         )
-    regions = list(meta.get("placed_modifiers") or [])
+        # Read the placed solid before this directory is removed. Modifier
+        # triangles are already in memory on the meta dict; copy them so the
+        # verdict does not keep a path into the temp dir.
+        part_tris = np.array(load_stl_triangles(meta["placed_main_stl"]), dtype=np.float64, copy=True)
+        regions = []
+        for mod in meta.get("placed_modifiers") or []:
+            copied = dict(mod)
+            copied["triangles"] = [tuple(tuple(float(v) for v in p) for p in tri) for tri in mod.get("triangles") or []]
+            regions.append(copied)
     if not regions:
         return {
             "prepared": 0,
@@ -373,5 +736,6 @@ def verify_sliced_regions(
         regions=regions,
         part_bounds=meta["placed_main_bounds"],
         global_density_pct=global_density_pct,
-        y_off=y_mach_offset_mm(material, y_offset_fallback),
+        y_off=resolve_y_offset(material, y_offset_fallback, engine, gcode),
+        part_tris=part_tris,
     )

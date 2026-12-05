@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import struct
 import sys
@@ -952,6 +953,471 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertLess(stats["elapsed_s"], 15.0)
         self.assertIn("sparse infill 26% gyroid. regions 20%, 38%.", text)
         self.assertIn("G1 E-1.5 F1800", text)
+
+    def test_soft_pad_modifier_passes_production_validator(self):
+        """POST /v1/slice of a 20% pad on the 26% profile must satisfy the regional check.
+
+        The pad is the production failure window: OrthoCAD inline 3MF, part id 3,
+        sparse infill 20%, overlapping the sample insole around Z 2.4–6.8.
+        The right foot is the same mesh mirrored in Y. Output outside the pad
+        matches a no-modifier slice of the same placed mesh.
+        """
+        import time
+
+        from fastapi.testclient import TestClient
+        from meshio import read_stl
+
+        import native_orthotic
+        from server.app import app
+        from server.region_infill import verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+
+        tris = [tuple(map(tuple, tri)) for tri in read_stl(self.SAMPLE)]
+        box = (110.0, -50.0, 2.4, 140.0, 50.0, 6.8)
+        feet = (("LEFT", tris), ("RIGHT", _mirror_y(tris)))
+        old = os.environ.get("VS_APEX_CORE_NATIVE")
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        try:
+            client = TestClient(app)
+            for foot, mesh in feet:
+                with tempfile.TemporaryDirectory() as td:
+                    work = Path(td)
+                    src = work / "model.3mf"
+                    _write_soft_pad_3mf(src, mesh, box)
+                    t0 = time.perf_counter()
+                    response = client.post(
+                        "/v1/slice",
+                        data={"profile_id": "apex-v2-insole-medium", "material": "apex_core"},
+                        files={"model": ("model.3mf", src.read_bytes(), "model/3mf")},
+                    )
+                    wall = time.perf_counter() - t0
+                    self.assertEqual(response.status_code, 200, response.text[:800])
+                    text = response.text
+                    self.assertEqual(response.headers.get("x-vertexslice-regions-verified"), "1")
+                    self.assertEqual(response.headers.get("x-infill-density"), "26%")
+                    report = verify_sliced_regions(
+                        src, text, material="apex_core", global_density_pct=26, engine="native"
+                    )
+                    region = report["regions"][0]
+                    print(
+                        f"soft_pad {foot} wall={wall:.2f}s measured={region['measured_pct']} "
+                        f"requested={region['requested_pct']} spacing={region['spacing_mm']} "
+                        f"base={region['base_spacing_mm']} layers={region['layers']} "
+                        f"z={region['z_min_mm']}-{region['z_max_mm']} "
+                        f"overlap={region['overlap_fraction']}",
+                        flush=True,
+                    )
+                    self.assertTrue(region["verified"], region["reason"])
+                    self.assertLessEqual(abs(region["measured_pct"] - 20.0), 3.5)
+                    self.assertEqual(region["id"], "3")
+                    self.assertGreater(region["overlap_fraction"], 0.9)
+                    _placed, meta = prepare_belt_3mf(
+                        src, dest_dir=work / "prep", x_center_mm=140, print_direction="toe_first"
+                    )
+                    base_text, base_report = native_orthotic.slice_stl(
+                        meta["placed_main_stl"], density_percent=26
+                    )
+                    self.assertEqual(base_report["foot"], foot)
+                    self.assertEqual(_wall_xy(text), _wall_xy(base_text))
+                    only_mod, only_base = _outside_sparse_diff(text, base_text, meta["placed_modifiers"][0])
+                    self.assertEqual(only_mod, [], f"{foot} sparse outside the pad is not the base slice")
+                    for seg in only_base:
+                        self.assertLess(_seg_len(seg), 0.05, seg)
+                    self.assertEqual(_header_through_start(text), _header_through_start(base_text))
+                    self.assertEqual(_end_block(text), _end_block(base_text))
+                    self.assertEqual(_first_extrude_feed(text), "600")
+                    self.assertNotIn("\nM562", "\n" + text)
+                    self.assertNotIn("\nM567", "\n" + text)
+                    self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
+                    self.assertIn("G1 E-1.5 F1800", text)
+                    ignored = verify_sliced_regions(
+                        src, base_text, material="apex_core", global_density_pct=26, engine="native"
+                    )
+                    ignored_region = ignored["regions"][0]
+                    print(
+                        f"soft_pad {foot} ignored measured={ignored_region['measured_pct']} "
+                        f"verified={ignored_region['verified']}",
+                        flush=True,
+                    )
+                    self.assertFalse(ignored_region["verified"], ignored_region)
+                    self.assertAlmostEqual(ignored_region["measured_pct"], 26.0, delta=2.0)
+                    self.assertEqual(_reject_gcode(client, src, base_text), 422)
+                    missing = _drop_region_sparse(text, meta["placed_modifiers"][0])
+                    self.assertEqual(_reject_gcode(client, src, missing), 422)
+                    partial = _drop_region_sparse(text, meta["placed_modifiers"][0], even_layers=True)
+                    self.assertEqual(_reject_gcode(client, src, partial), 422)
+        finally:
+            if old is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old
+
+    def test_curved_forefoot_pad_measures_near_requested(self):
+        """A 20% gyroid pad on a thin curved insole, not the flat sample.
+
+        The mesh is synthetic: about 239 mm, a tapering forefoot a few
+        millimetres thick, a curved crown, and one arch flange so the toolpath
+        has a hand. No name and no leader. One pad sits in the solid forefoot.
+        One pad also covers air past the thin toe and the side walls. The right
+        foot is the Y mirror. A pad left at the global 26% is refused.
+        """
+        import native_orthotic
+        from server.region_infill import load_stl_triangles, verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+
+        left = _curved_forefoot_tris()
+        boxes = {
+            # One side wall and the air beyond it. The other side of the
+            # section stays outside the pad, so every layer has a baseline.
+            "air": _forefoot_pad_box(15.0, 80.0, 160.0, 210.0),
+            "solid": _forefoot_pad_box(80.0, 110.0, 115.0, 165.0),
+        }
+        for foot_name, mesh in (("built", left), ("mirrored", _mirror_y(left))):
+            for label, box in boxes.items():
+                with tempfile.TemporaryDirectory() as td:
+                    work = Path(td)
+                    src = work / "model.3mf"
+                    _write_soft_pad_3mf(src, mesh, box)
+                    _dest, meta = prepare_belt_3mf(
+                        src, dest_dir=work / "prep", x_center_mm=140, print_direction="toe_first"
+                    )
+                    mod = meta["placed_modifiers"][0]
+                    from server.chains.apex_core import regional_infill_scale
+
+                    regions = [{
+                        "triangles": mod["triangles"],
+                        "percent": 20,
+                        "pattern": "gyroid",
+                        "scale": regional_infill_scale(26, 20),
+                    }]
+                    text, report = native_orthotic.slice_stl(
+                        meta["placed_main_stl"], density_percent=26, regions=regions
+                    )
+                    base, _base_report = native_orthotic.slice_stl(
+                        meta["placed_main_stl"], density_percent=26
+                    )
+                    measured = verify_sliced_regions(
+                        src, text, material="apex_core", global_density_pct=26, engine="native"
+                    )["regions"][0]
+                    ignored = verify_sliced_regions(
+                        src, base, material="apex_core", global_density_pct=26, engine="native"
+                    )["regions"][0]
+                    print(
+                        f"curved {foot_name} {label} foot={report.get('foot')} "
+                        f"measured={measured['measured_pct']} ignored={ignored['measured_pct']}",
+                        flush=True,
+                    )
+                    self.assertIn(report.get("foot"), ("LEFT", "RIGHT"))
+                    self.assertTrue(measured["verified"], measured["reason"])
+                    self.assertLessEqual(abs(measured["measured_pct"] - 20.0), 3.5)
+                    self.assertFalse(ignored["verified"], ignored)
+                    self.assertAlmostEqual(ignored["measured_pct"], 26.0, delta=2.0)
+                    self.assertEqual(_wall_xy(text), _wall_xy(base))
+                    only_mod, only_base = _outside_sparse_diff(text, base, mod)
+                    self.assertEqual(only_mod, [], f"{foot_name} {label} sparse outside the pad changed")
+                    for seg in only_base:
+                        self.assertLess(_seg_len(seg), 0.05, seg)
+                    self.assertEqual(_first_extrude_feed(text), "600")
+                    self.assertEqual(_header_through_start(text), _header_through_start(base))
+                    self.assertIn("; print_direction = toe_first", text)
+                    self.assertEqual(report.get("leaders"), 0)
+                    self.assertEqual(report.get("outside_segments"), 0)
+                    self.assertNotIn("\nM562", "\n" + text)
+                    self.assertNotIn("\nM567", "\n" + text)
+                    self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
+                    gap = _seam_gap(text, load_stl_triangles(meta["placed_main_stl"]), mod["triangles"])
+                    print(
+                        f"curved {foot_name} {label} seam max_gap={gap['max_gap_mm']:.3f} "
+                        f"reach_in={gap['reach_in_mm']:.3f} reach_out={gap['reach_out_mm']:.3f}",
+                        flush=True,
+                    )
+                    self.assertLess(gap["reach_in_mm"], 0.15, gap)
+                    self.assertLess(gap["reach_out_mm"], 0.15, gap)
+
+    def test_flat_slab_pad_on_both_feet(self):
+        """A flat-crowned slab, both hands, a pad in the solid and a pad over one wall and air.
+
+        The crown drops 12% at the edges. The curved forefoot drops 25%.
+        A lower crown leaves travels outside the mirrored foot, so this is
+        the flattest slab that still slices on both feet.
+        """
+        import native_orthotic
+        from server.chains.apex_core import regional_infill_scale
+        from server.region_infill import load_stl_triangles, verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+
+        left = _curved_forefoot_tris(length=180.0, crown=0.12)
+        boxes = {
+            "solid": _forefoot_pad_box(70.0, 110.0, 120.0, 160.0, length=180.0),
+            "air": _forefoot_pad_box(15.0, 70.0, 160.0, 210.0, length=180.0),
+        }
+        scale = regional_infill_scale(26, 20)
+        for foot_name, mesh in (("built", left), ("mirrored", _mirror_y(left))):
+            for label, box in boxes.items():
+                with tempfile.TemporaryDirectory() as td:
+                    work = Path(td)
+                    src = work / "model.3mf"
+                    _write_soft_pad_3mf(src, mesh, box)
+                    _dest, meta = prepare_belt_3mf(
+                        src, dest_dir=work / "prep", x_center_mm=140, print_direction="toe_first"
+                    )
+                    mod = meta["placed_modifiers"][0]
+                    regions = [{"triangles": mod["triangles"], "percent": 20, "pattern": "gyroid", "scale": scale}]
+                    text, report = native_orthotic.slice_stl(
+                        meta["placed_main_stl"], density_percent=26, regions=regions
+                    )
+                    base, _base_report = native_orthotic.slice_stl(meta["placed_main_stl"], density_percent=26)
+                    measured = verify_sliced_regions(
+                        src, text, material="apex_core", global_density_pct=26, engine="native"
+                    )["regions"][0]
+                    ignored = verify_sliced_regions(
+                        src, base, material="apex_core", global_density_pct=26, engine="native"
+                    )["regions"][0]
+                    gap = _seam_gap(text, load_stl_triangles(meta["placed_main_stl"]), mod["triangles"])
+                    print(
+                        f"slab {foot_name} {label} foot={report.get('foot')} "
+                        f"measured={measured['measured_pct']} ignored={ignored['measured_pct']} "
+                        f"max_gap={gap['max_gap_mm']:.3f} reach_in={gap['reach_in_mm']:.3f} "
+                        f"reach_out={gap['reach_out_mm']:.3f}",
+                        flush=True,
+                    )
+                    self.assertTrue(measured["verified"], measured["reason"])
+                    self.assertLessEqual(abs(measured["measured_pct"] - 20.0), 3.5)
+                    self.assertFalse(ignored["verified"], ignored)
+                    self.assertAlmostEqual(ignored["measured_pct"], 26.0, delta=2.0)
+                    self.assertEqual(_wall_xy(text), _wall_xy(base))
+                    self.assertLess(gap["reach_in_mm"], 0.15, gap)
+                    self.assertLess(gap["reach_out_mm"], 0.15, gap)
+                    self.assertNotIn(";TYPE:Internal wall", text)
+
+    def test_split_density_keeps_each_undersized_fragment(self):
+        """A fragment is accepted on its own area, not the sum of the pieces.
+
+        Two islands of 0.6 mm² add up to more than 1 mm² and still both stay
+        in the base. A normal pad is removed; its 0.64 mm² neighbour is not.
+        """
+        from shapely.geometry import box
+
+        import native_orthotic
+
+        region = box(0, 0, 80, 50)
+        pad = box(5, 5, 30, 25)
+        neighbour = box(40, 10, 40.8, 10.8)
+        pieces = native_orthotic._split_density(region, [(pad.union(neighbour), 20, 3.0)])
+        accepted = [piece for piece, percent, _scale in pieces if percent is not None]
+        base = [piece for piece, percent, _scale in pieces if percent is None]
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual(len(base), 1)
+        self.assertAlmostEqual(accepted[0].intersection(neighbour).area, 0.0, places=6)
+        self.assertAlmostEqual(base[0].intersection(neighbour).area, neighbour.area, places=6)
+        self.assertAlmostEqual(accepted[0].intersection(pad).area, pad.area, places=6)
+        first = box(12, 8, 12.6, 9.0)
+        second = box(30, 8, 30.6, 9.0)
+        self.assertGreaterEqual(first.area + second.area, 1.0)
+        self.assertLess(first.area, 1.0)
+        self.assertLess(second.area, 1.0)
+        only = native_orthotic._split_density(region, [(first.union(second), 20, 3.0)])
+        self.assertTrue(all(percent is None for _piece, percent, _scale in only))
+        self.assertAlmostEqual(only[0][0].intersection(first).area, first.area, places=6)
+        self.assertAlmostEqual(only[0][0].intersection(second).area, second.area, places=6)
+
+    def test_undersized_fragment_stays_in_the_base_field(self):
+        """A disconnected 0.5–1.0 mm² overlap stays in the 26% gyroid.
+
+        The main pad still reads inside 16.5–23.5% on both feet. A slice with
+        no such fragment matches da258489 extrusion for whole-part 20% and 26%
+        and for the same pad alone.
+        """
+        import importlib.util
+        import subprocess
+
+        import numpy as np
+        from shapely.geometry import Point
+
+        import native_orthotic
+        from server.chains.apex_core import prepare_belt_stl, regional_infill_scale
+        from server.region_infill import verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+
+        length = 180.0
+        side = math.sqrt(0.72)
+        scale = regional_infill_scale(26, 20)
+        pad_box = _forefoot_pad_box(70.0, 110.0, 120.0, 160.0, length=length)
+        mesh = _curved_forefoot_tris(length=length, crown=0.12)
+        source = subprocess.check_output(
+            ["git", "show", "da2584892470eebe036ee60e8fdac76a4838555c:experiments/native_slicer_handoff/engine/native_orthotic.py"]
+        )
+        path = REPO / "experiments" / "native_slicer_handoff" / "engine" / "_native_orthotic_da258489.py"
+        path.write_bytes(source)
+        try:
+            spec = importlib.util.spec_from_file_location("native_orthotic_da258489", path)
+            reference = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(reference)
+
+            def _keep_text(sections, plans, moves, text):
+                return {"checks": [], "layers": len(sections), "foot": "LEFT", "leaders": 0, "outside_segments": 0, "ok": True}
+
+            saved = native_orthotic._validate
+            saved_old = reference._validate
+            native_orthotic._validate = _keep_text
+            reference._validate = _keep_text
+            try:
+                placed, _meta = prepare_belt_stl(self.SAMPLE)
+                for percent in (20, 26):
+                    current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
+                    previous, _old = reference.slice_stl(placed, density_percent=percent)
+                    self.assertEqual(_extrusion_paths(current), _extrusion_paths(previous))
+            finally:
+                native_orthotic._validate = saved
+                reference._validate = saved_old
+
+            for foot_name, solid in (("built", mesh), ("mirrored", _mirror_y(mesh))):
+                with tempfile.TemporaryDirectory() as td:
+                    work = Path(td)
+                    plain = work / "plain.3mf"
+                    _write_soft_pad_3mf(plain, solid, pad_box)
+                    _dest, meta = prepare_belt_3mf(
+                        plain, dest_dir=work / "plain", x_center_mm=140, print_direction="toe_first"
+                    )
+                    base_text, _base_report = native_orthotic.slice_stl(meta["placed_main_stl"], density_percent=26)
+                    previous_base, _previous = reference.slice_stl(meta["placed_main_stl"], density_percent=26)
+                    self.assertEqual(_extrusion_paths(base_text), _extrusion_paths(previous_base))
+                    pad_regions = [{
+                        "triangles": meta["placed_modifiers"][0]["triangles"],
+                        "percent": 20,
+                        "pattern": "gyroid",
+                        "scale": scale,
+                    }]
+                    pad_text, _pad_report = native_orthotic.slice_stl(
+                        meta["placed_main_stl"], density_percent=26, regions=pad_regions
+                    )
+                    previous_pad, _old_pad = reference.slice_stl(
+                        meta["placed_main_stl"], density_percent=26, regions=pad_regions
+                    )
+                    self.assertEqual(_extrusion_paths(pad_text), _extrusion_paths(previous_pad))
+                    plane, mid, placed_y = _fragment_anchor(_sparse_infill_by_z(base_text))
+                    placed = np.asarray(meta["placed_modifiers"][0]["triangles"], dtype=float).reshape(-1, 3)
+                    shift = float(placed[:, 0].max()) + pad_box[1]
+                    raw = _fragment_raw_box(length, shift, plane, mid, placed_y, side)
+                    src = work / "sliver.3mf"
+                    _write_soft_pad_3mf(src, solid, pad_box, extra_boxes=(raw,))
+                    _sliver_dest, sliver_meta = prepare_belt_3mf(
+                        src, dest_dir=work / "sliver", x_center_mm=140, print_direction="toe_first"
+                    )
+                    modifier = sliver_meta["placed_modifiers"][0]
+                    regions = [{
+                        "triangles": modifier["triangles"],
+                        "percent": 20,
+                        "pattern": "gyroid",
+                        "scale": scale,
+                    }]
+                    text, _report = native_orthotic.slice_stl(
+                        sliver_meta["placed_main_stl"], density_percent=26, regions=regions
+                    )
+                    previous_text, _old_report = reference.slice_stl(
+                        sliver_meta["placed_main_stl"], density_percent=26, regions=regions
+                    )
+                    fragment = _fragment_polygon(modifier["triangles"], plane)
+                    self.assertIsNotNone(fragment)
+                    self.assertGreaterEqual(fragment.area, 0.5)
+                    self.assertLess(fragment.area, 1.0)
+                    self.assertTrue(fragment.covers(Point(*mid)))
+                    covered = _sparse_lines_in(text, fragment, plane)
+                    field = _sparse_lines_in(base_text, fragment, plane)
+                    previous_lines = _sparse_lines_in(previous_text, fragment, plane)
+                    print(
+                        f"sliver {foot_name} area={fragment.area:.3f} "
+                        f"field={field.length:.3f} now={covered.length:.3f} "
+                        f"da258489={previous_lines.length:.3f}",
+                        flush=True,
+                    )
+                    self.assertGreater(field.length, 0.2)
+                    self.assertLess(covered.symmetric_difference(field).length, 0.02)
+                    self.assertGreater(previous_lines.symmetric_difference(field).length, 0.02)
+                    part = native_orthotic.read_stl(sliver_meta["placed_main_stl"])
+                    sections = native_orthotic.sections_of(part, 0.0)
+                    modifiers = native_orthotic._modifier_layers(sections, regions, 0.0)
+                    layer = next(pair for pair in zip(sections, modifiers) if abs(pair[0]["c"] - plane) < 0.05)
+                    plan = native_orthotic._plan_layer(
+                        layer[0], bottom_shell=False, density_percent=26, modifiers=layer[1]
+                    )
+                    pieces = native_orthotic._split_density(plan["bond_region"], layer[1])
+                    base_piece = next(piece for piece, percent, _scale in pieces if percent is None)
+                    pad_piece = next(piece for piece, percent, _scale in pieces if percent is not None)
+                    # The square hangs into the wall inset. The overlap that
+                    # could have been cut out of the gyroid is the part in
+                    # the sparse interior, and that part stays in the base.
+                    inside = fragment.intersection(plan["bond_region"])
+                    self.assertGreaterEqual(inside.area, 0.5)
+                    self.assertLess(inside.area, 1.0)
+                    self.assertAlmostEqual(base_piece.intersection(inside).area, inside.area, places=3)
+                    self.assertAlmostEqual(pad_piece.intersection(inside).area, 0.0, places=3)
+                    measured = verify_sliced_regions(
+                        src, text, material="apex_core", global_density_pct=26, engine="native"
+                    )["regions"][0]
+                    print(
+                        f"sliver {foot_name} measured={measured['measured_pct']} verified={measured['verified']}",
+                        flush=True,
+                    )
+                    self.assertTrue(measured["verified"], measured["reason"])
+                    self.assertGreaterEqual(measured["measured_pct"], 16.5)
+                    self.assertLessEqual(measured["measured_pct"], 23.5)
+        finally:
+            path.unlink(missing_ok=True)
+
+    def test_global_presets_match_c3b5927_engine(self):
+        """Whole-part 20% and 26% extrusion matches the c3b5927 engine. No modifier."""
+        import importlib.util
+        import subprocess
+
+        import native_orthotic
+
+        self.assertEqual(native_orthotic.DENSITY_SCALE[20], 4.0)
+        self.assertEqual(native_orthotic.DENSITY_SCALE[26], 2.12)
+        source = subprocess.check_output(
+            ["git", "show", "c3b5927fbd:experiments/native_slicer_handoff/engine/native_orthotic.py"]
+        )
+        # The reference module resolves the repo from its own path, so it has
+        # to sit in the engine directory. It is not left there.
+        path = REPO / "experiments" / "native_slicer_handoff" / "engine" / "_native_orthotic_c3b5927.py"
+        path.write_bytes(source)
+        try:
+            spec = importlib.util.spec_from_file_location("native_orthotic_c3b5927", path)
+            old = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(old)
+            self.assertEqual(old.DENSITY_SCALE[20], 4.0)
+            from server.chains.apex_core import prepare_belt_stl
+
+            placed, _meta = prepare_belt_stl(self.SAMPLE)
+
+            def _keep_text(sections, plans, moves, text):
+                return {
+                    "checks": [],
+                    "layers": len(sections),
+                    "foot": "LEFT",
+                    "leaders": 0,
+                    "outside_segments": 0,
+                    "ok": True,
+                }
+
+            # A whole-part 20% slice of this sample is refused by the shared
+            # validator (travel_inside) on this engine and on c3b5927. The
+            # extrusion text is built before that refusal, and that text is
+            # what has to match.
+            saved = native_orthotic._validate
+            saved_old = old._validate
+            native_orthotic._validate = _keep_text
+            old._validate = _keep_text
+            try:
+                for percent in (20, 26):
+                    current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
+                    reference, _old_report = old.slice_stl(placed, density_percent=percent)
+                    self.assertEqual(_extrusion_paths(current), _extrusion_paths(reference))
+            finally:
+                native_orthotic._validate = saved
+                old._validate = saved_old
+        finally:
+            path.unlink(missing_ok=True)
 
     def test_preset_density_changes_infill_length(self):
         from shapely.geometry import LineString, Polygon
@@ -2005,6 +2471,562 @@ def _mesh_xml(object_id: int, tris) -> str:
         + "\n".join(faces)
         + "\n    </triangles>\n   </mesh>\n  </object>"
     )
+
+
+def _sparse_infill_by_z(gcode: str) -> dict:
+    """Sparse-infill centerlines keyed by the layer Z comment."""
+    z = None
+    feature = ""
+    pos = None
+    layers = {}
+    for raw in gcode.splitlines():
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        if raw.startswith(";Z:"):
+            z = round(float(raw.split(":", 1)[1]), 3)
+            continue
+        code = raw.split(";", 1)[0].strip()
+        if not code.startswith("G1"):
+            continue
+        words = {}
+        for part in code.split():
+            if len(part) > 1 and part[0] in "XYZE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    continue
+        if pos is None:
+            if "X" in words and "Y" in words:
+                pos = (words["X"], words["Y"])
+            continue
+        nxt = (words.get("X", pos[0]), words.get("Y", pos[1]))
+        if feature == "Sparse infill" and words.get("E", 0.0) > 0 and z is not None:
+            layers.setdefault(z, []).append((pos, nxt))
+        pos = nxt
+    return layers
+
+
+def _fragment_anchor(layers: dict):
+    """One gyroid point on a pad layer, just past the pad's placed-Y end.
+
+    The pad used with this anchor occupies placed Y 70–110 and belt planes
+    through about 116. The anchor has to share one of those planes or the
+    modifier section loop stops before it.
+    """
+    best = None
+    for plane, pairs in layers.items():
+        if not 80.0 <= plane <= 114.0:
+            continue
+        for start, end in pairs:
+            span = math.hypot(end[0] - start[0], end[1] - start[1])
+            if span < 0.45:
+                continue
+            mid = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0)
+            placed_y = plane - mid[1] / math.sqrt(2.0)
+            if 69.0 <= placed_y <= 111.0:
+                continue
+            key = (plane, round(mid[0], 3), round(mid[1], 3))
+            if best is None or key < best[0]:
+                best = (key, plane, mid, placed_y)
+    if best is None:
+        raise AssertionError("no gyroid point outside the pad on a shared belt plane")
+    return best[1], best[2], best[3]
+
+
+def _fragment_raw_box(length, shift, plane, mid, placed_y, side):
+    """Raw box whose placed section is a ``side`` square on ``mid``.
+
+    This mesh's toe-first placement sends raw X to ``length - placed Y`` and
+    raw Y to ``shift - placed X``. The square's area is ``side * side``.
+    """
+    half = side / 2.0
+    dy = side / math.sqrt(2.0)
+    y0, y1 = placed_y - dy / 2.0, placed_y + dy / 2.0
+    z0, z1 = (plane - y1) - 0.15, (plane - y0) + 0.15
+    x0, x1 = mid[0] - half, mid[0] + half
+    return (length - y1, shift - x1, z0, length - y0, shift - x0, z1)
+
+
+def _fragment_polygon(modifier_tris, plane):
+    """The modifier component on ``plane`` whose placed Y span is the fragment."""
+    import numpy as np
+
+    import native_orthotic
+
+    shells = native_orthotic._shells(np.asarray(modifier_tris, dtype=float))
+    for shell in shells:
+        points = shell.reshape(-1, 3)
+        if float(points[:, 1].max() - points[:, 1].min()) > 20.0:
+            continue
+        for section in native_orthotic.sections_of(shell, 0.0):
+            if abs(section["c"] - plane) > 0.05:
+                continue
+            if section["polys"]:
+                return max(section["polys"], key=lambda poly: poly.area)
+    return None
+
+
+def _sparse_lines_in(gcode: str, poly, plane):
+    """Sparse infill of one layer clipped to ``poly``."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+
+    pairs = _sparse_infill_by_z(gcode).get(round(plane, 3), [])
+    if not pairs:
+        return LineString()
+    return unary_union([LineString(pair) for pair in pairs]).intersection(poly)
+
+
+def _extrusion_paths(gcode: str) -> list[str]:
+    """Motion and extrusion lines. Comments and blank lines are not the path."""
+    kept = []
+    for raw in gcode.splitlines():
+        line = raw.split(";", 1)[0].strip()
+        if not line:
+            continue
+        head = line.split()[0]
+        if head in ("G0", "G1", "G2", "G3", "G90", "G91", "M82", "M83"):
+            kept.append(line)
+    return kept
+
+
+def _seam_gap(gcode: str, part_tris, mod_tris) -> dict:
+    """Distance from the shared pad cut to each gyroid field.
+
+    ``reach_*`` is the closest a field comes to that cut. ``max_gap_mm`` is
+    the largest sum of the two distances along the cut.
+    """
+    import numpy as np
+    import shapely
+
+    from server.region_infill import (
+        SPARSE_INSET_MM,
+        _bottom_shell_zs,
+        _layer_heights,
+        _polygonal,
+        _segments_on,
+        _sparse_interior,
+        parse_sparse_segments,
+        section_machine_polygon,
+    )
+
+    segments = parse_sparse_segments(gcode, 0.0)
+    shells = _bottom_shell_zs(gcode)
+    reach_in = None
+    reach_out = None
+    max_gap = 0.0
+    samples = 0
+    for height in _layer_heights(gcode, segments):
+        if height in shells:
+            continue
+        sparse = _sparse_interior(section_machine_polygon(part_tris, height, 0.0), SPARSE_INSET_MM)
+        mod = section_machine_polygon(mod_tris, height, 0.0)
+        if sparse.is_empty or mod.is_empty:
+            continue
+        inside = _polygonal(sparse.intersection(mod))
+        outside = _polygonal(sparse.difference(mod))
+        if inside.is_empty or outside.is_empty or inside.area < 1.0 or outside.area < 1.0:
+            continue
+        shared = inside.boundary.intersection(outside.boundary.buffer(0.08))
+        if shared.is_empty or shared.length < 1.0:
+            continue
+        coords = []
+        for seg in _segments_on(segments, height):
+            coords.append([(float(seg["gx0"]), float(seg["gy0"])), (float(seg["gx1"]), float(seg["gy1"]))])
+        if not coords:
+            continue
+        lines = shapely.linestrings(np.asarray(coords, dtype=np.float64))
+        inside_lines = shapely.union_all(shapely.intersection(lines, inside))
+        outside_lines = shapely.union_all(shapely.intersection(lines, outside))
+        if inside_lines is None or outside_lines is None or inside_lines.is_empty or outside_lines.is_empty:
+            continue
+        for distance in np.arange(0.0, float(shared.length), 2.0):
+            point = shared.interpolate(float(distance))
+            near_in = float(shapely.distance(point, inside_lines))
+            near_out = float(shapely.distance(point, outside_lines))
+            reach_in = near_in if reach_in is None else min(reach_in, near_in)
+            reach_out = near_out if reach_out is None else min(reach_out, near_out)
+            max_gap = max(max_gap, near_in + near_out)
+            samples += 1
+    return {
+        "max_gap_mm": max_gap,
+        "reach_in_mm": 1e9 if reach_in is None else reach_in,
+        "reach_out_mm": 1e9 if reach_out is None else reach_out,
+        "samples": samples,
+    }
+
+
+def _curved_forefoot_tris(length: float = 239.0, crown: float = 0.25):
+    """Public stand-in for a belt insole with a thin, tapering forefoot.
+
+    About 239 mm long. The toe is a few millimetres thick and the crown is
+    lower at the edges than on the centre line. A flange on one side makes
+    the arch distinct enough for the handedness check. There is no engraved
+    name and no leader block.
+    """
+    nx, ny = 36, 8
+    columns = []
+    for i in range(nx + 1):
+        raw_x = length * i / nx
+        placed_y = length - raw_x
+        if placed_y < 55:
+            base = 22 + 12 * placed_y / 55
+        elif placed_y < 140:
+            base = 34 + 8 * (placed_y - 55) / 85
+        else:
+            base = 42 - 8 * (placed_y - 140) / 99
+        neg, pos = base * 0.8, base * 1.15
+        if placed_y < 40:
+            thickness = 2.2 + 1.6 * placed_y / 40
+        elif placed_y < 90:
+            thickness = 3.8 + 7.0 * (placed_y - 40) / 50
+        elif placed_y < 160:
+            thickness = 10.8 + 5 * (placed_y - 90) / 70
+        else:
+            thickness = 15.8 + 3 * (placed_y - 160) / 79
+        row = []
+        for j in range(ny + 1):
+            side = -1 + 2 * j / ny
+            y = side * (neg if side < 0 else pos)
+            zt = max(1.7, thickness * (1 - crown * side * side))
+            if 80 < placed_y < 175 and side > 0.4:
+                zt += 14 * ((side - 0.4) / 0.6) * math.sin(math.pi * (placed_y - 80) / 95)
+            row.append((raw_x, y, zt))
+        columns.append(row)
+    tris = []
+
+    def quad(a, b, c, d):
+        tris.append((a, b, c))
+        tris.append((a, c, d))
+
+    for i in range(nx):
+        for j in range(ny):
+            b00 = (columns[i][j][0], columns[i][j][1], 0.0)
+            b10 = (columns[i + 1][j][0], columns[i + 1][j][1], 0.0)
+            b11 = (columns[i + 1][j + 1][0], columns[i + 1][j + 1][1], 0.0)
+            b01 = (columns[i][j + 1][0], columns[i][j + 1][1], 0.0)
+            quad(b00, b01, b11, b10)
+            quad(columns[i][j], columns[i + 1][j], columns[i + 1][j + 1], columns[i][j + 1])
+        sole0 = (columns[i][0][0], columns[i][0][1], 0.0)
+        sole1 = (columns[i + 1][0][0], columns[i + 1][0][1], 0.0)
+        quad(sole0, sole1, columns[i + 1][0], columns[i][0])
+        top0 = (columns[i][ny][0], columns[i][ny][1], 0.0)
+        top1 = (columns[i + 1][ny][0], columns[i + 1][ny][1], 0.0)
+        quad(top0, columns[i][ny], columns[i + 1][ny], top1)
+    for j in range(ny):
+        heel0 = (columns[nx][j][0], columns[nx][j][1], 0.0)
+        heel1 = (columns[nx][j + 1][0], columns[nx][j + 1][1], 0.0)
+        quad(heel0, columns[nx][j], columns[nx][j + 1], heel1)
+        toe0 = (columns[0][j][0], columns[0][j][1], 0.0)
+        toe1 = (columns[0][j + 1][0], columns[0][j + 1][1], 0.0)
+        quad(toe0, toe1, columns[0][j + 1], columns[0][j])
+    return tris
+
+
+def _forefoot_pad_box(y0, y1, x0, x1, z0=2.39, z1=6.80, length=239.0):
+    """Raw-frame box for a pad whose placed Y is ``y0``–``y1`` and placed X is near ``x0``–``x1``.
+
+    Placement reverses raw X into placed Y and centers raw Y at machine X 140.
+    An asymmetric mesh does not land on exactly those X limits.
+    """
+    return (length - y1, x0 - 140.0, z0, length - y0, x1 - 140.0, z1)
+
+
+def _mirror_y(tris):
+    mirrored = []
+    for tri in tris:
+        verts = [(float(vert[0]), -float(vert[1]), float(vert[2])) for vert in tri]
+        mirrored.append(tuple(reversed(verts)))
+    return mirrored
+
+
+def _write_soft_pad_3mf(path: Path, main_tris, box, density: str = "20%", extra_boxes=()) -> None:
+    """OrthoCAD inline pack: shell object 2, modifier object 3, part id 3 at ``density``.
+
+    ``extra_boxes`` are more closed boxes in the same modifier part. A second
+    box that does not touch the first is a disconnected fragment.
+    """
+    import zipfile
+
+    modifier = list(_box_tris(*box))
+    for extra in extra_boxes:
+        modifier.extend(_box_tris(*extra))
+    root = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xml:lang="en-US" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+        ' <metadata name="Application">OrthoCAD</metadata>\n'
+        " <resources>\n"
+        f"{_mesh_xml(2, main_tris)}\n"
+        f"{_mesh_xml(3, modifier)}\n"
+        '  <object id="1" type="model">\n'
+        "   <components>\n"
+        '    <component objectid="2" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n'
+        '    <component objectid="3" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n'
+        "   </components>\n"
+        "  </object>\n"
+        " </resources>\n"
+        ' <build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0" printable="1"/></build>\n'
+        "</model>\n"
+    )
+    settings = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<config>\n"
+        ' <object id="1">\n'
+        '  <part id="2" subtype="normal_part"><metadata key="name" value="shell"/></part>\n'
+        '  <part id="3" subtype="modifier_part">\n'
+        '   <metadata key="name" value="met_pad"/>\n'
+        f'   <metadata key="sparse_infill_density" value="{density}"/>\n'
+        '   <metadata key="sparse_infill_pattern" value="gyroid"/>\n'
+        "  </part>\n"
+        " </object>\n"
+        "</config>\n"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+        ' <Relationship Target="/3D/3dmodel.model" Id="rel-model" '
+        'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n'
+        "</Relationships>\n"
+    )
+    types = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+        ' <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n'
+        "</Types>\n"
+    )
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        zout.writestr("[Content_Types].xml", types)
+        zout.writestr("_rels/.rels", rels)
+        zout.writestr("3D/3dmodel.model", root)
+        zout.writestr("Metadata/model_settings.config", settings)
+
+
+def _wall_xy(gcode: str):
+    feature = ""
+    points = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if feature not in ("Outer wall", "Inner wall") or not head.startswith("G1"):
+            continue
+        words = {}
+        for part in head.split()[1:]:
+            if len(part) > 1 and part[0] in "XYE":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    pass
+        if words.get("E", 0.0) <= 1e-6 or ("X" not in words and "Y" not in words):
+            continue
+        points.append((words.get("X"), words.get("Y")))
+    return points
+
+
+def _outside_sparse_diff(modified: str, base: str, box: dict, margin: float = 1.2):
+    """Sparse segments whose both ends sit outside the modifier, as rounded XY."""
+    import math
+
+    sqrt2 = math.sqrt(2.0)
+
+    def collect(gcode: str):
+        feature = ""
+        x = y = z = None
+        found = []
+        for raw in gcode.splitlines():
+            if raw.startswith(";TYPE:"):
+                feature = raw.split(":", 1)[1].strip()
+                continue
+            head = raw.split(";", 1)[0].strip()
+            if not head.startswith("G0") and not head.startswith("G1"):
+                continue
+            words = {}
+            for part in head.split()[1:]:
+                if len(part) > 1 and part[0] in "XYZE":
+                    try:
+                        words[part[0]] = float(part[1:])
+                    except ValueError:
+                        pass
+            px, py = x, y
+            if "X" in words:
+                x = words["X"]
+            if "Y" in words:
+                y = words["Y"]
+            if "Z" in words and "X" not in words and "Y" not in words:
+                z = words["Z"]
+                continue
+            if "Z" in words:
+                z = words["Z"]
+            if feature != "Sparse infill" or words.get("E", 0.0) <= 1e-6 or None in (px, py, x, y, z):
+                continue
+
+            def model(mx, my, belt=z):
+                mz = my / sqrt2
+                return mx, belt - mz, mz
+
+            a = model(px, py)
+            b = model(x, y)
+
+            def inside(point):
+                return (
+                    box["xmin"] - margin <= point[0] <= box["xmax"] + margin
+                    and box["ymin"] - margin <= point[1] <= box["ymax"] + margin
+                    and box["zmin"] - margin <= point[2] <= box["zmax"] + margin
+                )
+
+            if inside(a) or inside(b):
+                continue
+            found.append((round(px, 3), round(py, 3), round(x, 3), round(y, 3)))
+        return found
+
+    mod_set = set(collect(modified))
+    base_set = set(collect(base))
+    return sorted(mod_set - base_set), sorted(base_set - mod_set)
+
+
+def _seg_len(seg) -> float:
+    import math
+
+    return math.hypot(seg[2] - seg[0], seg[3] - seg[1])
+
+
+def _drop_region_sparse(gcode: str, box: dict, *, even_layers: bool = False) -> str:
+    """Remove sparse extrusions whose midpoint lies in the placed modifier.
+
+    Native coordinates: gantry Y is model Z times √2. ``even_layers`` drops
+    only the even ``;Z:`` layers, so part of the pad is missing.
+    """
+    import math
+
+    sqrt2 = math.sqrt(2.0)
+    kept = []
+    feature = ""
+    layer = -1
+    x = y = z = None
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            layer += 1
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            kept.append(raw)
+            continue
+        head = raw.split(";", 1)[0].strip()
+        drop = False
+        if feature == "Sparse infill" and head.startswith(("G0", "G1")):
+            words = {}
+            for part in head.split()[1:]:
+                if len(part) > 1 and part[0] in "XYZE":
+                    try:
+                        words[part[0]] = float(part[1:])
+                    except ValueError:
+                        pass
+            px, py = x, y
+            if "X" in words:
+                x = words["X"]
+            if "Y" in words:
+                y = words["Y"]
+            if "Z" in words:
+                z = words["Z"]
+            extruded = words.get("E", 0.0) > 1e-6
+            on_layer = (not even_layers) or (layer % 2 == 0)
+            if extruded and on_layer and None not in (px, py, x, y, z):
+                mx = (px + x) / 2.0
+                my_machine = (py + y) / 2.0
+                mz = my_machine / sqrt2
+                model_y = z - mz
+                if (
+                    box["xmin"] <= mx <= box["xmax"]
+                    and box["ymin"] <= model_y <= box["ymax"]
+                    and box["zmin"] <= mz <= box["zmax"]
+                ):
+                    drop = True
+            if drop:
+                moved = " ".join(part for part in head.split() if not part.startswith("E"))
+                comment = raw.split(";", 1)[1] if ";" in raw else ""
+                kept.append(moved if not comment else f"{moved} ;{comment}")
+                continue
+        else:
+            if head.startswith(("G0", "G1")):
+                words = {}
+                for part in head.split()[1:]:
+                    if len(part) > 1 and part[0] in "XYZ":
+                        try:
+                            words[part[0]] = float(part[1:])
+                        except ValueError:
+                            pass
+                if "X" in words:
+                    x = words["X"]
+                if "Y" in words:
+                    y = words["Y"]
+                if "Z" in words:
+                    z = words["Z"]
+        kept.append(raw)
+    return "\n".join(kept) + "\n"
+
+
+def _reject_gcode(client, src: Path, gcode_text: str) -> int:
+    """POST the 3MF with the slicer replaced by ``gcode_text``. Native offset is 0."""
+    from unittest.mock import patch
+
+    def fake(dest, profile, work_dir=None, **kwargs):
+        work = Path(work_dir)
+        work.mkdir(parents=True, exist_ok=True)
+        out = work / "slice.gcode"
+        out.write_text(gcode_text)
+        return out, {
+            "native": "1",
+            "elapsed_s": 0.01,
+            "chain": "apex_core",
+            "belt_y_mach_offset_mm": 0,
+        }
+
+    with patch("server.app.slice_stl", fake):
+        response = client.post(
+            "/v1/slice",
+            data={"profile_id": "apex-v2-insole-medium", "material": "apex_core"},
+            files={"model": ("model.3mf", src.read_bytes(), "model/3mf")},
+        )
+    if response.status_code != 422:
+        print(response.status_code, response.text[:500], flush=True)
+    else:
+        detail = response.json().get("detail", "")
+        if "Refusing to return G-code" not in detail:
+            print(detail[:500], flush=True)
+            return 200
+    return response.status_code
+
+
+def _header_through_start(gcode: str) -> str:
+    lines = []
+    for line in gcode.splitlines():
+        if line.startswith("; layer height"):
+            line = line.replace(" regions 20%.", "")
+        lines.append(line)
+        if line.startswith("G1 X"):
+            break
+    return "\n".join(lines)
+
+
+def _end_block(gcode: str) -> str:
+    lines = gcode.splitlines()
+    start = max(index for index, line in enumerate(lines) if line == "M106 S0")
+    kept = []
+    for line in lines[start:]:
+        if line.startswith("; filament used"):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def _first_extrude_feed(gcode: str) -> str:
+    for line in gcode.splitlines():
+        head = line.split(";", 1)[0].strip()
+        if head.startswith("G1") and " E" in head and " F" in head:
+            return head.split("F", 1)[1].split()[0]
+    return ""
 
 
 def _write_insole_regions_3mf(path: Path, main_tris, heel, fore) -> None:

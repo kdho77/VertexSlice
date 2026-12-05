@@ -195,6 +195,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
             from server.region_infill import format_region_failure, verify_sliced_regions
 
             global_pct = float(str(overrides["sparse_infill_density"]).rstrip("%"))
+            engine = "native" if str(stats.get("native") or "") == "1" else "orca"
             region_report = verify_sliced_regions(
                 dest,
                 gcode_text,
@@ -203,6 +204,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                 print_direction=str(overrides.get("print_direction") or DEFAULT_PRINT_DIRECTION),
                 belt_insole_place=prepared.belt_insole_place,
                 y_offset_fallback=stats.get("belt_y_mach_offset_mm"),
+                engine=engine,
             )
             if region_report["prepared"] and region_report["verified"] < region_report["prepared"]:
                 raise HTTPException(

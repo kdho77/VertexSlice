@@ -104,6 +104,7 @@ def run_apex_core(
                     "chain": CHAIN_APEX_CORE,
                     "elapsed_s": round(elapsed, 3),
                     "native": "1",
+                    "belt_y_mach_offset_mm": 0,
                     "native_validation": "pass",
                     "native_layers": native_report.get("layers"),
                     "native_foot": native_report.get("foot"),
@@ -212,6 +213,22 @@ def native_time_limit_s() -> float:
     return limit
 
 
+# Period for a 20% pad inside a 26% part. Whole-part 20% stays
+# DENSITY_SCALE[20] (4.0) and is not this number. Calibrated on a flat slab
+# and a curved forefoot, both feet, a pad in the solid and a pad that also
+# covers wall and air. Scale 4.0 on those pads measures about 14%.
+REGIONAL_SOFT_PAD_SCALE = 3.0
+REGIONAL_SOFT_PAD_PERCENT = 20
+REGIONAL_SOFT_PAD_GLOBAL = 26
+
+
+def regional_infill_scale(global_percent: int, region_percent: int) -> float | None:
+    """Scale override for a soft pad. None keeps the global preset table."""
+    if int(region_percent) == REGIONAL_SOFT_PAD_PERCENT and int(global_percent) == REGIONAL_SOFT_PAD_GLOBAL:
+        return REGIONAL_SOFT_PAD_SCALE
+    return None
+
+
 def _slice_native(prepped: Path, prep_meta: dict, process_overrides: dict | None):
     engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
     if str(engine) not in sys.path:
@@ -219,7 +236,7 @@ def _slice_native(prepped: Path, prep_meta: dict, process_overrides: dict | None
     from native_orthotic import slice_stl
 
     percent = _native_percent(process_overrides)
-    regions = _native_regions(prep_meta)
+    regions = _native_regions(prep_meta, percent)
     # STL placement is already centered. A 3MF uses the placed main solid.
     mesh = prep_meta.get("placed_main_stl") or prepped
     return slice_stl(mesh, x_offset=0.0, density_percent=percent, regions=regions)
@@ -254,7 +271,7 @@ def _native_percent(process_overrides: dict | None) -> int:
     return percent
 
 
-def _native_regions(prep_meta: dict) -> list[dict]:
+def _native_regions(prep_meta: dict, global_percent: int = 26) -> list[dict]:
     from native_orthotic import NativeUnsupported
 
     subtypes = set(prep_meta.get("volume_subtypes") or [])
@@ -271,13 +288,15 @@ def _native_regions(prep_meta: dict) -> list[dict]:
         density = mod.get("density")
         if density is None:
             raise NativeUnsupported(f"hardness region {mod.get('id')} has no density")
-        regions.append(
-            {
-                "triangles": mod["triangles"],
-                "percent": int(density),
-                "pattern": "gyroid",
-            }
-        )
+        entry = {
+            "triangles": mod["triangles"],
+            "percent": int(density),
+            "pattern": "gyroid",
+        }
+        scale = regional_infill_scale(global_percent, int(density))
+        if scale is not None:
+            entry["scale"] = scale
+        regions.append(entry)
     declared = prep_meta.get("regions_applied")
     if declared and len(regions) != int(declared):
         raise NativeUnsupported(

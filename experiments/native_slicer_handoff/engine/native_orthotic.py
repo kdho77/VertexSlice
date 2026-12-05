@@ -59,16 +59,19 @@ PROD_FIRST = 10.0
 BOTTOM_SHELL_LAYERS = 3
 TOP_SHELL_LAYERS = 0
 # Period scale for the approved 26% gyroid. Not retuned: the reference print
-# uses this spacing. Other presets are the scale whose volumetric fraction on
-# the same filled rectangle is (percent/26) times the 26% fraction.
+# uses this spacing. Whole-part 20% stays 4.0, the same preset as c3b5927.
+# A 20% pad inside a 26% part does not use this entry. That regional scale
+# is passed on the modifier and applied only there. The other presets stay
+# the rectangle scales.
 GYROID_DENSITY_SCALE = 2.12
 DENSITY_SCALE = {
     14: 3.664,
-    20: 3.144,
+    20: 4.0,
     26: GYROID_DENSITY_SCALE,
     32: 2.018,
     38: 1.523,
 }
+_GYROID_STEP = 0.45
 MIN_AREA = 0.5
 # An open chain longer than this is missing wall, not a coincident vertex.
 OPEN_CHAIN_MAX_MM = 1.0
@@ -93,6 +96,14 @@ def scale_for_percent(percent: int) -> float:
         allowed = ", ".join(f"{item}%" for item in sorted(DENSITY_SCALE))
         raise NativeUnsupported(f"unsupported density {percent}% (native presets are {allowed})")
     return DENSITY_SCALE[int(percent)]
+
+
+def _piece_scale(percent: int, scale) -> float:
+    """Global preset scale, unless the modifier carries its own period."""
+    preset = scale_for_percent(int(percent))
+    if scale is None:
+        return preset
+    return float(scale)
 
 
 def _segments(tris: np.ndarray, c: float, eps: float = 1e-7):
@@ -638,18 +649,36 @@ def _components(geom):
     return []
 
 
-def _gyroid_in(region, machine_z, scale):
+def _aligned_bounds(bounds, origin, step: float):
+    """Expand ``bounds`` onto the grid that starts at ``origin``.
+
+    The gyroid field is absolute in part coordinates. Snapping the sample
+    window onto the outside field's grid keeps the pad on that same phase.
+    """
+    minx, miny, maxx, maxy = (float(value) for value in bounds)
+    ox, oy = origin
+    minx = ox + math.floor((minx - ox) / step) * step
+    miny = oy + math.floor((miny - oy) / step) * step
+    maxx = ox + math.ceil((maxx - ox) / step) * step
+    maxy = oy + math.ceil((maxy - oy) / step) * step
+    return minx, miny, maxx, maxy
+
+
+def _gyroid_in(region, machine_z, scale, grid_origin=None):
     if region is None or region.is_empty or region.area < 1.0:
         return []
     kept = []
     for piece in _components(region) or _rings(region):
-        minx, miny, maxx, maxy = piece.bounds
+        bounds = piece.bounds
+        if grid_origin is not None:
+            bounds = _aligned_bounds(bounds, grid_origin, _GYROID_STEP)
+        minx, miny, maxx, maxy = bounds
         if maxx - minx <= 0.4 or maxy - miny <= 0.3:
             continue
         raw = gyroid_chains(
             (minx, miny, maxx, maxy),
             machine_z,
-            step=0.45,
+            step=_GYROID_STEP,
             k=GYROID_K / scale,
             anchor_rectangle=False,
         )
@@ -657,22 +686,69 @@ def _gyroid_in(region, machine_z, scale):
     return kept
 
 
+def _order_chains(chains, start):
+    """Greedy order, flipping a chain so each hop starts at the nearer end.
+
+    A fixed left-to-right sweep leaves one long diagonal from the surrounding
+    gyroid into the pad, and that diagonal clips a notch in the outline.
+    """
+    pending = [pts for pts in chains if len(pts) >= 2]
+    ordered = []
+    cursor = start
+    while pending:
+        best_i = 0
+        best_d = None
+        best_flip = False
+        for index, pts in enumerate(pending):
+            d_start = 0.0 if cursor is None else (cursor[0] - pts[0][0]) ** 2 + (cursor[1] - pts[0][1]) ** 2
+            d_end = 0.0 if cursor is None else (cursor[0] - pts[-1][0]) ** 2 + (cursor[1] - pts[-1][1]) ** 2
+            if best_d is None or d_start < best_d:
+                best_d, best_i, best_flip = d_start, index, False
+            if d_end < best_d:
+                best_d, best_i, best_flip = d_end, index, True
+        chosen = pending.pop(best_i)
+        if best_flip:
+            chosen = list(reversed(chosen))
+        ordered.append(chosen)
+        cursor = chosen[-1]
+    return ordered
+
+
 def _split_density(region, modifiers):
-    """Cut the infill region into (geometry, percent) pieces. Modifiers must not overlap."""
+    """Cut the infill region into (geometry, percent, scale) pieces. Modifiers must not overlap.
+
+    Each disconnected overlap is judged on its own area. ``_gyroid_in`` does
+    not fill a region below 1.0 mm², so a fragment in [0.5, 1.0) mm² used to
+    be cut out of the base and then skipped. That fragment stays in the base
+    field. Only a component at or above 1.0 mm² is removed from the base.
+    An overlap with no such fragment is cut exactly as before.
+    """
     if not modifiers:
-        return [(region, None)]
+        return [(region, None, None)]
     pieces = []
     remaining = region
-    for poly, percent in modifiers:
+    for poly, percent, scale in modifiers:
         if poly is None or poly.is_empty or remaining.is_empty:
             continue
         overlap = remaining.intersection(poly)
         if overlap.is_empty or overlap.area < 0.5:
             continue
-        pieces.append((overlap, percent))
-        remaining = remaining.difference(poly)
+        # ``_poly_parts`` already drops specks under 0.5 mm². What remains
+        # below 1.0 mm² is a fragment gyroid will not fill.
+        parts = _poly_parts(overlap)
+        undersized = [part for part in parts if part.area < 1.0]
+        if not undersized:
+            pieces.append((overlap, percent, scale))
+            remaining = remaining.difference(poly)
+            continue
+        accepted = [part for part in parts if part.area >= 1.0]
+        if not accepted:
+            continue
+        kept = accepted[0] if len(accepted) == 1 else unary_union(accepted)
+        pieces.append((kept, percent, scale))
+        remaining = remaining.difference(kept)
     if not remaining.is_empty and remaining.area >= 0.5:
-        pieces.append((remaining, None))
+        pieces.append((remaining, None, None))
     return pieces
 
 
@@ -791,9 +867,35 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
             if bottom_shell:
                 infill = _concentric(region, wall_w)
             else:
-                for piece, percent in _split_density(region, modifiers or []):
-                    use = density_percent if percent is None else percent
-                    infill.extend(_gyroid_in(piece, section["c"], scale_for_percent(use)))
+                # The global field is built on the whole interior, then clipped.
+                # A modifier is the same gyroid family on that same grid, at the
+                # region's period, clipped to the pad. A pad-sized grid would
+                # shift the sample phase and move the lines outside the pad.
+                pieces = _split_density(region, modifiers or [])
+                base_scale = scale_for_percent(density_percent)
+                if any(percent is not None for _piece, percent, _scale in pieces):
+                    full = _gyroid_in(region, section["c"], base_scale)
+                    outside = [piece for piece, percent, _scale in pieces if percent is None]
+                    if outside:
+                        kept = _clip_chains(full, unary_union(outside))
+                        infill.extend(kept)
+                    origin = (float(region.bounds[0]), float(region.bounds[1]))
+                    cursor = infill[-1][-1] if infill and infill[-1] else None
+                    for piece, percent, scale in pieces:
+                        if percent is None or piece is None or piece.is_empty or piece.area < 0.5:
+                            continue
+                        pad = _gyroid_in(
+                            piece,
+                            section["c"],
+                            _piece_scale(percent, scale),
+                            grid_origin=origin,
+                        )
+                        pad = _order_chains(pad, cursor)
+                        infill.extend(pad)
+                        if pad:
+                            cursor = pad[-1][-1]
+                else:
+                    infill.extend(_gyroid_in(region, section["c"], base_scale))
                 sparse = bool(infill)
     return {
         "walls": walls,
@@ -1946,6 +2048,8 @@ def _modifier_layers(sections, regions, x_offset: float):
             raise NativeUnsupported(f"unsupported region pattern {pattern}")
         percent = int(region["percent"])
         scale_for_percent(percent)
+        override = region.get("scale")
+        scale = None if override is None else float(override)
         tris = np.asarray(region["triangles"], dtype=np.float64)
         if tris.ndim != 3 or tris.shape[1:] != (3, 3) or len(tris) == 0:
             raise NativeUnsupported("hardness region has no mesh")
@@ -1953,11 +2057,11 @@ def _modifier_layers(sections, regions, x_offset: float):
             mod_sections = sections_of(tris, x_offset)
         except ValueError as exc:
             raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc
-        prepared.append((mod_sections, percent))
+        prepared.append((mod_sections, percent, scale))
     by_c = []
     for section in sections:
         mods = []
-        for mod_sections, percent in prepared:
+        for mod_sections, percent, scale in prepared:
             match = next((item for item in mod_sections if abs(item["c"] - section["c"]) < 1e-6), None)
             if match is None:
                 continue
@@ -1966,9 +2070,9 @@ def _modifier_layers(sections, regions, x_offset: float):
                     f"hardness region is non-manifold ({match['open_mm']:.1f} mm open at Z {section['c']:.3f})"
                 )
             shape = unary_union(match["polys"])
-            mods.append((shape, percent))
-        for i, (poly_a, pct_a) in enumerate(mods):
-            for poly_b, pct_b in mods[i + 1 :]:
+            mods.append((shape, percent, scale))
+        for i, (poly_a, pct_a, _scale_a) in enumerate(mods):
+            for poly_b, pct_b, _scale_b in mods[i + 1 :]:
                 if pct_a == pct_b:
                     continue
                 shared = poly_a.intersection(poly_b)
