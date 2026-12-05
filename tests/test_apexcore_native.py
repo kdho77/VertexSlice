@@ -529,24 +529,189 @@ class NativeFallbackTest(unittest.TestCase):
 
 
 class RegionalScaleTest(unittest.TestCase):
-    """Regional period comes from the base spacing. 26% / 20% stays 3.0."""
+    """Harder regions keep a period from the base. Softer regions do not."""
 
     def test_preset_pairs(self):
         import native_orthotic
         from server.chains.apex_core import regional_infill_scale
 
         presets = (14, 20, 26, 32, 38)
+        examples = {
+            (26, 20): 0.7692,
+            (32, 20): 0.6250,
+            (26, 14): 0.5385,
+            (32, 26): 0.8125,
+            (38, 20): 0.5263,
+        }
         for base in presets:
             for element in presets:
                 scale = regional_infill_scale(base, element)
-                if base == element:
+                mult = native_orthotic.flow_multiplier(base, element)
+                if element < base:
                     self.assertIsNone(scale)
+                    self.assertAlmostEqual(mult, element / float(base), places=6)
                     continue
-                if base == 26 and element == 20:
-                    self.assertEqual(scale, 3.0)
+                self.assertIsNone(mult)
+                if element == base:
+                    self.assertIsNone(scale)
                     continue
                 expect = native_orthotic.scale_for_percent(base) * (base / float(element))
                 self.assertAlmostEqual(scale, expect, places=6)
+        for pair, shown in examples.items():
+            self.assertAlmostEqual(native_orthotic.flow_multiplier(*pair), shown, places=4)
+            self.assertIsNone(regional_infill_scale(*pair))
+
+
+class SoftFlowTest(unittest.TestCase):
+    """Softer than the base keeps the gyroid centerlines and scales E."""
+
+    def _section(self):
+        from shapely.geometry import Polygon
+
+        poly = Polygon([(110, 5), (190, 5), (190, 45), (110, 45)])
+        return {"c": 12.0, "polys": [poly]}, poly
+
+    def test_rectangle_splits_scales_and_bonds(self):
+        from shapely.geometry import LineString, Point, box
+
+        import native_orthotic
+        from extrusion import extrusion_length
+
+        section, _poly = self._section()
+        # Stripe through both walls so the existing bond band is inside the pad.
+        pad = box(140, 0, 165, 50)
+        base = native_orthotic._plan_layer(section, bottom_shell=False, density_percent=26)
+        soft = native_orthotic._plan_layer(
+            section, bottom_shell=False, density_percent=26, modifiers=[(pad, 20, None)]
+        )
+        same = native_orthotic._plan_layer(
+            section, bottom_shell=False, density_percent=26, modifiers=[(pad, 26, None)]
+        )
+        self.assertEqual(same["infill"], base["infill"])
+        mult = 20 / 26
+        bond = native_orthotic._bond_ring(soft["bond_region"])
+        base_lines = [LineString(chain) for chain in base["infill"]]
+        soft_lines = [LineString(chain) for chain in soft["infill"]]
+        from shapely.ops import unary_union
+
+        base_field = unary_union(base_lines)
+        soft_field = unary_union(soft_lines)
+        self.assertLess(soft_field.difference(base_field.buffer(0.002)).length, 0.05)
+        self.assertLess(base_field.difference(soft_field.buffer(0.002)).length, 0.05)
+        self.assertLess(abs(soft_field.length - base_field.length), 0.05)
+        interior_e = 0.0
+        interior_full = 0.0
+        bond_e = 0.0
+        bond_full = 0.0
+        boundary_hits = 0
+        split_chains = 0
+        for chain in soft["infill"]:
+            flow = getattr(chain, "flow", None)
+            width = soft["gyroid_w"]
+            self.assertLessEqual(width, 1.0 + 1e-9)
+            if flow and min(flow) < 0.9 and max(flow) > 0.95:
+                split_chains += 1
+            for index in range(len(chain) - 1):
+                start, end = chain[index], chain[index + 1]
+                segment = LineString([start, end])
+                if segment.length < 1e-6:
+                    continue
+                applied = 1.0 if flow is None else float(flow[index])
+                self.assertLessEqual(applied, 1.0 + 1e-9)
+                full = extrusion_length(width, segment.length)
+                mid = segment.interpolate(0.5, normalized=True)
+                mid_pt = Point(mid.x, mid.y)
+                if pad.covers(mid_pt) and bond.covers(mid_pt):
+                    self.assertAlmostEqual(applied, 1.0, places=6)
+                    bond_e += full * applied
+                    bond_full += full
+                elif pad.buffer(-0.4).covers(mid_pt):
+                    self.assertAlmostEqual(applied, mult, places=6)
+                    interior_e += full * applied
+                    interior_full += full
+            if flow:
+                for point in chain:
+                    if pad.boundary.distance(Point(point)) <= 0.002:
+                        boundary_hits += 1
+        self.assertGreater(interior_full, 1.0)
+        self.assertAlmostEqual(interior_e / interior_full, mult, places=4)
+        self.assertGreater(bond_full, 0.2, "the pad reaches the wall bond on this rectangle")
+        self.assertAlmostEqual(bond_e / bond_full, 1.0, places=6)
+        self.assertGreater(split_chains, 0)
+        self.assertGreater(boundary_hits, 0)
+        base_moves = native_orthotic._emit_paths(section, base)
+        soft_moves = native_orthotic._emit_paths(section, soft)
+        def travels(moves):
+            return [pts for kind, pts, _w, _s, _tag in moves if kind == "travel"]
+        self.assertEqual(travels(soft_moves), travels(base_moves))
+        harder_scale = native_orthotic.scale_for_percent(26) * (26 / 38)
+        hard = native_orthotic._plan_layer(
+            section, bottom_shell=False, density_percent=26, modifiers=[(pad, 38, harder_scale)]
+        )
+        hard_inside = unary_union([LineString(chain) for chain in hard["infill"]]).intersection(pad).length
+        base_inside = base_field.intersection(pad).length
+        self.assertGreater(hard_inside, base_inside * 1.05)
+        for chain in hard["infill"]:
+            self.assertIsNone(getattr(chain, "flow", None))
+        self.assertLessEqual(hard["gyroid_w"], 1.0 + 1e-9)
+
+    def test_sample_soft_pad_centerlines_and_outside_bytes(self):
+        """26% base, 20% pad: centerlines match, outside extrusion text matches, only E changes inside."""
+        import native_orthotic
+        from meshio import read_stl
+
+        from server.region_infill import verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+
+        tris = [tuple(map(tuple, tri)) for tri in read_stl(NativeGeometryTest.SAMPLE)]
+        box = (110.0, -50.0, 2.4, 140.0, 50.0, 6.8)
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            src = work / "model.3mf"
+            _write_soft_pad_3mf(src, tris, box, density="20%")
+            _dest, meta = prepare_belt_3mf(
+                src, dest_dir=work / "prep", x_center_mm=140, print_direction="toe_first"
+            )
+            regions = [{
+                "triangles": meta["placed_modifiers"][0]["triangles"],
+                "percent": 20,
+                "pattern": "gyroid",
+            }]
+            text, report = native_orthotic.slice_stl(
+                meta["placed_main_stl"], density_percent=26, regions=regions
+            )
+            base, base_report = native_orthotic.slice_stl(meta["placed_main_stl"], density_percent=26)
+            self.assertEqual(report["foot"], base_report["foot"])
+            self.assertLess(_centerline_gap(text, base), 0.05)
+            self.assertEqual(_travel_lines(text), _travel_lines(base))
+            self.assertEqual(_wall_xy(text), _wall_xy(base))
+            only_mod, only_base = _outside_sparse_diff(text, base, meta["placed_modifiers"][0])
+            self.assertEqual(only_mod, [])
+            for seg in only_base:
+                self.assertLess(_seg_len(seg), 0.05, seg)
+            self.assertEqual(_outside_extrusion_bytes(text, meta["placed_modifiers"][0]), _outside_extrusion_bytes(base, meta["placed_modifiers"][0]))
+            ratios = _interior_e_ratios(text, base, meta["placed_modifiers"][0])
+            mult = 20 / 26
+            scaled = [value for value in ratios if abs(value - mult) <= 0.01]
+            full_e = [value for value in ratios if abs(value - 1.0) <= 0.01]
+            self.assertEqual(len(scaled) + len(full_e), len(ratios))
+            self.assertGreater(len(scaled), 1000)
+            self.assertAlmostEqual(sum(scaled) / len(scaled), mult, places=3)
+            measured = verify_sliced_regions(
+                src, text, material="apex_core", global_density_pct=26, engine="native"
+            )["regions"][0]
+            self.assertTrue(measured["verified"], measured)
+            self.assertLessEqual(abs(measured["measured_pct"] - 20.0), 3.5)
+            self.assertEqual(_first_extrude_feed(text), "600")
+            self.assertIn("Y0.090", text)
+            toe, low, high = _toe_first_toolpath(text)
+            self.assertTrue(toe, f"toe-first low={low} high={high}")
+            self.assertNotIn("\nM562", "\n" + text)
+            self.assertNotIn("\nM567", "\n" + text)
+            self.assertIn("; print_direction = toe_first", text)
+            self.assertEqual(report.get("leaders"), base_report.get("leaders"))
+            feeds = _sparse_feeds(text)
+            self.assertEqual(set(feeds), set(_sparse_feeds(base)))
 
 
 class RegionalPresetMatrixTest(unittest.TestCase):
@@ -1543,8 +1708,8 @@ class NativeGeometryTest(unittest.TestCase):
         """A disconnected 0.5–1.0 mm² overlap stays in the 26% gyroid.
 
         The main pad still reads inside 16.5–23.5% on both feet. A slice with
-        no such fragment matches da258489 extrusion for whole-part 20% and 26%
-        and for the same pad alone.
+        no modifier matches da258489 extrusion for whole-part 20% and 26%.
+        The same pad alone keeps that base centerline and only changes E.
         """
         import importlib.util
         import subprocess
@@ -1613,10 +1778,8 @@ class NativeGeometryTest(unittest.TestCase):
                     pad_text, _pad_report = native_orthotic.slice_stl(
                         meta["placed_main_stl"], density_percent=26, regions=pad_regions
                     )
-                    previous_pad, _old_pad = reference.slice_stl(
-                        meta["placed_main_stl"], density_percent=26, regions=pad_regions
-                    )
-                    self.assertEqual(_extrusion_paths(pad_text), _extrusion_paths(previous_pad))
+                    self.assertLess(_centerline_gap(pad_text, base_text), 0.05)
+                    self.assertEqual(_travel_lines(pad_text), _travel_lines(base_text))
                     plane, mid, placed_y = _fragment_anchor(_sparse_infill_by_z(base_text))
                     placed = np.asarray(meta["placed_modifiers"][0]["triangles"], dtype=float).reshape(-1, 3)
                     shift = float(placed[:, 0].max()) + pad_box[1]
@@ -2925,6 +3088,49 @@ def _extruding_lines(gcode: str) -> list[str]:
     return [line for line in _extrusion_paths(gcode) if line.startswith("G1") and " E" in line]
 
 
+def _travel_lines(gcode: str) -> list[str]:
+    """Non-extruding motion. A softer element must not add any."""
+    return [line for line in _extrusion_paths(gcode) if line.startswith("G1") and " E" not in line]
+
+
+def _centerline_gap(modified: str, base: str) -> float:
+    """Sparse centerline length that is more than 0.002 mm off the other file.
+
+    One layer at a time, so the comparison does not build one mesh-wide union.
+    A boundary split that stays on the original segment contributes nothing.
+    A vertex rounded onto the 0.001 mm grid still lies inside the 0.002 mm band.
+    """
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+
+    left = _sparse_infill_by_z(modified)
+    right = _sparse_infill_by_z(base)
+
+    def field(pairs):
+        geoms = [LineString(pair) for pair in pairs if pair[0] != pair[1]]
+        if not geoms:
+            return None
+        return unary_union(geoms)
+
+    gap = 0.0
+    for height in set(left) | set(right):
+        a = field(left.get(height, []))
+        b = field(right.get(height, []))
+        if a is None and b is None:
+            continue
+        if a is None or b is None:
+            gap += 0.0 if a is None else float(a.length)
+            gap += 0.0 if b is None else float(b.length)
+            continue
+        extra = a.difference(b.buffer(0.002))
+        missing = b.difference(a.buffer(0.002))
+        if not extra.is_empty:
+            gap += float(extra.length)
+        if not missing.is_empty:
+            gap += float(missing.length)
+    return gap
+
+
 def _seam_gap(gcode: str, part_tris, mod_tris) -> dict:
     """Distance from the shared pad cut to each gyroid field.
 
@@ -3225,6 +3431,112 @@ def _seg_len(seg) -> float:
     import math
 
     return math.hypot(seg[2] - seg[0], seg[3] - seg[1])
+
+
+def _sparse_move_records(gcode: str):
+    """Sparse extrusions as (start model point, end model point, E, G1 text, feed)."""
+    sqrt2 = math.sqrt(2.0)
+    feature = ""
+    x = y = z = None
+    found = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if not head.startswith("G0") and not head.startswith("G1"):
+            continue
+        words = {}
+        for part in head.split()[1:]:
+            if len(part) > 1 and part[0] in "XYZEF":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    pass
+        px, py = x, y
+        if "X" in words:
+            x = words["X"]
+        if "Y" in words:
+            y = words["Y"]
+        if "Z" in words and "X" not in words and "Y" not in words:
+            z = words["Z"]
+            continue
+        if "Z" in words:
+            z = words["Z"]
+        if feature != "Sparse infill" or words.get("E", 0.0) <= 1e-6 or None in (px, py, x, y, z):
+            continue
+
+        def model(mx, my, belt=z):
+            mz = my / sqrt2
+            return mx, belt - mz, mz
+
+        found.append((model(px, py), model(x, y), float(words["E"]), head, words.get("F")))
+    return found
+
+
+def _in_box(point, box, margin: float) -> bool:
+    return (
+        box["xmin"] - margin <= point[0] <= box["xmax"] + margin
+        and box["ymin"] - margin <= point[1] <= box["ymax"] + margin
+        and box["zmin"] - margin <= point[2] <= box["zmax"] + margin
+    )
+
+
+def _outside_extrusion_bytes(gcode: str, box: dict, margin: float = 1.2) -> list[str]:
+    """Exact sparse G1 text whose both ends sit outside the modifier box."""
+    lines = []
+    for start, end, _e, head, _feed in _sparse_move_records(gcode):
+        if _in_box(start, box, margin) or _in_box(end, box, margin):
+            continue
+        lines.append(head)
+    return sorted(lines)
+
+
+def _interior_e_ratios(modified: str, base: str, box: dict) -> list[float]:
+    """E ratios of sparse segments whose ends sit inside the modifier box.
+
+    The box is the placed AABB, which is larger than one layer's section, so
+    some of these segments are outside the section and stay at full extrusion.
+    """
+
+    def collect(gcode: str):
+        found = {}
+        def inside_xy(point, inset: float) -> bool:
+            return (
+                box["xmin"] + inset <= point[0] <= box["xmax"] - inset
+                and box["ymin"] + inset <= point[1] <= box["ymax"] - inset
+            )
+
+        for start, end, extruded, _head, _feed in _sparse_move_records(gcode):
+            if not inside_xy(start, 2.0) or not inside_xy(end, 2.0):
+                continue
+            if min(start[2], end[2]) < box["zmin"] + 0.3 or max(start[2], end[2]) > box["zmax"] - 0.3:
+                continue
+            key = tuple(round(value, 3) for value in (*start[:2], *end[:2]))
+            found[key] = extruded
+        return found
+
+    soft = collect(modified)
+    full = collect(base)
+    ratios = [soft[key] / full[key] for key in soft if key in full and full[key] > 0]
+    if not ratios:
+        raise AssertionError("no interior sparse segment matched the base slice")
+    return ratios
+
+
+def _sparse_feeds(gcode: str) -> list[str]:
+    feature = ""
+    feeds = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        if feature != "Sparse infill":
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if head.startswith("G1") and " F" in head:
+            feeds.append(head.split(" F", 1)[1].split()[0])
+    return feeds
 
 
 def _drop_region_sparse(gcode: str, box: dict, *, even_layers: bool = False) -> str:

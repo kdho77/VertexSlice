@@ -22,12 +22,18 @@ mesh and from the modifier mesh. The wall band (two 1.00 mm beads, overlap
 0.230 mm) is removed, and the first three belt layers are bottom shells.
 What remains inside the modifier is the pad. What remains outside every
 modifier is the baseline. Sparse extrusions are clipped to those polygons
-in machine millimetres, and the two rates (length / area) use that same
-rule. A layer counts only when that same layer has both an eligible pad
-and an eligible outside. A pad that covers the whole sparse interior on a
-layer is not compared with some other layer; that layer is insufficient
-evidence and the region fails. A layer with pad area and no pad infill
-still counts, at rate 0. There is no line-footprint area and no cloud area.
+in machine millimetres. The rate is deposited filament length (the E word,
+which is the volume up to the constant 1.75 mm filament area) divided by
+that area. A full-width wall bond is the outer 0.230 mm of the sparse
+interior. When that band inside the pad was extruded fuller than the pad's
+own interior, the band is left out of the pad's area and volume so the
+bond does not read as the element's density. The baseline stays the whole
+outside, which is one width. A layer counts only when that same layer has
+both an eligible pad and an eligible outside. A pad that covers the whole
+sparse interior on a layer is not compared with some other layer; that
+layer is insufficient evidence and the region fails. A layer with pad area
+and no pad infill still counts, at rate 0. There is no line-footprint area
+and no cloud area.
 """
 from __future__ import annotations
 
@@ -189,6 +195,11 @@ APEX_BOTTOM_SHELL_LAYERS = 3
 # left as it is.
 _MIN_REGION_AREA = 1.0
 _SECTION_SNAP_MM = 0.02
+# Wall-bond band matches the slicer's OVERLAP. A softer element leaves this
+# band at full extrusion. It is dropped from the pad measure only when its
+# filament per millimetre is fuller than the pad interior.
+_BOND_BAND_MM = APEX_WALL_OVERLAP_MM
+_BOND_FULL_RATIO = 1.08
 _Z_COMMENT = re.compile(r"^;Z:([+-]?(?:\d+\.\d*|\.\d+|\d+))")
 
 
@@ -424,26 +435,56 @@ def _segments_on(segments: list[dict], height: float) -> list[dict]:
 
 
 def _clipped_length(segments: list[dict], poly) -> float:
-    if not segments or poly is None or poly.is_empty or poly.area < _MIN_REGION_AREA:
-        return 0.0
+    length, _volume = _clipped_deposit(segments, poly)
+    return length
+
+
+def _clipped_deposit(segments: list[dict], poly, *, min_area: float = _MIN_REGION_AREA) -> tuple[float, float]:
+    """Machine path length and filament length (E) clipped to ``poly``.
+
+    E is the deposited volume divided by the 1.75 mm filament area, so a
+    ratio of E per area is a ratio of volume per area. A segment that crosses
+    the polygon contributes the fraction of its E that lies inside.
+    """
+    if not segments or poly is None or poly.is_empty or poly.area < min_area:
+        return 0.0, 0.0
     coords = np.empty((len(segments), 2, 2), dtype=np.float64)
+    spans = np.empty(len(segments), dtype=np.float64)
+    extrusions = np.empty(len(segments), dtype=np.float64)
     count = 0
     for seg in segments:
         x0 = float(seg["gx0"])
         y0 = float(seg["gy0"])
         x1 = float(seg["gx1"])
         y1 = float(seg["gy1"])
-        if (x0 - x1) ** 2 + (y0 - y1) ** 2 < 1e-12:
+        span = math.hypot(x1 - x0, y1 - y0)
+        if span < 1e-9:
             continue
         coords[count, 0, 0] = x0
         coords[count, 0, 1] = y0
         coords[count, 1, 0] = x1
         coords[count, 1, 1] = y1
+        spans[count] = span
+        extrusions[count] = float(seg["e"])
         count += 1
     if count == 0:
-        return 0.0
+        return 0.0, 0.0
     clipped = shapely.intersection(shapely.linestrings(coords[:count]), poly)
-    return float(shapely.length(clipped).sum())
+    clipped_len = np.asarray(shapely.length(clipped), dtype=np.float64)
+    frac = np.zeros(count, dtype=np.float64)
+    np.divide(clipped_len, spans[:count], out=frac, where=spans[:count] > 1e-12)
+    np.clip(frac, 0.0, 1.0, out=frac)
+    return float(clipped_len.sum()), float(np.dot(extrusions[:count], frac))
+
+
+def _wall_bond(sparse):
+    """Outer 0.230 mm of the sparse interior, where the gyroid meets the wall."""
+    if sparse is None or sparse.is_empty:
+        return Polygon()
+    core = _polygonal(sparse.buffer(-_BOND_BAND_MM, join_style=2, mitre_limit=2.0))
+    if core.is_empty:
+        return sparse
+    return _polygonal(sparse.difference(core))
 
 
 def _model_z_span(poly, y_off: float) -> tuple[float, float] | None:
@@ -467,17 +508,27 @@ def resolve_y_offset(material: str | None, fallback: float | None, engine: str |
 
 
 def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: float) -> list[dict]:
-    """Area-weighted length/area for each modifier, one denominator definition."""
+    """Volume per area for each modifier, one denominator definition.
+
+    Volume is the clipped E. When the pad's wall-bond band is fuller than
+    the pad interior, that band is removed from the pad side only.
+    """
     shells = _bottom_shell_zs(gcode)
     heights = _layer_heights(gcode, segments)
     by_height = {height: _segments_on(segments, height) for height in heights}
     part_cache: dict[float, object] = {}
+    bond_cache: dict[float, object] = {}
     mod_cache: dict[tuple[int, float], object] = {}
 
     def part_at(height: float):
         if height not in part_cache:
             part_cache[height] = _sparse_interior(section_machine_polygon(part_tris, height, y_off), inset)
         return part_cache[height]
+
+    def bond_at(height: float):
+        if height not in bond_cache:
+            bond_cache[height] = _wall_bond(part_at(height))
+        return bond_cache[height]
 
     def mod_at(index: int, height: float):
         key = (index, height)
@@ -489,8 +540,15 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
     for index, region in enumerate(regions):
         area_in = 0.0
         len_in = 0.0
+        vol_in = 0.0
+        area_core = 0.0
+        len_core = 0.0
+        vol_core = 0.0
+        len_bond = 0.0
+        vol_bond = 0.0
         area_out = 0.0
         len_out = 0.0
+        vol_out = 0.0
         layers = 0
         full_cover = 0
         z_vals: list[float] = []
@@ -524,10 +582,29 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
                 continue
             layers += 1
             area_in += float(inside.area)
-            clipped = _clipped_length(layer_segments, inside)
+            clipped, deposited = _clipped_deposit(layer_segments, inside)
             len_in += clipped
+            vol_in += deposited
             area_out += float(outside_geom.area)
-            len_out += _clipped_length(layer_segments, outside_geom)
+            out_len, out_vol = _clipped_deposit(layer_segments, outside_geom)
+            len_out += out_len
+            vol_out += out_vol
+            bond = bond_at(height)
+            if not bond.is_empty:
+                core = _polygonal(inside.difference(bond))
+                band = _polygonal(inside.intersection(bond))
+            else:
+                core = inside
+                band = Polygon()
+            if core.area >= _MIN_REGION_AREA:
+                area_core += float(core.area)
+                core_len, core_vol = _clipped_deposit(layer_segments, core)
+                len_core += core_len
+                vol_core += core_vol
+            if band.area >= 0.05:
+                band_len, band_vol = _clipped_deposit(layer_segments, band, min_area=0.05)
+                len_bond += band_len
+                vol_bond += band_vol
             if clipped > 0:
                 minx, miny, maxx, maxy = inside.bounds
                 segment_count += sum(
@@ -545,8 +622,20 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
             and area_in >= _MIN_REGION_AREA
             and area_out >= _MIN_REGION_AREA
             and len_out > 0
+            and vol_out > 0
         ):
-            ratio = (len_in / area_in) / (len_out / area_out)
+            use_core = (
+                len_bond > 1.0
+                and len_core > 1.0
+                and area_core >= _MIN_REGION_AREA
+                and vol_core > 0
+                and vol_bond > 0
+                and (vol_bond / len_bond) > (vol_core / len_core) * _BOND_FULL_RATIO
+            )
+            if use_core:
+                ratio = (vol_core / area_core) / (vol_out / area_out)
+            else:
+                ratio = (vol_in / area_in) / (vol_out / area_out)
         measured.append(
             {
                 "area_in": area_in,
