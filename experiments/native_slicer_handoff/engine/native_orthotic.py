@@ -715,7 +715,14 @@ def _order_chains(chains, start):
 
 
 def _split_density(region, modifiers):
-    """Cut the infill region into (geometry, percent, scale) pieces. Modifiers must not overlap."""
+    """Cut the infill region into (geometry, percent, scale) pieces. Modifiers must not overlap.
+
+    Each disconnected overlap is judged on its own area. ``_gyroid_in`` does
+    not fill a region below 1.0 mm², so a fragment in [0.5, 1.0) mm² used to
+    be cut out of the base and then skipped. That fragment stays in the base
+    field. Only a component at or above 1.0 mm² is removed from the base.
+    An overlap with no such fragment is cut exactly as before.
+    """
     if not modifiers:
         return [(region, None, None)]
     pieces = []
@@ -726,8 +733,20 @@ def _split_density(region, modifiers):
         overlap = remaining.intersection(poly)
         if overlap.is_empty or overlap.area < 0.5:
             continue
-        pieces.append((overlap, percent, scale))
-        remaining = remaining.difference(poly)
+        # ``_poly_parts`` already drops specks under 0.5 mm². What remains
+        # below 1.0 mm² is a fragment gyroid will not fill.
+        parts = _poly_parts(overlap)
+        undersized = [part for part in parts if part.area < 1.0]
+        if not undersized:
+            pieces.append((overlap, percent, scale))
+            remaining = remaining.difference(poly)
+            continue
+        accepted = [part for part in parts if part.area >= 1.0]
+        if not accepted:
+            continue
+        kept = accepted[0] if len(accepted) == 1 else unary_union(accepted)
+        pieces.append((kept, percent, scale))
+        remaining = remaining.difference(kept)
     if not remaining.is_empty and remaining.area >= 0.5:
         pieces.append((remaining, None, None))
     return pieces
