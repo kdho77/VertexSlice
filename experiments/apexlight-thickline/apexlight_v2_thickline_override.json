@@ -1,0 +1,10 @@
+{
+    "name": "apexlight-v2-thickline-test",
+    "base_profile": "apex-v2-insole-medium",
+    "base_material": "apex_light",
+    "note": "Test-only. Do not load this as a production ApexLight profile. Applied as VS_EXTRA_PO on golden_env + h_curaE (Orca, pp_d, efix), then finalize_apex_light and fill_forefoot_hollow. Density, infill speed, flow ratio, temps, walls, fan, retraction, first layer, and start/end code stay on the production ApexLight path. The only extrusion knob is sparse_infill_line_width. Production sparse infill is 1.0 mm. 1.2168 mm is the width that measured about 1.35x the length-weighted production wall E/mm (outer + inner + overhang) on orthocad_sample_top_insole. Pattern line is Orca straight lines that alternate direction each layer.",
+    "process_overrides": {
+        "sparse_infill_pattern": "line",
+        "sparse_infill_line_width": "1.2168"
+    }
+}
