@@ -996,7 +996,7 @@ class NativeGeometryTest(unittest.TestCase):
                     self.assertEqual(response.headers.get("x-vertexslice-regions-verified"), "1")
                     self.assertEqual(response.headers.get("x-infill-density"), "26%")
                     report = verify_sliced_regions(
-                        src, text, material="apex_core", global_density_pct=26
+                        src, text, material="apex_core", global_density_pct=26, engine="native"
                     )
                     region = report["regions"][0]
                     print(
@@ -1026,10 +1026,12 @@ class NativeGeometryTest(unittest.TestCase):
                     self.assertEqual(_header_through_start(text), _header_through_start(base_text))
                     self.assertEqual(_end_block(text), _end_block(base_text))
                     self.assertEqual(_first_extrude_feed(text), "600")
+                    self.assertNotIn("\nM562", "\n" + text)
+                    self.assertNotIn("\nM567", "\n" + text)
                     self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
                     self.assertIn("G1 E-1.5 F1800", text)
                     ignored = verify_sliced_regions(
-                        src, base_text, material="apex_core", global_density_pct=26
+                        src, base_text, material="apex_core", global_density_pct=26, engine="native"
                     )
                     ignored_region = ignored["regions"][0]
                     print(
@@ -1038,8 +1040,12 @@ class NativeGeometryTest(unittest.TestCase):
                         flush=True,
                     )
                     self.assertFalse(ignored_region["verified"], ignored_region)
-                    self.assertGreater(abs(ignored_region["measured_pct"] - 20.0), 3.5)
-                    self.assertGreater(ignored_region["measured_pct"], 26.0)
+                    self.assertAlmostEqual(ignored_region["measured_pct"], 26.0, delta=2.0)
+                    self.assertEqual(_reject_gcode(client, src, base_text), 422)
+                    missing = _drop_region_sparse(text, meta["placed_modifiers"][0])
+                    self.assertEqual(_reject_gcode(client, src, missing), 422)
+                    partial = _drop_region_sparse(text, meta["placed_modifiers"][0], even_layers=True)
+                    self.assertEqual(_reject_gcode(client, src, partial), 422)
         finally:
             if old is None:
                 os.environ.pop("VS_APEX_CORE_NATIVE", None)
@@ -1082,10 +1088,10 @@ class NativeGeometryTest(unittest.TestCase):
                         meta["placed_main_stl"], density_percent=26
                     )
                     measured = verify_sliced_regions(
-                        src, text, material="apex_core", global_density_pct=26
+                        src, text, material="apex_core", global_density_pct=26, engine="native"
                     )["regions"][0]
                     ignored = verify_sliced_regions(
-                        src, base, material="apex_core", global_density_pct=26
+                        src, base, material="apex_core", global_density_pct=26, engine="native"
                     )["regions"][0]
                     print(
                         f"curved {foot_name} {label} foot={report.get('foot')} "
@@ -1096,14 +1102,19 @@ class NativeGeometryTest(unittest.TestCase):
                     self.assertTrue(measured["verified"], measured["reason"])
                     self.assertLessEqual(abs(measured["measured_pct"] - 20.0), 3.5)
                     self.assertFalse(ignored["verified"], ignored)
-                    self.assertGreater(abs(ignored["measured_pct"] - 20.0), 3.5)
-                    self.assertGreater(ignored["measured_pct"], 26.0)
+                    self.assertAlmostEqual(ignored["measured_pct"], 26.0, delta=2.0)
                     self.assertEqual(_wall_xy(text), _wall_xy(base))
                     only_mod, only_base = _outside_sparse_diff(text, base, mod)
                     self.assertEqual(only_mod, [], f"{foot_name} {label} sparse outside the pad changed")
                     for seg in only_base:
                         self.assertLess(_seg_len(seg), 0.05, seg)
                     self.assertEqual(_first_extrude_feed(text), "600")
+                    self.assertEqual(_header_through_start(text), _header_through_start(base))
+                    self.assertIn("; print_direction = toe_first", text)
+                    self.assertEqual(report.get("leaders"), 0)
+                    self.assertEqual(report.get("outside_segments"), 0)
+                    self.assertNotIn("\nM562", "\n" + text)
+                    self.assertNotIn("\nM567", "\n" + text)
                     self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
 
     def test_preset_density_changes_infill_length(self):
@@ -2387,6 +2398,112 @@ def _seg_len(seg) -> float:
     import math
 
     return math.hypot(seg[2] - seg[0], seg[3] - seg[1])
+
+
+def _drop_region_sparse(gcode: str, box: dict, *, even_layers: bool = False) -> str:
+    """Remove sparse extrusions whose midpoint lies in the placed modifier.
+
+    Native coordinates: gantry Y is model Z times √2. ``even_layers`` drops
+    only the even ``;Z:`` layers, so part of the pad is missing.
+    """
+    import math
+
+    sqrt2 = math.sqrt(2.0)
+    kept = []
+    feature = ""
+    layer = -1
+    x = y = z = None
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            layer += 1
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            kept.append(raw)
+            continue
+        head = raw.split(";", 1)[0].strip()
+        drop = False
+        if feature == "Sparse infill" and head.startswith(("G0", "G1")):
+            words = {}
+            for part in head.split()[1:]:
+                if len(part) > 1 and part[0] in "XYZE":
+                    try:
+                        words[part[0]] = float(part[1:])
+                    except ValueError:
+                        pass
+            px, py = x, y
+            if "X" in words:
+                x = words["X"]
+            if "Y" in words:
+                y = words["Y"]
+            if "Z" in words:
+                z = words["Z"]
+            extruded = words.get("E", 0.0) > 1e-6
+            on_layer = (not even_layers) or (layer % 2 == 0)
+            if extruded and on_layer and None not in (px, py, x, y, z):
+                mx = (px + x) / 2.0
+                my_machine = (py + y) / 2.0
+                mz = my_machine / sqrt2
+                model_y = z - mz
+                if (
+                    box["xmin"] <= mx <= box["xmax"]
+                    and box["ymin"] <= model_y <= box["ymax"]
+                    and box["zmin"] <= mz <= box["zmax"]
+                ):
+                    drop = True
+            if drop:
+                moved = " ".join(part for part in head.split() if not part.startswith("E"))
+                comment = raw.split(";", 1)[1] if ";" in raw else ""
+                kept.append(moved if not comment else f"{moved} ;{comment}")
+                continue
+        else:
+            if head.startswith(("G0", "G1")):
+                words = {}
+                for part in head.split()[1:]:
+                    if len(part) > 1 and part[0] in "XYZ":
+                        try:
+                            words[part[0]] = float(part[1:])
+                        except ValueError:
+                            pass
+                if "X" in words:
+                    x = words["X"]
+                if "Y" in words:
+                    y = words["Y"]
+                if "Z" in words:
+                    z = words["Z"]
+        kept.append(raw)
+    return "\n".join(kept) + "\n"
+
+
+def _reject_gcode(client, src: Path, gcode_text: str) -> int:
+    """POST the 3MF with the slicer replaced by ``gcode_text``. Native offset is 0."""
+    from unittest.mock import patch
+
+    def fake(dest, profile, work_dir=None, **kwargs):
+        work = Path(work_dir)
+        work.mkdir(parents=True, exist_ok=True)
+        out = work / "slice.gcode"
+        out.write_text(gcode_text)
+        return out, {
+            "native": "1",
+            "elapsed_s": 0.01,
+            "chain": "apex_core",
+            "belt_y_mach_offset_mm": 0,
+        }
+
+    with patch("server.app.slice_stl", fake):
+        response = client.post(
+            "/v1/slice",
+            data={"profile_id": "apex-v2-insole-medium", "material": "apex_core"},
+            files={"model": ("model.3mf", src.read_bytes(), "model/3mf")},
+        )
+    if response.status_code != 422:
+        print(response.status_code, response.text[:500], flush=True)
+    else:
+        detail = response.json().get("detail", "")
+        if "Refusing to return G-code" not in detail:
+            print(detail[:500], flush=True)
+            return 200
+    return response.status_code
 
 
 def _header_through_start(gcode: str) -> str:
