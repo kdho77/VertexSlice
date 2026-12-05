@@ -101,4 +101,5 @@ RUN if [ "$SKIP_DOCKER_SLICE_PROOF" = "0" ]; then \
     fi
 
 EXPOSE 8080
-CMD ["sh", "-c", "uvicorn server.app:app --host 0.0.0.0 --port ${PORT:-8080}"]
+# API plus the Postgres/Redis worker processes. Memory mode falls back to uvicorn.
+CMD ["python", "-m", "server.jobs", "--serve"]

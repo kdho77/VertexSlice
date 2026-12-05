@@ -1,4 +1,4 @@
-"""Async slice jobs: one FIFO worker, health while a slice runs, byte-identical results.
+"""Async slice jobs: startup workers, health while a slice runs, byte-identical results.
 
 The slicer is patched. These tests do not run orca-slicer and do not call production.
 """
@@ -12,8 +12,11 @@ import sys
 import threading
 import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
+
+os.environ["VERTEXSLICE_JOB_INPROCESS"] = "1"
 
 REPO = Path(__file__).resolve().parents[1]
 SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
@@ -49,7 +52,12 @@ class SliceJobTests(unittest.TestCase):
         self.app = app
         self.queue = slice_queue
         self._release: list[threading.Event] = []
+        os.environ["VERTEXSLICE_JOB_INPROCESS"] = "1"
+        self.queue.set_worker_count(1)
         self.queue.reset_for_tests()
+        deadline = time.monotonic() + 2
+        while self.queue.alive_workers() > 1 and time.monotonic() < deadline:
+            time.sleep(0.02)
 
     def tearDown(self):
         for event in self._release:
@@ -69,11 +77,23 @@ class SliceJobTests(unittest.TestCase):
             files={"model": (name, payload, "model/stl")},
         )
 
-    def _post_job(self, client, payload: bytes, name: str = "model.stl", profile: str = PROFILE):
+    def _post_job(
+        self,
+        client,
+        payload: bytes,
+        name: str = "model.stl",
+        profile: str = PROFILE,
+        key: str | None = None,
+        send_key: bool = True,
+    ):
+        headers = {}
+        if send_key:
+            headers["Idempotency-Key"] = key or str(uuid.uuid4())
         return client.post(
             "/v1/slice/jobs",
             data={"profile_id": profile, "material": "apex_core"},
             files={"model": (name, payload, "model/stl")},
+            headers=headers,
         )
 
     def test_retention_is_at_least_one_hour(self):
@@ -127,7 +147,7 @@ class SliceJobTests(unittest.TestCase):
                     "/v1/slice/jobs",
                     data={"profile_id": PROFILE, "material": "apex_core"},
                     files={"model": ("k.stl", payload, "model/stl")},
-                    headers={"X-API-Key": "slice-job-test-key"},
+                    headers={"X-API-Key": "slice-job-test-key", "Idempotency-Key": str(uuid.uuid4())},
                 )
             self.assertEqual(allowed.status_code, 202, allowed.text)
         finally:
@@ -217,11 +237,13 @@ class SliceJobTests(unittest.TestCase):
                     break
                 time.sleep(0.02)
             self.assertEqual(body["status"], "failed")
-            self.assertIn("Slice exceeded 260s", body["error"])
+            self.assertIn("Slice execution exceeded", body["error"])
+            self.assertIn("queue wait is not included", body["error"])
+            self.assertNotIn("270s", body["error"])
             self.assertIsNone(body["position"])
             result = client.get(f"/v1/slice/jobs/{job_id}/result")
             self.assertEqual(result.status_code, 409)
-            self.assertIn("Slice exceeded 260s", result.json()["detail"])
+            self.assertIn("Slice execution exceeded", result.json()["detail"])
 
     def test_sample_stl_job_bytes_match_sync_slice(self):
         from fastapi.testclient import TestClient
@@ -261,7 +283,10 @@ class SliceJobTests(unittest.TestCase):
         self.assertEqual(result.content, sync.content)
         self.assertEqual(without_stamp(result.content), without_stamp(sync.content))
         self.assertEqual(seen, [sample, sample])
-        self.assertEqual(timeouts, [260, 260])
+        from server.job_store import job_exec_timeout_s
+
+        self.assertEqual(timeouts, [260, job_exec_timeout_s()])
+        self.assertNotEqual(job_exec_timeout_s(), 260)
         sync_x = {k: v for k, v in sync.headers.items() if k.lower().startswith("x-")}
         job_x = {k: v for k, v in result.headers.items() if k.lower().startswith("x-")}
         self.assertEqual(job_x, sync_x)
@@ -317,6 +342,7 @@ class SliceJobTests(unittest.TestCase):
                         "/v1/slice/jobs",
                         data={"profile_id": PROFILE, "material": "apex_core"},
                         files={"model": (f"{index}.stl", payload, "model/stl")},
+                        headers={"Idempotency-Key": str(uuid.uuid4())},
                     )
                     return payload, response
 
@@ -384,6 +410,9 @@ class SliceJobTests(unittest.TestCase):
                         continue
                     view = finished[body["job_id"]]
                     self.assertLess(view["elapsed_s"], queue_wait)
+                    self.assertGreater(view["queue_wait_s"], view["exec_s"])
+                    self.assertEqual(view["attempts"], 1)
+                    self.assertAlmostEqual(view["elapsed_s"], view["exec_s"], places=2)
                     first_id = next(body["job_id"] for _, body in bodies if body["position"] == 1)
                     self.assertGreater(view["started_at"], finished[first_id]["finished_at"])
 
@@ -540,6 +569,112 @@ class SliceJobTests(unittest.TestCase):
         self.assertEqual(outcome, "cancelled")
         self.assertIsNotNone(proc_box[0].poll())
         self.assertNotEqual(proc_box[0].returncode, 0)
+
+    def test_idempotency_key_replays_one_job_and_rejects_a_different_body(self):
+        from fastapi.testclient import TestClient
+
+        calls = {"n": 0}
+
+        def fake(dest, profile, **kwargs):
+            calls["n"] += 1
+            return _gcode_file(kwargs["work_dir"], b"; once\n"), _stats()
+
+        payload = b"solid same\nendsolid same\n"
+        key = str(uuid.uuid4())
+        with mock.patch("server.app.slice_stl", fake):
+            client = TestClient(self.app)
+            missing = self._post_job(client, payload, send_key=False)
+            self.assertEqual(missing.status_code, 400)
+            self.assertIn("Idempotency-Key", missing.json()["detail"])
+            bad = self._post_job(client, payload, key="not-a-uuid")
+            self.assertEqual(bad.status_code, 400)
+            first = self._post_job(client, payload, key=key)
+            self.assertEqual(first.status_code, 202, first.text)
+            second = self._post_job(client, payload, key=key)
+            self.assertEqual(second.status_code, 200, second.text)
+            self.assertEqual(second.json()["job_id"], first.json()["job_id"])
+            other = self._post_job(client, b"solid other\nendsolid other\n", key=key)
+            self.assertEqual(other.status_code, 409)
+            deadline = time.monotonic() + 5
+            body = {}
+            while time.monotonic() < deadline:
+                body = client.get(f"/v1/slice/jobs/{first.json()['job_id']}").json()
+                if body["status"] == "succeeded":
+                    break
+                time.sleep(0.02)
+        self.assertEqual(body["status"], "succeeded")
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(body["attempts"], 1)
+        self.assertIn("queue_wait_s", body)
+        self.assertIn("exec_s", body)
+
+    def test_full_queue_returns_retry_after_and_does_not_create_a_job(self):
+        from fastapi.testclient import TestClient
+
+        self.queue.store.max_depth = 1
+        hold = self._hold()
+
+        def fake(dest, profile, **kwargs):
+            self.assertTrue(hold.wait(10))
+            return _gcode_file(kwargs["work_dir"], b"; full\n"), _stats()
+
+        try:
+            with mock.patch("server.app.slice_stl", fake):
+                client = TestClient(self.app)
+                payload = b"solid full\nendsolid full\n"
+                first = self._post_job(client, payload)
+                self.assertEqual(first.status_code, 202, first.text)
+                before = set(self.queue.known_ids())
+                second = self._post_job(client, b"solid next\nendsolid next\n")
+            self.assertEqual(second.status_code, 429, second.text)
+            self.assertIn("retry-after", {key.lower() for key in second.headers})
+            self.assertGreaterEqual(int(second.headers["retry-after"]), 1)
+            self.assertEqual(set(self.queue.known_ids()), before)
+        finally:
+            self.queue.store.max_depth = 128
+
+    def test_isolated_drill_job_matches_the_inprocess_bytes(self):
+        from fastapi.testclient import TestClient
+
+        os.environ["VERTEXSLICE_SLICE_DRILL"] = "1"
+        os.environ["VERTEXSLICE_JOB_INPROCESS"] = "0"
+        try:
+            client = TestClient(self.app)
+            accepted = self._post_job(client, b"DRILL_SLEEP=0\n", name="drill.stl")
+            self.assertEqual(accepted.status_code, 202, accepted.text)
+            job_id = accepted.json()["job_id"]
+            deadline = time.monotonic() + 20
+            body = {}
+            while time.monotonic() < deadline:
+                body = client.get(f"/v1/slice/jobs/{job_id}").json()
+                if body["status"] in ("succeeded", "failed"):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(body["status"], "succeeded", body)
+            result = client.get(f"/v1/slice/jobs/{job_id}/result")
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.content, b";drill apex-v2-insole-95a\n")
+            self.assertEqual(result.headers["x-profile-id"], PROFILE)
+            self.assertEqual(result.headers["x-material"], "apex_core")
+        finally:
+            os.environ["VERTEXSLICE_JOB_INPROCESS"] = "1"
+            os.environ.pop("VERTEXSLICE_SLICE_DRILL", None)
+
+    def test_serve_refuses_drill_without_the_allow_flag(self):
+        env = os.environ.copy()
+        env["VERTEXSLICE_SLICE_DRILL"] = "1"
+        env.pop("VERTEXSLICE_ALLOW_DRILL", None)
+        env["VERTEXSLICE_JOB_STORE"] = "memory"
+        proc = subprocess.run(
+            [sys.executable, "-m", "server.jobs", "--serve"],
+            cwd=str(REPO),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("VERTEXSLICE_SLICE_DRILL", proc.stderr + proc.stdout)
 
 
 if __name__ == "__main__":

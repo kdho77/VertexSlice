@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import shutil
 import tempfile
+import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -15,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from server import build_info
-from server.job_store import StoredJob, job_store_from_env
+from server.job_store import IdempotencyConflict, QueueFull, StoredJob, job_exec_timeout_s, job_store_from_env
 from server.jobs import DEFAULT_RETENTION_S, PreparedSlice, SliceJobQueue
 from server.profile_registry import (
     DEFAULT_MATERIAL_ID,
@@ -42,12 +45,22 @@ from validation.apex_insole_tunables import (
 
 # Railway's edge closed /v1/slice at 270s (HTTP 499) on deployment 2f4c2050.
 # Stop early enough to return this error on the still-open connection.
+# Sync /v1/slice only. POST /v1/slice/jobs uses job_exec_timeout_s() (415s from
+# the 166s ApexLight benchmark) and does not include queue wait in that limit.
 SLICE_GATEWAY_TIMEOUT_S = 260
 
 API_KEY = os.environ.get("VERTEXSLICE_API_KEY", "dev-change-me")
 MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", str(50 * 1024 * 1024)))
 
-app = FastAPI(title="VertexSlice Headless Slicer", version="0.1.0")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # Workers exist before the first submission. A restarted process also
+    # requeues jobs whose previous worker is not in this boot.
+    slice_queue.start()
+    yield
+
+
+app = FastAPI(title="VertexSlice Headless Slicer", version="0.1.0", lifespan=_lifespan)
 
 _cors_origins = os.environ.get("VERTEXSLICE_CORS_ORIGINS", "*").split(",")
 app.add_middleware(
@@ -134,6 +147,7 @@ async def _validated_slice(
     print_direction: str | None,
     belt_insole_place: bool,
     material: str | None,
+    timeout_s: int = SLICE_GATEWAY_TIMEOUT_S,
 ) -> PreparedSlice:
     """Same 4xx checks as POST /v1/slice, before a slice is queued."""
     try:
@@ -165,7 +179,43 @@ async def _validated_slice(
         profile=profile,
         overrides=overrides,
         belt_insole_place=belt_insole_place,
-        timeout_s=SLICE_GATEWAY_TIMEOUT_S,
+        timeout_s=timeout_s,
+    )
+
+
+def _drill_delay_s(prepared: PreparedSlice) -> float:
+    raw = prepared.model_bytes
+    if raw.startswith(b"DRILL_SLEEP="):
+        line = raw.split(b"\n", 1)[0].decode("ascii", "replace")
+        try:
+            return max(0.0, float(line.split("=", 1)[1]))
+        except ValueError:
+            return 0.0
+    try:
+        return max(0.0, float(os.environ.get("VERTEXSLICE_SLICE_DRILL_S", "0") or 0))
+    except ValueError:
+        return 0.0
+
+
+def _drill_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
+    """Local load-test stand-in. Railway's start command refuses this unless explicitly allowed."""
+    delay = _drill_delay_s(prepared)
+    deadline = time.monotonic() + delay
+    while time.monotonic() < deadline:
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+    log_path = os.environ.get("VERTEXSLICE_DRILL_LOG", "").strip()
+    if log_path:
+        with open(log_path, "a", encoding="utf-8") as handle:
+            handle.write(hashlib.sha256(prepared.model_bytes).hexdigest() + "\n")
+    return (
+        f";drill {prepared.profile_id}\n",
+        {
+            "X-Slice-Seconds": f"{delay:.3f}",
+            "X-Peak-RSS-KB": "0",
+            "X-Profile-Id": prepared.profile_id,
+            "X-Material": prepared.material_id,
+            "X-Chain": "drill",
+        },
     )
 
 
@@ -173,7 +223,10 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
     """Run one slice. Raises the same exceptions the sync handler turns into HTTP errors.
 
     `slice_stl` is the module global so tests that patch `server.app.slice_stl` still apply.
+    The drill branch is off unless VERTEXSLICE_SLICE_DRILL=1, which the process supervisor rejects.
     """
+    if os.environ.get("VERTEXSLICE_SLICE_DRILL") == "1":
+        return _drill_slice(prepared)
     tmpdir = Path(tempfile.mkdtemp(prefix="vertexslice_upload_"))
     try:
         dest = tmpdir / f"model{prepared.suffix}"
@@ -263,9 +316,14 @@ def build_prepared_slice(stored: StoredJob) -> PreparedSlice:
     )
 
 
-# One worker thread per process. Job rows sit in the store selected by
-# VERTEXSLICE_JOB_STORE (memory unless redis or postgres is set).
-slice_queue = SliceJobQueue(run_prepared_slice, build_prepared_slice, job_store_from_env())
+# Job rows sit in the store selected by VERTEXSLICE_JOB_STORE (memory unless
+# redis or postgres is set). Jobs run in a child process; sync /v1/slice does not.
+slice_queue = SliceJobQueue(
+    run_prepared_slice,
+    build_prepared_slice,
+    job_store_from_env(),
+    isolate=True,
+)
 
 
 async def _await_slice(item, request: Request) -> str:
@@ -365,14 +423,87 @@ async def slice_job_endpoint(
         default=None,
         description="Filament: apex_core (default), apex_forge, apex_bounce, apex_light",
     ),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     _: None = Depends(require_api_key),
 ):
     # Same multipart fields and the same 4xx as POST /v1/slice. Keep the two signatures together.
+    # Profile and upload checks run before the idempotency key so those 4xx bodies stay identical.
+    # The execution limit is the benchmark cap, not SLICE_GATEWAY_TIMEOUT_S.
     prepared = await _validated_slice(
-        profile_id, model, wall_loops, infill_density, print_direction, belt_insole_place, material
+        profile_id,
+        model,
+        wall_loops,
+        infill_density,
+        print_direction,
+        belt_insole_place,
+        material,
+        timeout_s=job_exec_timeout_s(),
     )
-    job_id, position = slice_queue.enqueue(prepared, uuid.uuid4().hex)
+    key = _require_idempotency_key(idempotency_key)
+    try:
+        job_id, position, created = await asyncio.to_thread(
+            slice_queue.enqueue,
+            prepared,
+            uuid.uuid4().hex,
+            idempotency_key=key,
+            request_hash=_request_hash(prepared),
+        )
+    except QueueFull as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="slice queue is full",
+            headers={"Retry-After": str(exc.retry_after_s)},
+        ) from exc
+    except IdempotencyConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Idempotency-Key was already used for a different slice request",
+        ) from exc
+    if not created:
+        view = await asyncio.to_thread(slice_queue.get, job_id)
+        return JSONResponse(
+            {
+                "job_id": job_id,
+                "status": view.status if view is not None else "queued",
+                "position": view.position if view is not None else None,
+            },
+            status_code=200,
+        )
     return JSONResponse({"job_id": job_id, "status": "queued", "position": position}, status_code=202)
+
+
+def _require_idempotency_key(value: str | None) -> str:
+    if value is None or not str(value).strip():
+        raise HTTPException(status_code=400, detail="Idempotency-Key is required")
+    try:
+        parsed = uuid.UUID(str(value).strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Idempotency-Key must be a UUID") from exc
+    return str(parsed)
+
+
+def _request_hash(prepared: PreparedSlice) -> str:
+    digest = hashlib.sha256()
+    digest.update(prepared.profile_id.encode())
+    digest.update(b"\0")
+    digest.update(prepared.material_id.encode())
+    digest.update(b"\0")
+    digest.update(prepared.suffix.encode())
+    digest.update(b"\0")
+    digest.update((prepared.filename or "").encode())
+    digest.update(b"\0")
+    digest.update(b"1" if prepared.belt_insole_place else b"0")
+    digest.update(b"\0")
+    digest.update(json_overrides(prepared.overrides))
+    digest.update(b"\0")
+    digest.update(hashlib.sha256(prepared.model_bytes).digest())
+    return digest.hexdigest()
+
+
+def json_overrides(overrides: dict) -> bytes:
+    import json
+
+    return json.dumps(overrides, sort_keys=True, separators=(",", ":")).encode()
 
 
 @app.get("/v1/slice/jobs/{job_id}")
