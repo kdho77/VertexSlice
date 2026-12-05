@@ -51,6 +51,7 @@ from apex_light import (  # noqa: E402
     FIRST_LAYER_Y_TOL_MM,
     TRAVEL_ACCEL,
     TRAVEL_MM_S,
+    apex_light_production_overrides,
     e_per_mm,
 )
 from apex_material_temps import filament_temps  # noqa: E402
@@ -317,6 +318,46 @@ def test_y_offsets_recomputed_for_layer_height() -> list[str]:
     return fails
 
 
+def test_apex_light_hardness_ladder() -> list[str]:
+    """ApexLight profile defaults. Explicit infill still wins. ApexCore presets stay."""
+    fails: list[str] = []
+    expect = {
+        "apex-v2-insole-extra-soft": ("20%", "0.8"),
+        "apex-v2-insole-soft": ("20%", "1.0"),
+        "apex-v2-insole-95a": ("20%", "1.0"),
+        "apex-v2-insole-medium": ("20%", "1.2188"),
+        "apex-v2-insole-hard": ("26%", "1.2188"),
+        "apex-v2-insole-extra-hard": ("32%", "1.2188"),
+    }
+    for pid, (density, width) in expect.items():
+        got = apex_light_production_overrides(pid, {"wall_loops": 2}, explicit_infill=False)
+        if got.get("sparse_infill_density") != density:
+            fails.append(f"{pid} density {got.get('sparse_infill_density')} != {density}")
+        if got.get("sparse_infill_line_width") != width:
+            fails.append(f"{pid} width {got.get('sparse_infill_line_width')} != {width}")
+        if got.get("sparse_infill_pattern") != "gyroid":
+            fails.append(f"{pid} pattern {got.get('sparse_infill_pattern')}")
+        if got.get("wall_loops") != 2:
+            fails.append(f"{pid} dropped wall_loops")
+    kept = apex_light_production_overrides(
+        "apex-v2-insole-medium",
+        {"sparse_infill_density": "22%"},
+        explicit_infill=True,
+    )
+    if kept.get("sparse_infill_density") != "22%":
+        fails.append(f"explicit infill did not win: {kept.get('sparse_infill_density')}")
+    if kept.get("sparse_infill_line_width") != "1.2188":
+        fails.append(f"explicit infill cleared medium width: {kept.get('sparse_infill_line_width')}")
+    untouched = apex_light_production_overrides("not-a-profile", {"sparse_infill_density": "26%"}, explicit_infill=False)
+    if untouched != {"sparse_infill_density": "26%"}:
+        fails.append(f"unknown profile was rewritten: {untouched}")
+    if KENDON_INFILL_DENSITY_PRESETS["Medium"] != 26:
+        fails.append("ApexCore Medium preset changed")
+    if "sparse_infill_density" in PROCESS_OVERRIDES or "sparse_infill_line_width" in PROCESS_OVERRIDES:
+        fails.append("material process overrides stomp the hardness ladder")
+    return fails
+
+
 def test_overrides_apply_on_flattened_process() -> list[str]:
     fails: list[str] = []
     import tempfile
@@ -348,6 +389,7 @@ def main() -> int:
         test_hardness_infill_unchanged,
         test_existing_materials_unchanged,
         test_y_offsets_recomputed_for_layer_height,
+        test_apex_light_hardness_ladder,
         test_overrides_apply_on_flattened_process,
     )
     fails: list[str] = []

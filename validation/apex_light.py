@@ -22,6 +22,24 @@ BED_C = 0
 DEFAULT_WALL_LOOPS = 2
 LINE_WIDTH_MM = 1.0
 
+# ApexLight (Apex V2 belt) gyroid hardness ladder. ApexCore keeps the Kendon
+# percents in the shared process files. Soft and Extra Soft widths are PM
+# defaults pending Kendon confirm — one constant each.
+APEX_LIGHT_EXTRA_SOFT_INFILL_LINE_WIDTH = "0.8"
+APEX_LIGHT_SOFT_INFILL_LINE_WIDTH = "1.0"
+APEX_LIGHT_THICK_INFILL_LINE_WIDTH = "1.2188"
+
+# profile id -> (sparse infill density, sparse infill line width)
+# apex-v2-insole-95a is the existing Soft profile (same process file).
+APEX_LIGHT_HARDNESS_LADDER: dict[str, tuple[str, str]] = {
+    "apex-v2-insole-extra-soft": ("20%", APEX_LIGHT_EXTRA_SOFT_INFILL_LINE_WIDTH),
+    "apex-v2-insole-soft": ("20%", APEX_LIGHT_SOFT_INFILL_LINE_WIDTH),
+    "apex-v2-insole-95a": ("20%", APEX_LIGHT_SOFT_INFILL_LINE_WIDTH),
+    "apex-v2-insole-medium": ("20%", APEX_LIGHT_THICK_INFILL_LINE_WIDTH),
+    "apex-v2-insole-hard": ("26%", APEX_LIGHT_THICK_INFILL_LINE_WIDTH),
+    "apex-v2-insole-extra-hard": ("32%", APEX_LIGHT_THICK_INFILL_LINE_WIDTH),
+}
+
 OUTER_WALL_MM_S = 26.0
 INNER_WALL_MM_S = 42.0
 INFILL_MM_S = 26.0
@@ -123,6 +141,29 @@ PROCESS_OVERRIDES: dict[str, str] = {
     "wall_generator": "classic",
     "filter_out_gap_fill": "1",  # keep gap fill: without it classic walls leave 0.6-3 mm voids
 }
+
+
+def apex_light_production_overrides(
+    profile_id: str,
+    overrides: dict,
+    *,
+    explicit_infill: bool,
+) -> dict:
+    """Apply the ApexLight hardness ladder.
+
+    An explicit infill percent from the request still wins. Line width and
+    gyroid follow the profile. Unknown profile ids are left alone.
+    """
+    row = APEX_LIGHT_HARDNESS_LADDER.get(str(profile_id).strip().lower())
+    if row is None:
+        return dict(overrides)
+    density, width = row
+    out = dict(overrides)
+    if not explicit_infill:
+        out["sparse_infill_density"] = density
+    out["sparse_infill_line_width"] = width
+    out["sparse_infill_pattern"] = "gyroid"
+    return out
 
 
 MACHINE_OVERRIDES: dict = {
