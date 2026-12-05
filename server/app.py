@@ -25,6 +25,7 @@ from server.profile_registry import (
     list_profiles,
     resolve_material,
 )
+from server.chains.apex_core import NativeSliceFailed
 from server.slice_engine import SliceTimeoutError, slice_stl
 from server.slice_overrides import parse_slice_overrides
 from server.threemf_modifiers import ModifierRegionsNotApplied, ThreemfError, is_3mf_file
@@ -339,6 +340,8 @@ async def slice_endpoint(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except SliceTimeoutError as exc:
         raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except NativeSliceFailed as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/v1/slice/jobs")
@@ -390,7 +393,10 @@ def slice_job_result(job_id: str, _: None = Depends(require_api_key)):
         raise HTTPException(status_code=404, detail="unknown or expired job")
     if view.status != "succeeded":
         if view.status == "failed":
-            raise HTTPException(status_code=409, detail=view.error or "job failed")
+            detail = view.error or "job failed"
+            # A native refusal is the slice result, not a queue failure.
+            code = 422 if detail.startswith("native ApexCore") or detail.startswith("native slice") else 409
+            raise HTTPException(status_code=code, detail=detail)
         raise HTTPException(status_code=409, detail="job has not finished")
     return PlainTextResponse(content=view.gcode, media_type="text/plain", headers=view.headers)
 
