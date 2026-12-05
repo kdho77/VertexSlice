@@ -104,6 +104,7 @@ def run_apex_core(
                     "chain": CHAIN_APEX_CORE,
                     "elapsed_s": round(elapsed, 3),
                     "native": "1",
+                    "belt_y_mach_offset_mm": 0,
                     "native_validation": "pass",
                     "native_layers": native_report.get("layers"),
                     "native_foot": native_report.get("foot"),
