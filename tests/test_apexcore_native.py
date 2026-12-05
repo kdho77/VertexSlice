@@ -529,41 +529,70 @@ class NativeFallbackTest(unittest.TestCase):
 
 
 class RegionalScaleTest(unittest.TestCase):
-    """Harder regions keep a period from the base. Softer regions do not."""
+    """Flag off keeps the spacing period. Flag on is preset/26 on one gyroid."""
 
     def test_preset_pairs(self):
         import native_orthotic
-        from server.chains.apex_core import regional_infill_scale
+        from server.chains.apex_core import REGIONAL_SOFT_PAD_SCALE, regional_infill_scale
 
         presets = (14, 20, 26, 32, 38)
-        examples = {
-            (26, 20): 0.7692,
-            (32, 20): 0.6250,
-            (26, 14): 0.5385,
-            (32, 26): 0.8125,
-            (38, 20): 0.5263,
-        }
-        for base in presets:
-            for element in presets:
-                scale = regional_infill_scale(base, element)
-                mult = native_orthotic.flow_multiplier(base, element)
-                if element < base:
-                    self.assertIsNone(scale)
-                    self.assertAlmostEqual(mult, element / float(base), places=6)
-                    continue
-                self.assertIsNone(mult)
-                if element == base:
-                    self.assertIsNone(scale)
-                    continue
-                expect = native_orthotic.scale_for_percent(base) * (base / float(element))
-                self.assertAlmostEqual(scale, expect, places=6)
-        for pair, shown in examples.items():
-            self.assertAlmostEqual(native_orthotic.flow_multiplier(*pair), shown, places=4)
-            self.assertIsNone(regional_infill_scale(*pair))
+        old = os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+        try:
+            for base in presets:
+                for element in presets:
+                    scale = regional_infill_scale(base, element)
+                    self.assertIsNone(native_orthotic.flow_multiplier(base, element))
+                    if element == base:
+                        self.assertIsNone(scale)
+                        continue
+                    if base == 26 and element == 20:
+                        self.assertEqual(scale, REGIONAL_SOFT_PAD_SCALE)
+                        continue
+                    expect = native_orthotic.scale_for_percent(base) * (base / float(element))
+                    self.assertAlmostEqual(scale, expect, places=6)
+        finally:
+            if old is not None:
+                os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = old
+
+    def test_fixed_gyroid_multiplier_is_preset_over_26(self):
+        import native_orthotic
+        from server.chains.apex_core import regional_infill_scale
+
+        shown = {14: 0.5385, 20: 0.7692, 26: 1.0, 32: 1.2308, 38: 1.4615}
+        old = os.environ.get("VERTEXSLICE_APEXCORE_FIXED_GYROID")
+        os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = "1"
+        try:
+            for base in shown:
+                for element, expect in shown.items():
+                    self.assertIsNone(regional_infill_scale(base, element))
+                    self.assertAlmostEqual(native_orthotic.flow_multiplier(base, element), expect, places=4)
+                    self.assertAlmostEqual(native_orthotic.hardness_multiplier(element), expect, places=4)
+            # 38% at 60 mm/s is over 35 mm^3/s. The cap is 57 mm/s, F3420.
+            per_mm = native_orthotic.sparse_mm3_per_mm(shown[38])
+            self.assertGreater(per_mm * 60.0, 35.0)
+            self.assertEqual(native_orthotic.capped_sparse_speed(shown[38], 60.0), 57.0)
+            self.assertAlmostEqual(per_mm * 57.0, 34.6, delta=0.15)
+            for percent in (14, 20, 26, 32):
+                self.assertEqual(native_orthotic.capped_sparse_speed(shown[percent], 60.0), 60.0)
+        finally:
+            if old is None:
+                os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+            else:
+                os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = old
 
 
 class SoftFlowTest(unittest.TestCase):
-    """Softer than the base keeps the gyroid centerlines and scales E."""
+    """Fixed gyroid: one 26% field, extrusion preset/26, bond at the reference bead."""
+
+    def setUp(self):
+        self._fixed = os.environ.get("VERTEXSLICE_APEXCORE_FIXED_GYROID")
+        os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = "1"
+
+    def tearDown(self):
+        if self._fixed is None:
+            os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+        else:
+            os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = self._fixed
 
     def _section(self):
         from shapely.geometry import Polygon
@@ -644,16 +673,32 @@ class SoftFlowTest(unittest.TestCase):
         def travels(moves):
             return [pts for kind, pts, _w, _s, _tag in moves if kind == "travel"]
         self.assertEqual(travels(soft_moves), travels(base_moves))
-        harder_scale = native_orthotic.scale_for_percent(26) * (26 / 38)
         hard = native_orthotic._plan_layer(
-            section, bottom_shell=False, density_percent=26, modifiers=[(pad, 38, harder_scale)]
+            section, bottom_shell=False, density_percent=26, modifiers=[(pad, 38, None)]
         )
-        hard_inside = unary_union([LineString(chain) for chain in hard["infill"]]).intersection(pad).length
-        base_inside = base_field.intersection(pad).length
-        self.assertGreater(hard_inside, base_inside * 1.05)
+        hard_lines = [LineString(chain) for chain in hard["infill"]]
+        hard_field = unary_union(hard_lines)
+        self.assertLess(hard_field.difference(base_field.buffer(0.002)).length, 0.05)
+        self.assertLess(base_field.difference(hard_field.buffer(0.002)).length, 0.05)
+        hard_mult = 38 / 26
+        saw_hard = False
         for chain in hard["infill"]:
-            self.assertIsNone(getattr(chain, "flow", None))
-        self.assertLessEqual(hard["gyroid_w"], 1.0 + 1e-9)
+            flow = getattr(chain, "flow", None)
+            self.assertLessEqual(hard["gyroid_w"], 1.0 + 1e-9)
+            for index in range(len(chain) - 1):
+                segment = LineString([chain[index], chain[index + 1]])
+                if segment.length < 1e-6:
+                    continue
+                applied = 1.0 if flow is None else float(flow[index])
+                mid = segment.interpolate(0.5, normalized=True)
+                mid_pt = Point(mid.x, mid.y)
+                if pad.buffer(-0.4).covers(mid_pt) and not bond.covers(mid_pt):
+                    self.assertAlmostEqual(applied, hard_mult, places=6)
+                    saw_hard = True
+                elif bond.covers(mid_pt):
+                    self.assertAlmostEqual(applied, 1.0, places=6)
+        self.assertTrue(saw_hard)
+        self.assertEqual(native_orthotic.capped_sparse_speed(hard_mult, native_orthotic.PROD_INFILL), 57.0)
 
     def test_sample_soft_pad_centerlines_and_outside_bytes(self):
         """26% base, 20% pad: centerlines match, outside extrusion text matches, only E changes inside."""
@@ -716,6 +761,16 @@ class SoftFlowTest(unittest.TestCase):
 
 class RegionalPresetMatrixTest(unittest.TestCase):
     """Base x element over 14/20/26/32/38, both feet, through POST /v1/slice/jobs."""
+
+    def setUp(self):
+        self._fixed = os.environ.get("VERTEXSLICE_APEXCORE_FIXED_GYROID")
+        os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = "1"
+
+    def tearDown(self):
+        if self._fixed is None:
+            os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+        else:
+            os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = self._fixed
 
     SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
     PRESETS = (14, 20, 26, 32, 38)
@@ -828,15 +883,18 @@ class RegionalPresetMatrixTest(unittest.TestCase):
                             region = report["regions"][0]
                             measured = region["measured_pct"]
                             rows.append((foot, base, element, measured, region["reason"]))
+                            gap = _centerline_gap(text, self._base(foot, 26, stl))
                             line = (
                                 f"MATRIX {label} measured={measured} verified={region['verified']} "
-                                f"wall={wall:.1f}s"
+                                f"centerline_gap={gap:.4f} wall={wall:.1f}s"
                             )
                             print(line, flush=True)
                             with open("/tmp/matrix_results.txt", "a", encoding="utf-8") as handle:
                                 handle.write(line + "\n")
                             if not region["verified"]:
                                 failures.append(f"{label} {region['reason']}")
+                            if gap >= 0.05:
+                                failures.append(f"{label} centerline gap {gap:.4f} mm")
                                 continue
                             try:
                                 self._shell(text, base_text)
@@ -927,6 +985,9 @@ class RegionalPresetMatrixTest(unittest.TestCase):
                     self.assertEqual({item["requested_pct"] for item in report["regions"]}, {20, 38})
                     base_text = self._base(foot, 26, stl)
                     self._shell(text, base_text)
+                    gap = _centerline_gap(text, base_text)
+                    print(f"TWO {foot} centerline_gap={gap:.4f}", flush=True)
+                    self.assertLess(gap, 0.05, f"{foot} centerlines left the 26% gyroid")
                     _placed, meta = prepare_belt_3mf(
                         src, dest_dir=work / f"prep_{foot}", x_center_mm=140, print_direction="toe_first"
                     )
@@ -1287,6 +1348,384 @@ def _hole_side(section) -> str | None:
     if high + 0.15 < low:
         return "high_x"
     return "even"
+
+
+def _wall_solid_moves(gcode: str) -> list[str]:
+    """Outer wall, inner wall, and solid-infill lines, including E and F.
+
+    Sparse infill and the hops that enter or leave it are not in this list.
+    """
+    feature = ""
+    kept = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            if feature != "Sparse infill":
+                kept.append(raw)
+            continue
+        if raw.startswith(";WIDTH:") and feature != "Sparse infill":
+            kept.append(raw)
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if feature == "Sparse infill" or not (head.startswith("G0") or head.startswith("G1")):
+            continue
+        words = head.split()
+        has_xy = any(word.startswith("X") or word.startswith("Y") for word in words)
+        has_e = any(word.startswith("E") for word in words)
+        if has_e and has_xy:
+            kept.append(raw)
+    return kept
+
+
+def _between_wall_travels(gcode: str) -> list[str]:
+    """Travels that connect two wall or solid extrusions inside one layer.
+
+    The hop from the last wall into sparse infill, and the return from that
+    infill to the seam, sit after the last wall extrusion and are omitted.
+    A layer the spacing gyroid leaves empty still closes from the wall to the
+    seam; that close is omitted too, so it is not compared with a layer that
+    gained infill.
+    """
+    kept = []
+    for chunk in gcode.split(";LAYER_CHANGE")[1:]:
+        feature = ""
+        pending: list[str] = []
+        for raw in chunk.splitlines():
+            if raw.startswith(";TYPE:"):
+                feature = raw.split(":", 1)[1].strip()
+                continue
+            head = raw.split(";", 1)[0].strip()
+            if not (head.startswith("G0") or head.startswith("G1")):
+                continue
+            words = head.split()
+            has_xy = any(word.startswith("X") or word.startswith("Y") for word in words)
+            has_e = any(word.startswith("E") for word in words)
+            if has_e and has_xy and feature != "Sparse infill":
+                kept.extend(pending)
+                pending = []
+            elif has_e and has_xy:
+                pending = []
+            else:
+                pending.append(raw)
+    return kept
+
+
+def _sparse_feed_by_layer(gcode: str) -> dict[int, set[str]]:
+    layer = -1
+    feature = ""
+    feeds: dict[int, set[str]] = {}
+    for raw in gcode.splitlines():
+        if raw.startswith(";LAYER_CHANGE"):
+            layer += 1
+            continue
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if feature != "Sparse infill" or not head.startswith("G1") or "E" not in head:
+            continue
+        if "X" not in head and "Y" not in head:
+            continue
+        for word in head.split():
+            if word.startswith("F"):
+                feeds.setdefault(layer, set()).add(word[1:])
+    return feeds
+
+
+def _sparse_ratio_feeds(gcode: str) -> dict[int, list[tuple[float, int]]]:
+    """Per layer, (E per mm over the reference bead, feed) for each sparse segment."""
+    from extrusion import extrusion_length
+
+    ref = extrusion_length(1.0, 1.0)
+    layer = -1
+    feature = ""
+    x = y = None
+    found: dict[int, list[tuple[float, int]]] = {}
+    for raw in gcode.splitlines():
+        if raw.startswith(";LAYER_CHANGE"):
+            layer += 1
+            continue
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if not head.startswith("G1"):
+            continue
+        words = {}
+        for part in head.split()[1:]:
+            if len(part) > 1 and part[0] in "XYEF":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    pass
+        nx = words.get("X", x)
+        ny = words.get("Y", y)
+        if (
+            feature == "Sparse infill"
+            and "E" in words
+            and "F" in words
+            and x is not None
+            and nx is not None
+            and ny is not None
+        ):
+            dist = math.hypot(nx - x, ny - y)
+            # Shorter than 0.05 mm is a rounded stub. Its E/mm is not a bead.
+            if dist >= 0.05:
+                found.setdefault(layer, []).append(((words["E"] / dist) / ref, int(words["F"])))
+        if "X" in words or "Y" in words:
+            x, y = nx, ny
+    return found
+
+
+def _interior_preset(gcode: str) -> tuple[float, float]:
+    """Equivalent percent from interior sparse E, and the bond-segment E/mm ratio.
+
+    Bond segments stay at the reference bead, so they are left out of the
+    interior mean. A 26% file has no separate bond rate and the mean is 26.
+    """
+    from extrusion import extrusion_length
+
+    ref = extrusion_length(1.0, 1.0)
+    feature = ""
+    x = y = None
+    interior_len = interior_e = 0.0
+    bond_len = bond_e = 0.0
+    for raw in gcode.splitlines():
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if not head.startswith("G1"):
+            continue
+        words = {}
+        for part in head.split()[1:]:
+            if len(part) > 1 and part[0] in "XYEF":
+                try:
+                    words[part[0]] = float(part[1:])
+                except ValueError:
+                    pass
+        nx = words.get("X", x)
+        ny = words.get("Y", y)
+        if feature == "Sparse infill" and "E" in words and x is not None and nx is not None and ny is not None:
+            dist = math.hypot(nx - x, ny - y)
+            if dist > 1e-6:
+                ratio = (words["E"] / dist) / ref
+                if abs(ratio - 1.0) <= 0.03:
+                    bond_len += dist
+                    bond_e += words["E"]
+                else:
+                    interior_len += dist
+                    interior_e += words["E"]
+        if "X" in words or "Y" in words:
+            x, y = nx, ny
+    if interior_len < 1.0:
+        # Medium has one rate. The bond bucket is the whole field.
+        if bond_len < 1.0:
+            return 0.0, 0.0
+        return 26.0 * ((bond_e / bond_len) / ref), 1.0
+    bond_ratio = 1.0 if bond_len < 1.0 else (bond_e / bond_len) / ref
+    return 26.0 * ((interior_e / interior_len) / ref), bond_ratio
+
+
+def _overlap_mm(report: dict) -> float | None:
+    for item in report.get("checks", []):
+        if item.get("check") == "skin_bond" and "min_overlap_mm=" in item.get("detail", ""):
+            return float(item["detail"].split("min_overlap_mm=")[1].split()[0])
+    return None
+
+
+class FixedGyroidProofTest(unittest.TestCase):
+    """Flag off matches de83e057. Flag on keeps that shell and changes sparse E."""
+
+    SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
+    PRESETS = (14, 20, 26, 32, 38)
+    BASE = "de83e05760a1f00a2e4c621d65994ce911bcdba6"
+
+    def _keep(self, sections, plans, moves, text):
+        return {"checks": [], "layers": len(sections), "foot": "LEFT", "leaders": 0, "ok": True}
+
+    def _assert_same_lines(self, left: str, right: str, label: str):
+        if left == right:
+            return
+        left_lines = left.splitlines()
+        right_lines = right.splitlines()
+        count = min(len(left_lines), len(right_lines))
+        for index in range(count):
+            if left_lines[index] != right_lines[index]:
+                self.fail(
+                    f"{label} first difference at line {index + 1}\n"
+                    f" current: {left_lines[index]}\n"
+                    f" base:    {right_lines[index]}"
+                )
+        self.fail(f"{label} line count {len(left_lines)} vs {len(right_lines)}")
+
+    def test_circle_phase_miss_passes_on_the_26_gyroid(self):
+        """A circle whose 32% gyroid misses the wall passes on the 26% field."""
+        from shapely.geometry import Point
+
+        import native_orthotic
+
+        poly = Point(0.35, 1.1).buffer(6, resolution=32)
+        section = {"c": 0.9, "polys": [poly]}
+
+        def overlap(plan):
+            gap = native_orthotic._bond_gap(plan)
+            self.assertIsNotNone(gap)
+            return (plan["wall_w"] + (plan["gyroid_w"] or plan["wall_w"])) / 2.0 - gap
+
+        old = os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+        try:
+            off32 = overlap(native_orthotic._plan_layer(section, bottom_shell=False, density_percent=32))
+            off26 = overlap(native_orthotic._plan_layer(section, bottom_shell=False, density_percent=26))
+            os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = "1"
+            on32 = overlap(native_orthotic._plan_layer(section, bottom_shell=False, density_percent=32))
+            on26 = overlap(native_orthotic._plan_layer(section, bottom_shell=False, density_percent=26))
+        finally:
+            if old is None:
+                os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+            else:
+                os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = old
+        print(
+            f"PHASE circle r=6 z=0.9 off32={off32:.3f} off26={off26:.3f} on32={on32:.3f} on26={on26:.3f}",
+            flush=True,
+        )
+        self.assertLess(off32, 0.15)
+        self.assertGreaterEqual(off26, 0.15)
+        self.assertGreaterEqual(on32, 0.15)
+        self.assertAlmostEqual(on32, on26, places=3)
+        self.assertAlmostEqual(on32, off26, places=3)
+
+    def test_flag_off_bytes_and_flag_on_shell(self):
+        """Five presets, both feet. Flag off is the baseline file. Flag on changes sparse E only."""
+        import importlib.util
+        import subprocess
+
+        import native_orthotic
+        from server.chains.apex_core import prepare_belt_stl
+
+        self.assertEqual(native_orthotic.DENSITY_SCALE[14], 3.664)
+        self.assertEqual(native_orthotic.DENSITY_SCALE[26], 2.12)
+        self.assertEqual(native_orthotic.DENSITY_SCALE[32], 2.018)
+        self.assertEqual(native_orthotic.DENSITY_SCALE[38], 1.523)
+        per_mm = native_orthotic.sparse_mm3_per_mm(38 / 26)
+        print(
+            f"FLOW m=1.4615 per_mm={per_mm:.4f} at_60={per_mm * 60:.2f} at_57={per_mm * 57:.2f} ceiling=35",
+            flush=True,
+        )
+        self.assertGreater(per_mm * 60.0, 35.0)
+        self.assertLess(per_mm * 57.0, 35.0)
+        self.assertEqual(native_orthotic.capped_sparse_speed(38 / 26, 60.0), 57.0)
+
+        source = subprocess.check_output(
+            ["git", "show", f"{self.BASE}:experiments/native_slicer_handoff/engine/native_orthotic.py"]
+        )
+        path = REPO / "experiments" / "native_slicer_handoff" / "engine" / "_native_orthotic_de83e057.py"
+        path.write_bytes(source)
+        old_flag = os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+        try:
+            spec = importlib.util.spec_from_file_location("native_orthotic_de83e057", path)
+            baseline = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(baseline)
+            saved = native_orthotic._validate
+            saved_base = baseline._validate
+            native_orthotic._validate = self._keep
+            baseline._validate = self._keep
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    work = Path(td)
+                    right = work / "right.stl"
+                    _y_mirror_stl(self.SAMPLE, right)
+                    feet = (("LEFT", self.SAMPLE), ("RIGHT", right))
+                    for foot, stl in feet:
+                        placed, _meta = prepare_belt_stl(stl)
+                        on_text = {}
+                        for percent in self.PRESETS:
+                            label = f"{foot} {percent}"
+                            print(f"PROOF {label}", flush=True)
+                            current_off, _off = native_orthotic.slice_stl(placed, density_percent=percent)
+                            previous, _prev = baseline.slice_stl(placed, density_percent=percent)
+                            self._assert_same_lines(current_off, previous, f"flag-off {label}")
+                            native_orthotic._validate = saved
+                            os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = "1"
+                            try:
+                                current_on, report = native_orthotic.slice_stl(placed, density_percent=percent)
+                            except native_orthotic.NativeValidationError as exc:
+                                self.fail(f"flag-on {label} checks failed: {exc}")
+                            finally:
+                                os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+                                native_orthotic._validate = self._keep
+                            on_text[percent] = current_on
+                            if percent == 26:
+                                self._assert_same_lines(current_on, current_off, f"flag-on 26 {foot}")
+                            else:
+                                self._assert_same_lines(
+                                    "\n".join(_wall_solid_moves(current_on)),
+                                    "\n".join(_wall_solid_moves(current_off)),
+                                    f"walls {label}",
+                                )
+                                self._assert_same_lines(
+                                    "\n".join(_between_wall_travels(current_on)),
+                                    "\n".join(_between_wall_travels(current_off)),
+                                    f"wall travels {label}",
+                                )
+                            off_feeds = _sparse_feed_by_layer(current_off)
+                            on_feeds = _sparse_feed_by_layer(current_on)
+                            only_on = sorted(set(on_feeds) - set(off_feeds))
+                            only_off = sorted(set(off_feeds) - set(on_feeds))
+                            if only_on or only_off:
+                                print(f"SPARSE_LAYERS {label} only_on={only_on} only_off={only_off}", flush=True)
+                            ratio_feeds = _sparse_ratio_feeds(current_on) if percent == 38 else {}
+                            for layer in set(off_feeds) & set(on_feeds):
+                                feeds = on_feeds[layer]
+                                if percent == 38 and layer > 0:
+                                    pairs = ratio_feeds.get(layer, [])
+                                    interior = [pair for pair in pairs if pair[0] > 1.2]
+                                    if not pairs:
+                                        continue
+                                    for ratio, feed in pairs:
+                                        if ratio > 1.2:
+                                            self.assertLessEqual(feed, 3420, f"{label} layer {layer}")
+                                            if off_feeds[layer] == {"3600"}:
+                                                self.assertEqual(feed, 3420, f"{label} layer {layer}")
+                                        elif abs(ratio - 1.0) <= 0.03:
+                                            # The wall-bond bead stays at the reference feed.
+                                            self.assertEqual({str(feed)}, off_feeds[layer], f"{label} layer {layer}")
+                                else:
+                                    self.assertEqual(feeds, off_feeds[layer], f"{label} layer {layer}")
+                            measured, bond_ratio = _interior_preset(current_on)
+                            overlap = _overlap_mm(report)
+                            self.assertIsNotNone(overlap, label)
+                            self.assertGreaterEqual(overlap, 0.15, label)
+                            self.assertAlmostEqual(bond_ratio, 1.0, places=2)
+                            self.assertAlmostEqual(measured, float(percent), delta=0.6, msg=label)
+                            self.assertEqual(_first_extrude_feed(current_on), "600")
+                            self.assertIn("Y0.090", current_on)
+                            toe, low, high = _toe_first_toolpath(current_on)
+                            self.assertTrue(toe, f"{label} toe-first low={low} high={high}")
+                            self.assertNotIn("\nM562", "\n" + current_on)
+                            self.assertNotIn("\nM567", "\n" + current_on)
+                            line = (
+                                f"WHOLE {foot} requested={percent} measured={measured:.2f} "
+                                f"overlap={overlap:.3f} bond_ratio={bond_ratio:.3f} shell_diff=0"
+                            )
+                            print(line, flush=True)
+                            with open("/tmp/matrix_results.txt", "a", encoding="utf-8") as handle:
+                                handle.write(line + "\n")
+                        for percent, text in on_text.items():
+                            if percent == 26:
+                                continue
+                            gap = _centerline_gap(text, on_text[26])
+                            print(f"CENTERLINE {foot} {percent} vs 26 gap={gap:.4f}", flush=True)
+                            self.assertLess(gap, 0.05, f"{foot} {percent} centerline gap {gap}")
+            finally:
+                native_orthotic._validate = saved
+                baseline._validate = saved_base
+        finally:
+            path.unlink(missing_ok=True)
+            if old_flag is None:
+                os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+            else:
+                os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = old_flag
 
 
 class NativeGeometryTest(unittest.TestCase):
@@ -1758,95 +2197,106 @@ class NativeGeometryTest(unittest.TestCase):
                 native_orthotic._validate = saved
                 reference._validate = saved_old
 
-            for foot_name, solid in (("built", mesh), ("mirrored", _mirror_y(mesh))):
-                with tempfile.TemporaryDirectory() as td:
-                    work = Path(td)
-                    plain = work / "plain.3mf"
-                    _write_soft_pad_3mf(plain, solid, pad_box)
-                    _dest, meta = prepare_belt_3mf(
-                        plain, dest_dir=work / "plain", x_center_mm=140, print_direction="toe_first"
-                    )
-                    base_text, _base_report = native_orthotic.slice_stl(meta["placed_main_stl"], density_percent=26)
-                    previous_base, _previous = reference.slice_stl(meta["placed_main_stl"], density_percent=26)
-                    self.assertEqual(_extrusion_paths(base_text), _extrusion_paths(previous_base))
-                    pad_regions = [{
-                        "triangles": meta["placed_modifiers"][0]["triangles"],
-                        "percent": 20,
-                        "pattern": "gyroid",
-                        "scale": scale,
-                    }]
-                    pad_text, _pad_report = native_orthotic.slice_stl(
-                        meta["placed_main_stl"], density_percent=26, regions=pad_regions
-                    )
-                    self.assertLess(_centerline_gap(pad_text, base_text), 0.05)
-                    self.assertEqual(_travel_lines(pad_text), _travel_lines(base_text))
-                    plane, mid, placed_y = _fragment_anchor(_sparse_infill_by_z(base_text))
-                    placed = np.asarray(meta["placed_modifiers"][0]["triangles"], dtype=float).reshape(-1, 3)
-                    shift = float(placed[:, 0].max()) + pad_box[1]
-                    raw = _fragment_raw_box(length, shift, plane, mid, placed_y, side)
-                    src = work / "sliver.3mf"
-                    _write_soft_pad_3mf(src, solid, pad_box, extra_boxes=(raw,))
-                    _sliver_dest, sliver_meta = prepare_belt_3mf(
-                        src, dest_dir=work / "sliver", x_center_mm=140, print_direction="toe_first"
-                    )
-                    modifier = sliver_meta["placed_modifiers"][0]
-                    regions = [{
-                        "triangles": modifier["triangles"],
-                        "percent": 20,
-                        "pattern": "gyroid",
-                        "scale": scale,
-                    }]
-                    text, _report = native_orthotic.slice_stl(
-                        sliver_meta["placed_main_stl"], density_percent=26, regions=regions
-                    )
-                    previous_text, _old_report = reference.slice_stl(
-                        sliver_meta["placed_main_stl"], density_percent=26, regions=regions
-                    )
-                    fragment = _fragment_polygon(modifier["triangles"], plane)
-                    self.assertIsNotNone(fragment)
-                    self.assertGreaterEqual(fragment.area, 0.5)
-                    self.assertLess(fragment.area, 1.0)
-                    self.assertTrue(fragment.covers(Point(*mid)))
-                    covered = _sparse_lines_in(text, fragment, plane)
-                    field = _sparse_lines_in(base_text, fragment, plane)
-                    previous_lines = _sparse_lines_in(previous_text, fragment, plane)
-                    print(
-                        f"sliver {foot_name} area={fragment.area:.3f} "
-                        f"field={field.length:.3f} now={covered.length:.3f} "
-                        f"da258489={previous_lines.length:.3f}",
-                        flush=True,
-                    )
-                    self.assertGreater(field.length, 0.2)
-                    self.assertLess(covered.symmetric_difference(field).length, 0.02)
-                    self.assertGreater(previous_lines.symmetric_difference(field).length, 0.02)
-                    part = native_orthotic.read_stl(sliver_meta["placed_main_stl"])
-                    sections = native_orthotic.sections_of(part, 0.0)
-                    modifiers = native_orthotic._modifier_layers(sections, regions, 0.0)
-                    layer = next(pair for pair in zip(sections, modifiers) if abs(pair[0]["c"] - plane) < 0.05)
-                    plan = native_orthotic._plan_layer(
-                        layer[0], bottom_shell=False, density_percent=26, modifiers=layer[1]
-                    )
-                    pieces = native_orthotic._split_density(plan["bond_region"], layer[1])
-                    base_piece = next(piece for piece, percent, _scale in pieces if percent is None)
-                    pad_piece = next(piece for piece, percent, _scale in pieces if percent is not None)
-                    # The square hangs into the wall inset. The overlap that
-                    # could have been cut out of the gyroid is the part in
-                    # the sparse interior, and that part stays in the base.
-                    inside = fragment.intersection(plan["bond_region"])
-                    self.assertGreaterEqual(inside.area, 0.5)
-                    self.assertLess(inside.area, 1.0)
-                    self.assertAlmostEqual(base_piece.intersection(inside).area, inside.area, places=3)
-                    self.assertAlmostEqual(pad_piece.intersection(inside).area, 0.0, places=3)
-                    measured = verify_sliced_regions(
-                        src, text, material="apex_core", global_density_pct=26, engine="native"
-                    )["regions"][0]
-                    print(
-                        f"sliver {foot_name} measured={measured['measured_pct']} verified={measured['verified']}",
-                        flush=True,
-                    )
-                    self.assertTrue(measured["verified"], measured["reason"])
-                    self.assertGreaterEqual(measured["measured_pct"], 16.5)
-                    self.assertLessEqual(measured["measured_pct"], 23.5)
+            fixed = os.environ.get("VERTEXSLICE_APEXCORE_FIXED_GYROID")
+            os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = "1"
+            try:
+                for foot_name, solid in (("built", mesh), ("mirrored", _mirror_y(mesh))):
+                    with tempfile.TemporaryDirectory() as td:
+                        work = Path(td)
+                        plain = work / "plain.3mf"
+                        _write_soft_pad_3mf(plain, solid, pad_box)
+                        _dest, meta = prepare_belt_3mf(
+                            plain, dest_dir=work / "plain", x_center_mm=140, print_direction="toe_first"
+                        )
+                        base_text, _base_report = native_orthotic.slice_stl(meta["placed_main_stl"], density_percent=26)
+                        previous_base, _previous = reference.slice_stl(meta["placed_main_stl"], density_percent=26)
+                        self.assertEqual(_extrusion_paths(base_text), _extrusion_paths(previous_base))
+                        pad_regions = [{
+                            "triangles": meta["placed_modifiers"][0]["triangles"],
+                            "percent": 20,
+                            "pattern": "gyroid",
+                            "scale": scale,
+                        }]
+                        pad_text, _pad_report = native_orthotic.slice_stl(
+                            meta["placed_main_stl"], density_percent=26, regions=pad_regions
+                        )
+                        self.assertLess(_centerline_gap(pad_text, base_text), 0.05)
+                        self.assertEqual(_travel_lines(pad_text), _travel_lines(base_text))
+                        plane, mid, placed_y = _fragment_anchor(_sparse_infill_by_z(base_text))
+                        placed = np.asarray(meta["placed_modifiers"][0]["triangles"], dtype=float).reshape(-1, 3)
+                        shift = float(placed[:, 0].max()) + pad_box[1]
+                        raw = _fragment_raw_box(length, shift, plane, mid, placed_y, side)
+                        src = work / "sliver.3mf"
+                        _write_soft_pad_3mf(src, solid, pad_box, extra_boxes=(raw,))
+                        _sliver_dest, sliver_meta = prepare_belt_3mf(
+                            src, dest_dir=work / "sliver", x_center_mm=140, print_direction="toe_first"
+                        )
+                        modifier = sliver_meta["placed_modifiers"][0]
+                        regions = [{
+                            "triangles": modifier["triangles"],
+                            "percent": 20,
+                            "pattern": "gyroid",
+                            "scale": scale,
+                        }]
+                        text, _report = native_orthotic.slice_stl(
+                            sliver_meta["placed_main_stl"], density_percent=26, regions=regions
+                        )
+                        previous_text, _old_report = reference.slice_stl(
+                            sliver_meta["placed_main_stl"], density_percent=26, regions=regions
+                        )
+                        fragment = _fragment_polygon(modifier["triangles"], plane)
+                        self.assertIsNotNone(fragment)
+                        self.assertGreaterEqual(fragment.area, 0.5)
+                        self.assertLess(fragment.area, 1.0)
+                        self.assertTrue(fragment.covers(Point(*mid)))
+                        covered = _sparse_lines_in(text, fragment, plane)
+                        field = _sparse_lines_in(base_text, fragment, plane)
+                        previous_lines = _sparse_lines_in(previous_text, fragment, plane)
+                        print(
+                            f"sliver {foot_name} area={fragment.area:.3f} "
+                            f"field={field.length:.3f} now={covered.length:.3f} "
+                            f"da258489={previous_lines.length:.3f}",
+                            flush=True,
+                        )
+                        self.assertGreater(field.length, 0.2)
+                        # A boundary vertex is rounded to 0.001 mm, so it can sit
+                        # a fraction of that off the chord. It is still that chord.
+                        self.assertLess(covered.difference(field.buffer(0.002)).length, 0.02)
+                        self.assertLess(field.difference(covered.buffer(0.002)).length, 0.02)
+                        self.assertGreater(previous_lines.symmetric_difference(field).length, 0.02)
+                        part = native_orthotic.read_stl(sliver_meta["placed_main_stl"])
+                        sections = native_orthotic.sections_of(part, 0.0)
+                        modifiers = native_orthotic._modifier_layers(sections, regions, 0.0)
+                        layer = next(pair for pair in zip(sections, modifiers) if abs(pair[0]["c"] - plane) < 0.05)
+                        plan = native_orthotic._plan_layer(
+                            layer[0], bottom_shell=False, density_percent=26, modifiers=layer[1]
+                        )
+                        pieces = native_orthotic._split_density(plan["bond_region"], layer[1])
+                        base_piece = next(piece for piece, percent, _scale in pieces if percent is None)
+                        pad_piece = next(piece for piece, percent, _scale in pieces if percent is not None)
+                        # The square hangs into the wall inset. The overlap that
+                        # could have been cut out of the gyroid is the part in
+                        # the sparse interior, and that part stays in the base.
+                        inside = fragment.intersection(plan["bond_region"])
+                        self.assertGreaterEqual(inside.area, 0.5)
+                        self.assertLess(inside.area, 1.0)
+                        self.assertAlmostEqual(base_piece.intersection(inside).area, inside.area, places=3)
+                        self.assertAlmostEqual(pad_piece.intersection(inside).area, 0.0, places=3)
+                        measured = verify_sliced_regions(
+                            src, text, material="apex_core", global_density_pct=26, engine="native"
+                        )["regions"][0]
+                        print(
+                            f"sliver {foot_name} measured={measured['measured_pct']} verified={measured['verified']}",
+                            flush=True,
+                        )
+                        self.assertTrue(measured["verified"], measured["reason"])
+                        self.assertGreaterEqual(measured["measured_pct"], 16.5)
+                        self.assertLessEqual(measured["measured_pct"], 23.5)
+            finally:
+                if fixed is None:
+                    os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+                else:
+                    os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = fixed
         finally:
             path.unlink(missing_ok=True)
 
