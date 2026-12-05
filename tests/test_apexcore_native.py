@@ -1062,12 +1062,14 @@ class NativeGeometryTest(unittest.TestCase):
         foot is the Y mirror. A pad left at the global 26% is refused.
         """
         import native_orthotic
-        from server.region_infill import verify_sliced_regions
+        from server.region_infill import load_stl_triangles, verify_sliced_regions
         from server.threemf_modifiers import prepare_belt_3mf
 
         left = _curved_forefoot_tris()
         boxes = {
-            "air": _forefoot_pad_box(15.0, 80.0, 100.0, 180.0),
+            # One side wall and the air beyond it. The other side of the
+            # section stays outside the pad, so every layer has a baseline.
+            "air": _forefoot_pad_box(15.0, 80.0, 160.0, 210.0),
             "solid": _forefoot_pad_box(80.0, 110.0, 115.0, 165.0),
         }
         for foot_name, mesh in (("built", left), ("mirrored", _mirror_y(left))):
@@ -1080,7 +1082,14 @@ class NativeGeometryTest(unittest.TestCase):
                         src, dest_dir=work / "prep", x_center_mm=140, print_direction="toe_first"
                     )
                     mod = meta["placed_modifiers"][0]
-                    regions = [{"triangles": mod["triangles"], "percent": 20, "pattern": "gyroid"}]
+                    from server.chains.apex_core import regional_infill_scale
+
+                    regions = [{
+                        "triangles": mod["triangles"],
+                        "percent": 20,
+                        "pattern": "gyroid",
+                        "scale": regional_infill_scale(26, 20),
+                    }]
                     text, report = native_orthotic.slice_stl(
                         meta["placed_main_stl"], density_percent=26, regions=regions
                     )
@@ -1116,6 +1125,124 @@ class NativeGeometryTest(unittest.TestCase):
                     self.assertNotIn("\nM562", "\n" + text)
                     self.assertNotIn("\nM567", "\n" + text)
                     self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
+                    gap = _seam_gap(text, load_stl_triangles(meta["placed_main_stl"]), mod["triangles"])
+                    print(
+                        f"curved {foot_name} {label} seam max_gap={gap['max_gap_mm']:.3f} "
+                        f"reach_in={gap['reach_in_mm']:.3f} reach_out={gap['reach_out_mm']:.3f}",
+                        flush=True,
+                    )
+                    self.assertLess(gap["reach_in_mm"], 0.15, gap)
+                    self.assertLess(gap["reach_out_mm"], 0.15, gap)
+
+    def test_flat_slab_pad_on_both_feet(self):
+        """A flat-crowned slab, both hands, a pad in the solid and a pad over one wall and air.
+
+        The crown drops 12% at the edges. The curved forefoot drops 25%.
+        A lower crown leaves travels outside the mirrored foot, so this is
+        the flattest slab that still slices on both feet.
+        """
+        import native_orthotic
+        from server.chains.apex_core import regional_infill_scale
+        from server.region_infill import load_stl_triangles, verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+
+        left = _curved_forefoot_tris(length=180.0, crown=0.12)
+        boxes = {
+            "solid": _forefoot_pad_box(70.0, 110.0, 120.0, 160.0, length=180.0),
+            "air": _forefoot_pad_box(15.0, 70.0, 160.0, 210.0, length=180.0),
+        }
+        scale = regional_infill_scale(26, 20)
+        for foot_name, mesh in (("built", left), ("mirrored", _mirror_y(left))):
+            for label, box in boxes.items():
+                with tempfile.TemporaryDirectory() as td:
+                    work = Path(td)
+                    src = work / "model.3mf"
+                    _write_soft_pad_3mf(src, mesh, box)
+                    _dest, meta = prepare_belt_3mf(
+                        src, dest_dir=work / "prep", x_center_mm=140, print_direction="toe_first"
+                    )
+                    mod = meta["placed_modifiers"][0]
+                    regions = [{"triangles": mod["triangles"], "percent": 20, "pattern": "gyroid", "scale": scale}]
+                    text, report = native_orthotic.slice_stl(
+                        meta["placed_main_stl"], density_percent=26, regions=regions
+                    )
+                    base, _base_report = native_orthotic.slice_stl(meta["placed_main_stl"], density_percent=26)
+                    measured = verify_sliced_regions(
+                        src, text, material="apex_core", global_density_pct=26, engine="native"
+                    )["regions"][0]
+                    ignored = verify_sliced_regions(
+                        src, base, material="apex_core", global_density_pct=26, engine="native"
+                    )["regions"][0]
+                    gap = _seam_gap(text, load_stl_triangles(meta["placed_main_stl"]), mod["triangles"])
+                    print(
+                        f"slab {foot_name} {label} foot={report.get('foot')} "
+                        f"measured={measured['measured_pct']} ignored={ignored['measured_pct']} "
+                        f"max_gap={gap['max_gap_mm']:.3f} reach_in={gap['reach_in_mm']:.3f} "
+                        f"reach_out={gap['reach_out_mm']:.3f}",
+                        flush=True,
+                    )
+                    self.assertTrue(measured["verified"], measured["reason"])
+                    self.assertLessEqual(abs(measured["measured_pct"] - 20.0), 3.5)
+                    self.assertFalse(ignored["verified"], ignored)
+                    self.assertAlmostEqual(ignored["measured_pct"], 26.0, delta=2.0)
+                    self.assertEqual(_wall_xy(text), _wall_xy(base))
+                    self.assertLess(gap["reach_in_mm"], 0.15, gap)
+                    self.assertLess(gap["reach_out_mm"], 0.15, gap)
+                    self.assertNotIn(";TYPE:Internal wall", text)
+
+    def test_global_presets_match_c3b5927_engine(self):
+        """Whole-part 20% and 26% extrusion matches the c3b5927 engine. No modifier."""
+        import importlib.util
+        import subprocess
+
+        import native_orthotic
+
+        self.assertEqual(native_orthotic.DENSITY_SCALE[20], 4.0)
+        self.assertEqual(native_orthotic.DENSITY_SCALE[26], 2.12)
+        source = subprocess.check_output(
+            ["git", "show", "c3b5927fbd:experiments/native_slicer_handoff/engine/native_orthotic.py"]
+        )
+        # The reference module resolves the repo from its own path, so it has
+        # to sit in the engine directory. It is not left there.
+        path = REPO / "experiments" / "native_slicer_handoff" / "engine" / "_native_orthotic_c3b5927.py"
+        path.write_bytes(source)
+        try:
+            spec = importlib.util.spec_from_file_location("native_orthotic_c3b5927", path)
+            old = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(old)
+            self.assertEqual(old.DENSITY_SCALE[20], 4.0)
+            from server.chains.apex_core import prepare_belt_stl
+
+            placed, _meta = prepare_belt_stl(self.SAMPLE)
+
+            def _keep_text(sections, plans, moves, text):
+                return {
+                    "checks": [],
+                    "layers": len(sections),
+                    "foot": "LEFT",
+                    "leaders": 0,
+                    "outside_segments": 0,
+                    "ok": True,
+                }
+
+            # A whole-part 20% slice of this sample is refused by the shared
+            # validator (travel_inside) on this engine and on c3b5927. The
+            # extrusion text is built before that refusal, and that text is
+            # what has to match.
+            saved = native_orthotic._validate
+            saved_old = old._validate
+            native_orthotic._validate = _keep_text
+            old._validate = _keep_text
+            try:
+                for percent in (20, 26):
+                    current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
+                    reference, _old_report = old.slice_stl(placed, density_percent=percent)
+                    self.assertEqual(_extrusion_paths(current), _extrusion_paths(reference))
+            finally:
+                native_orthotic._validate = saved
+                old._validate = saved_old
+        finally:
+            path.unlink(missing_ok=True)
 
     def test_preset_density_changes_infill_length(self):
         from shapely.geometry import LineString, Polygon
@@ -2171,7 +2298,86 @@ def _mesh_xml(object_id: int, tris) -> str:
     )
 
 
-def _curved_forefoot_tris(length: float = 239.0):
+def _extrusion_paths(gcode: str) -> list[str]:
+    """Motion and extrusion lines. Comments and blank lines are not the path."""
+    kept = []
+    for raw in gcode.splitlines():
+        line = raw.split(";", 1)[0].strip()
+        if not line:
+            continue
+        head = line.split()[0]
+        if head in ("G0", "G1", "G2", "G3", "G90", "G91", "M82", "M83"):
+            kept.append(line)
+    return kept
+
+
+def _seam_gap(gcode: str, part_tris, mod_tris) -> dict:
+    """Distance from the shared pad cut to each gyroid field.
+
+    ``reach_*`` is the closest a field comes to that cut. ``max_gap_mm`` is
+    the largest sum of the two distances along the cut.
+    """
+    import numpy as np
+    import shapely
+
+    from server.region_infill import (
+        SPARSE_INSET_MM,
+        _bottom_shell_zs,
+        _layer_heights,
+        _polygonal,
+        _segments_on,
+        _sparse_interior,
+        parse_sparse_segments,
+        section_machine_polygon,
+    )
+
+    segments = parse_sparse_segments(gcode, 0.0)
+    shells = _bottom_shell_zs(gcode)
+    reach_in = None
+    reach_out = None
+    max_gap = 0.0
+    samples = 0
+    for height in _layer_heights(gcode, segments):
+        if height in shells:
+            continue
+        sparse = _sparse_interior(section_machine_polygon(part_tris, height, 0.0), SPARSE_INSET_MM)
+        mod = section_machine_polygon(mod_tris, height, 0.0)
+        if sparse.is_empty or mod.is_empty:
+            continue
+        inside = _polygonal(sparse.intersection(mod))
+        outside = _polygonal(sparse.difference(mod))
+        if inside.is_empty or outside.is_empty or inside.area < 1.0 or outside.area < 1.0:
+            continue
+        shared = inside.boundary.intersection(outside.boundary.buffer(0.08))
+        if shared.is_empty or shared.length < 1.0:
+            continue
+        coords = []
+        for seg in _segments_on(segments, height):
+            coords.append([(float(seg["gx0"]), float(seg["gy0"])), (float(seg["gx1"]), float(seg["gy1"]))])
+        if not coords:
+            continue
+        lines = shapely.linestrings(np.asarray(coords, dtype=np.float64))
+        inside_lines = shapely.union_all(shapely.intersection(lines, inside))
+        outside_lines = shapely.union_all(shapely.intersection(lines, outside))
+        if inside_lines is None or outside_lines is None or inside_lines.is_empty or outside_lines.is_empty:
+            continue
+        for distance in np.arange(0.0, float(shared.length), 2.0):
+            point = shared.interpolate(float(distance))
+            near_in = float(shapely.distance(point, inside_lines))
+            near_out = float(shapely.distance(point, outside_lines))
+            reach_in = near_in if reach_in is None else min(reach_in, near_in)
+            reach_out = near_out if reach_out is None else min(reach_out, near_out)
+            max_gap = max(max_gap, near_in + near_out)
+            samples += 1
+    return {
+        "max_gap_mm": max_gap,
+        "reach_in_mm": 1e9 if reach_in is None else reach_in,
+        "reach_out_mm": 1e9 if reach_out is None else reach_out,
+        "samples": samples,
+    }
+
+
+def _curved_forefoot_tris(length: float = 239.0, crown: float = 0.25):
     """Public stand-in for a belt insole with a thin, tapering forefoot.
 
     About 239 mm long. The toe is a few millimetres thick and the crown is
@@ -2203,7 +2409,7 @@ def _curved_forefoot_tris(length: float = 239.0):
         for j in range(ny + 1):
             side = -1 + 2 * j / ny
             y = side * (neg if side < 0 else pos)
-            zt = max(1.7, thickness * (1 - 0.25 * side * side))
+            zt = max(1.7, thickness * (1 - crown * side * side))
             if 80 < placed_y < 175 and side > 0.4:
                 zt += 14 * ((side - 0.4) / 0.6) * math.sin(math.pi * (placed_y - 80) / 95)
             row.append((raw_x, y, zt))

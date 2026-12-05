@@ -48,6 +48,24 @@ def _xs(box: dict, step: float, margin: float) -> list[float]:
     return out
 
 
+def _closed_box(x0, y0, z0, x1, y1, z1):
+    corners = [
+        (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
+        (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1),
+    ]
+    faces = [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6), (0, 4, 5), (0, 5, 1),
+             (3, 2, 6), (3, 6, 7), (0, 3, 7), (0, 7, 4), (1, 5, 6), (1, 6, 2)]
+    return [tuple(corners[i] for i in face) for face in faces]
+
+
+def _span_gcode(*, gz: float, xs: list[float], y0: float, y1: float) -> str:
+    lines = ["M83", ";TYPE:Sparse infill"]
+    for x in xs:
+        lines.append(f"G0 X{x:.3f} Y{y0:.3f} Z{gz:.3f}")
+        lines.append(f"G1 X{x:.3f} Y{y1:.3f} Z{gz:.3f} E0.40")
+    return "\n".join(lines) + "\n"
+
+
 def _fill_xs(xmin: float, xmax: float, step: float) -> list[float]:
     """Lines across a band, one per ``step``, centered so each sits inside it."""
     width = xmax - xmin
@@ -175,6 +193,25 @@ class AnalyzerTest(unittest.TestCase):
             self.assertEqual(report["verified"], 0, got)
             self.assertLess(got["overlap_fraction"], 0.01)
             self.assertFalse(got["verified"])
+
+    def test_full_cover_layer_is_not_scored_against_another_layer(self):
+        """A pad that fills one section is not compared with a different section."""
+        part = _closed_box(0, 0, 0, 80, 16, 10) + _closed_box(0, 0, 40, 80, 16, 50)
+        pad = _closed_box(0, 0, 0, 80, 16, 10)
+        low = _span_gcode(gz=6.0, xs=[20.0, 40.0, 60.0], y0=1.0, y1=8.0)
+        high = _span_gcode(gz=46.0, xs=[10.0, 30.0, 50.0, 70.0], y0=56.0, y1=64.0)
+        report = analyze_regions(
+            low + high,
+            regions=[{"id": "3", "density": "20%", "triangles": pad, "xmin": 0, "xmax": 80, "ymin": 0, "ymax": 16, "zmin": 0, "zmax": 10}],
+            part_bounds={"xmin": 0, "xmax": 80, "ymin": 0, "ymax": 16, "zmin": 0, "zmax": 50},
+            global_density_pct=26,
+            y_off=0.0,
+            part_tris=part,
+        )
+        got = report["regions"][0]
+        self.assertEqual(report["verified"], 0, got)
+        self.assertIn("same-layer", got["reason"])
+        self.assertIsNone(got["measured_pct"])
 
     def test_inline_orthocad_pack_places_the_modifier(self):
         with tempfile.TemporaryDirectory() as tmp:
