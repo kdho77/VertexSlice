@@ -6,9 +6,11 @@ on:
   push:
     branches:
       - cursor/docker-native-engine-1204
+      - cursor/native-soft-zone-1204
     paths:
       - 'Dockerfile.server-native-patch'
       - 'scripts/native_smoke.py'
+      - 'scripts/native_softpad_smoke.py'
       - '.github/workflows/ghcr-server-native-patch.yml'
 
 permissions:
@@ -45,6 +47,10 @@ jobs:
             -v "$PWD/scripts/native_smoke.py:/tmp/native_smoke.py:ro" \
             -v "$PWD/validation/test_models/orthocad_sample_top_insole.stl:/tmp/sample.stl:ro" \
             "$img" /app/venv/bin/python /tmp/native_smoke.py /tmp/sample.stl
+          docker run --rm -e VS_APEX_CORE_NATIVE=1 \
+            -v "$PWD/scripts/native_softpad_smoke.py:/tmp/native_softpad_smoke.py:ro" \
+            -v "$PWD/validation/test_models/orthocad_sample_top_insole.stl:/tmp/sample.stl:ro" \
+            "$img" /app/venv/bin/python /tmp/native_softpad_smoke.py /tmp/sample.stl
       - name: Health
         run: |
           img=ghcr.io/kdho77/vertexslice-server@${{ steps.build.outputs.digest }}
