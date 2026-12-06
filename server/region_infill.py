@@ -14,8 +14,8 @@ Belt G-code is machine space. A point maps back to the placed model frame
 Orca keeps its locked gantry trim: -1.146 mm on ApexCore, -1.151 mm on
 ApexLight. Native ApexCore does not apply that trim, so native G-code is
 read with ``y_mach_offset = 0``. Passing ``engine="native"`` selects that.
-A file whose header says ``native ApexCore`` is read the same way when the
-caller does not name an engine.
+A file whose header says ``native ApexCore`` or ``native ApexLight`` is
+read the same way when the caller does not name an engine.
 
 Each belt plane ``model Y + model Z = gcode Z`` is cut from the placed part
 mesh and from the modifier mesh. The wall band (two 1.00 mm beads, overlap
@@ -499,7 +499,7 @@ def _model_z_span(poly, y_off: float) -> tuple[float, float] | None:
 
 
 def _native_gcode(gcode: str) -> bool:
-    return "native ApexCore" in gcode
+    return "native ApexCore" in gcode or "native ApexLight" in gcode
 
 
 def resolve_y_offset(material: str | None, fallback: float | None, engine: str | None, gcode: str) -> float:
