@@ -246,6 +246,45 @@ def _toe_first(gcode: str) -> tuple[bool, float | None, float | None]:
     return height_low + 2.0 < height_high, height_low, height_high
 
 
+def _feature_path_mm(gcode: str, feature_name: str, *, reset_on_layer: bool = False) -> float:
+    """Positive-E path length for one Orca TYPE block.
+
+    Orca does not carry ``;TYPE`` across ``;Z:`` layer markers. Older helpers
+    in this file keep the sticky behavior for byte-stable wall-line fixtures.
+ 
+    """
+    feature = ""
+    x = y = None
+    total = 0.0
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            if reset_on_layer:
+                feature = ""
+                x = y = None
+            continue
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        if feature != feature_name:
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if not head.startswith("G1"):
+            continue
+        nx, ny, ne = x, y, None
+        for part in head.split()[1:]:
+            if part.startswith("X"):
+                nx = float(part[1:])
+            elif part.startswith("Y"):
+                ny = float(part[1:])
+            elif part.startswith("E"):
+                ne = float(part[1:])
+        if ne is not None and ne > 0 and nx is not None and ny is not None and x is not None:
+            total += math.hypot(nx - x, ny - y)
+        if nx is not None:
+            x, y = nx, ny
+    return total
+
+
 def _wall_lines(gcode: str) -> list[str]:
     feature = ""
     kept = []
@@ -365,6 +404,27 @@ def _wall_lines_excluding(gcode: str, skip_z: set[str]) -> list[str]:
             feature = raw.split(":", 1)[1].strip()
             continue
         if feature in ("Outer wall", "Inner wall", "Internal solid infill"):
+            head = raw.split(":", 1)[0].strip()
+            if head.startswith("G1") and " E" in head:
+                kept.append(head)
+    return kept
+
+
+def _outer_solid_lines_excluding(gcode: str, skip_z: set[str]) -> list[str]:
+    """Outer wall and internal solid only, still sticky ``;TYPE`` like ``_wall_lines``."""
+    feature = ""
+    z = None
+    kept = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            z = raw.split(":", 1)[1]
+            continue
+        if z is None or z in skip_z:
+            continue
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        if feature in ("Outer wall", "Internal solid infill"):
             head = raw.split(";", 1)[0].strip()
             if head.startswith("G1") and " E" in head:
                 kept.append(head)
@@ -415,9 +475,12 @@ def _sparse_centerlines(gcode: str) -> list[str]:
     return kept
 
 
-# Live image this branch starts from. ApexCore, and ApexLight layers after the
-# first printed one, stay byte-identical to this engine.
+# Live image this branch starts from. ApexCore stays byte-identical to this
+# engine. ApexLight outer walls and sparse centerlines on layers after the
+# first printed one still match it; inner walls follow the Orca sparse-only rule.
 ENGINE_BASE = "5c473eb6573a7508edd74204bd0482f5cc1b50b6"
+# h_curaE golden chain on orthocad_sample_top_insole.stl, Medium ROUND (26%).
+ORCA_INNER_WALL_MM = 50_951.0
 
 
 class SampleSliceTest(unittest.TestCase):
@@ -489,7 +552,7 @@ class SampleSliceTest(unittest.TestCase):
                 )
                 self.assertNotIn("G1 X149.535 Y0.090 E0.12410 F600", plain[26][0])
                 self.assertNotIn("G1 X149.535 Y1.528 E0.17844 F600", plain[26][0])
-                self.assertIn("M73 P0 R94", plain[26][0])
+                self.assertIn("M73 P0 R88", plain[26][0])
                 import native_orthotic
                 from server.chains.apex_core import prepare_belt_stl
 
@@ -505,8 +568,8 @@ class SampleSliceTest(unittest.TestCase):
                 first_z = f"{sections[skip]['c']:.3f}"
                 self.assertEqual(first_z, "2.602")
                 self.assertEqual(
-                    _wall_lines_excluding(plain[26][0], skipped_z | {first_z}),
-                    _wall_lines_excluding(previous, skipped_z | {first_z}),
+                    _outer_solid_lines_excluding(plain[26][0], skipped_z | {first_z}),
+                    _outer_solid_lines_excluding(previous, skipped_z | {first_z}),
                 )
                 self.assertEqual(_sparse_centerlines(plain[26][0]), _sparse_centerlines(previous))
                 from constants import FILAMENT_AREA
@@ -752,6 +815,39 @@ class RoundBladeStartTest(unittest.TestCase):
         skipped = {f"{section['c']:.3f}" for section in sections[:skip]}
         self.assertTrue(skipped.isdisjoint(zs))
         self.assertEqual(zs[0], f"{first['c']:.3f}")
+
+
+class InnerWallParityTest(unittest.TestCase):
+    """Native ApexLight inner wall length vs the golden Orca chain on the Round sample."""
+
+    def test_medium_round_inner_wall_matches_orca_within_three_percent(self):
+        from server.chains.apex_light import run_apex_light
+
+        old = os.environ.get("VERTEXSLICE_APEXLIGHT_NATIVE")
+        os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = "1"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                out, stats = run_apex_light(
+                    SAMPLE,
+                    work_dir=Path(td) / "out",
+                    process_overrides={"sparse_infill_density": "26%"},
+                )
+                text = out.read_text(encoding="utf-8")
+            inner_mm = _feature_path_mm(text, "Inner wall", reset_on_layer=True)
+            err = abs(inner_mm - ORCA_INNER_WALL_MM) / ORCA_INNER_WALL_MM
+            self.assertLess(err, 0.03, f"inner {inner_mm:.1f} mm vs Orca {ORCA_INNER_WALL_MM:.1f} mm")
+            minutes = inner_mm / 42.0 / 60.0
+            orca_minutes = ORCA_INNER_WALL_MM / 42.0 / 60.0
+            print(
+                f"inner wall mm={inner_mm:.1f} vs orca={ORCA_INNER_WALL_MM:.1f} "
+                f"feed-time inner min={minutes:.2f} vs orca {orca_minutes:.2f} chain={stats['chain']}",
+                flush=True,
+            )
+        finally:
+            if old is None:
+                os.environ.pop("VERTEXSLICE_APEXLIGHT_NATIVE", None)
+            else:
+                os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = old
 
 
 class ApexCoreBytesTest(unittest.TestCase):
