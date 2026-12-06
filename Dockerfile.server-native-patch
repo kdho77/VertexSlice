@@ -1,13 +1,11 @@
-# Thin patch on the live production image
-# (sha256:b400369931566629e56674f234990b3477e11f4ffbe4fb6c4dda06ab28cb4998
-#  = 6ab62f57... plus the native engine COPY). No slicer recompile.
-# PR #73 runtime files: the native engine tree, region_infill.py,
-# chains/apex_core.py (soft-pad scale), and app.py (engine=native
-# for the region check). Docs, tests, and scripts stay out.
-FROM ghcr.io/kdho77/vertexslice-server@sha256:b400369931566629e56674f234990b3477e11f4ffbe4fb6c4dda06ab28cb4998
-COPY experiments/native_slicer_handoff/engine /app/experiments/native_slicer_handoff/engine
-COPY server/region_infill.py /app/server/region_infill.py
+# Thin patch on the live production image (e273f2a4 = PR #76 head 5c473eb6, thin).
+# PR #77 head f971bc24 runtime files only: native_orthotic.py, chains/apex_light.py,
+# chains/apex_core.py, region_infill.py. No slicer recompile.
+# VERTEXSLICE_APEXLIGHT_NATIVE stays unset, so ApexLight keeps the Orca chain.
+FROM ghcr.io/kdho77/vertexslice-server@sha256:e273f2a4e82a28ab7bb39a027418da798b58a8695fbbbdf561ee3dfb2ba58deb
+COPY experiments/native_slicer_handoff/engine/native_orthotic.py /app/experiments/native_slicer_handoff/engine/native_orthotic.py
+COPY server/chains/apex_light.py /app/server/chains/apex_light.py
 COPY server/chains/apex_core.py /app/server/chains/apex_core.py
-COPY server/app.py /app/server/app.py
+COPY server/region_infill.py /app/server/region_infill.py
 # Fail the build if the patched runtime cannot import.
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); import native_orthotic, native_validate; from server.chains.apex_core import REGIONAL_SOFT_PAD_SCALE, regional_infill_scale; from server import region_infill, app; assert REGIONAL_SOFT_PAD_SCALE == 3.0; assert hasattr(native_orthotic, '_split_density') or '_split_density' in open('/app/experiments/native_slicer_handoff/engine/native_orthotic.py').read()"
+RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate; from server.chains.apex_light import run_apex_light, apexlight_native_enabled, _run_apex_light_native, APEXLIGHT_NATIVE_CHAIN; from server.chains.apex_core import regional_infill_scale; from server import region_infill, app; p = native_orthotic._LightProfile(); assert p.temp_c == 260 and p.filament_flow == 0.72; assert APEXLIGHT_NATIVE_CHAIN == 'native ApexLight'; assert not apexlight_native_enabled()"
