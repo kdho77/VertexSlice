@@ -1169,22 +1169,17 @@ def _plan_layer(
     walls = []
     for poly in outers:
         walls.append(("outer", _rotate_bottom(_pin_belt_edge(poly.exterior.coords, touching)), wall_w, outer_mm_s))
+        for hole in poly.interiors:
+            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, inner_mm_s))
     for part in _components(material):
         if _rings(part.buffer(-outer_inset)):
             continue
         for bead in _belt_beads(part):
             walls.append(("outer", bead, wall_w, outer_mm_s))
-    # ApexCore keeps a full inner wall on every layer. ApexLight matches the
-    # golden Orca chain: Arachne prints one outer bead on walls-only layers,
-    # then adds the inner wall only once a sparse interior exists.
-    if material_profile is None:
-        for poly in outers:
-            for hole in poly.interiors:
-                walls.append(("inner", _rotate_bottom(hole.coords), wall_w, inner_mm_s))
-        for poly in inners:
-            walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, inner_mm_s))
-            for hole in poly.interiors:
-                walls.append(("inner", _rotate_bottom(hole.coords), wall_w, inner_mm_s))
+    for poly in inners:
+        walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, inner_mm_s))
+        for hole in poly.interiors:
+            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, inner_mm_s))
     infill = []
     bond_region = None
     sparse = False
@@ -1253,14 +1248,6 @@ def _plan_layer(
                 else:
                     infill.extend(_gyroid_in(region, section["c"], base_scale))
             sparse = bool(infill)
-    if material_profile is not None and sparse:
-        for poly in outers:
-            for hole in poly.interiors:
-                walls.append(("inner", _rotate_bottom(hole.coords), wall_w, inner_mm_s))
-        for poly in inners:
-            walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, inner_mm_s))
-            for hole in poly.interiors:
-                walls.append(("inner", _rotate_bottom(hole.coords), wall_w, inner_mm_s))
     return {
         "walls": walls,
         "infill": infill,
