@@ -109,7 +109,6 @@ class TableTest(unittest.TestCase):
     def test_locked_table_and_no_speed_cap(self):
         import native_orthotic
         from extrusion import bead_area
-        from constants import FILAMENT_AREA
 
         shown = {14: 0.482, 20: 0.619, 26: 0.769, 32: 1.0, 38: 1.231}
         for percent, expect in shown.items():
@@ -118,9 +117,14 @@ class TableTest(unittest.TestCase):
         ratios = {percent: shown[percent] / shown[26] for percent in shown}
         self.assertAlmostEqual(ratios[14], 0.482 / 0.769, places=6)
         self.assertAlmostEqual(ratios[38], 1.231 / 0.769, places=6)
-        # 123.1% at the ApexLight 26 mm/s feed stays under 35 mm^3/s. The 57 mm/s cap is ApexCore's.
-        per_mm = bead_area(1.0) * 1.231
-        self.assertLess(per_mm * 26.0, 35.0)
+        # Absolute plastic, not a fraction of the 1.00 mm bead. 0.753 mm^3/mm
+        # at 26 mm/s stays under 35. The 57 mm/s cap is ApexCore's.
+        stated = {14: 0.295, 20: 0.379, 26: 0.471, 32: 0.612, 38: 0.753}
+        for percent, target in stated.items():
+            volume = bead_area(1.0) * 0.72 * native_orthotic.apexlight_sparse_scale(percent, 0.72)
+            self.assertAlmostEqual(volume, native_orthotic.APEXLIGHT_REFERENCE_MM3_PER_MM * shown[percent], places=6)
+            self.assertLess(abs(volume - target) / target, 0.01, percent)
+        self.assertLess(stated[38] * 26.0, 35.0)
         self.assertEqual(native_orthotic.capped_sparse_speed(1.231, 26.0), 26.0)
         self.assertEqual(native_orthotic.capped_sparse_speed(38 / 26, 60.0), 57.0)
         profile = native_orthotic._LightProfile()
@@ -131,8 +135,11 @@ class TableTest(unittest.TestCase):
         self.assertEqual(profile.outer_mm_s, 26.0)
         self.assertEqual(profile.belt_mm_s, 20.0)
         self.assertEqual(profile.retract_mm, 0.0)
-        geometric = bead_area(1.0) / FILAMENT_AREA
-        self.assertAlmostEqual(geometric * 0.72 * shown[26], geometric * 0.72 * 0.769, places=6)
+        self.assertAlmostEqual(
+            bead_area(1.0) * profile.filament_flow * profile.sparse_scale(32),
+            0.612,
+            places=5,
+        )
 
 
 def _sha(text: str) -> str:
@@ -252,10 +259,11 @@ def _wall_lines(gcode: str) -> list[str]:
     return kept
 
 
-def _sparse_rates(gcode: str) -> list[float]:
+def _sparse_segments(gcode: str) -> list[tuple[float, float]]:
+    """Sparse moves as (path mm, filament mm per path mm)."""
     feature = ""
     x = y = None
-    rates = []
+    segments = []
     for raw in gcode.splitlines():
         if raw.startswith(";TYPE:"):
             feature = raw.split(":", 1)[1].strip()
@@ -275,35 +283,55 @@ def _sparse_rates(gcode: str) -> list[float]:
         if feature == "Sparse infill" and "E" in words and x is not None and nx is not None and ny is not None:
             dist = math.hypot(nx - x, ny - y)
             if dist > 0.05:
-                rates.append(words["E"] / dist)
+                segments.append((dist, words["E"] / dist))
         if nx is not None:
             x, y = nx, ny
-    return rates
+    return segments
 
 
-def _median(values: list[float]) -> float:
-    ordered = sorted(values)
-    mid = len(ordered) // 2
-    if len(ordered) % 2:
-        return ordered[mid]
-    return (ordered[mid - 1] + ordered[mid]) / 2.0
-
-
-def _bond_rate() -> float:
-    """Reference bead at filament flow 0.72. Hardness 100% matches this rate."""
-    from constants import FILAMENT_AREA
-    from extrusion import bead_area
-
-    return bead_area(1.0) / FILAMENT_AREA * 0.72
+def _length_weighted_median(segments: list[tuple[float, float]]) -> float:
+    ordered = sorted(segments, key=lambda item: item[1])
+    half = sum(dist for dist, _rate in ordered) / 2.0
+    walked = 0.0
+    for dist, rate in ordered:
+        walked += dist
+        if walked >= half:
+            return rate
+    return ordered[-1][1]
 
 
 def _interior_rate(gcode: str, percent: int) -> float:
-    rates = _sparse_rates(gcode)
-    if percent == 32:
-        return _median(rates)
-    bond = _bond_rate()
-    interior = [rate for rate in rates if abs(rate - bond) / bond > 0.04]
-    return _median(interior)
+    """Filament mm per path mm on the sparse field.
+
+    The wall-bond band is about a tenth of the sparse length and sits at the
+    native bead. The length-weighted median is the field. ``percent`` is unused;
+    the five presets share this measurement.
+    """
+    del percent
+    return _length_weighted_median(_sparse_segments(gcode))
+
+
+def _sparse_centerlines(gcode: str) -> list[str]:
+    """Sparse G1 lines with the E word removed. Spacing and speed, not volume."""
+    feature = ""
+    kept = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        if feature != "Sparse infill":
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if not head.startswith("G1"):
+            continue
+        words = [part for part in head.split() if not part.startswith("E")]
+        kept.append(" ".join(words))
+    return kept
+
+
+# Outer, inner, and solid lines of the Medium sample at 38df978a, before the
+# sparse volume change. Walls and solids must stay on these lines.
+WALLS_AT_BELT_START = "d58290d592cd87ac3c18c08bf7966e863f4387c4f611fb5d806f4589bab5b89e"
 
 
 class SampleSliceTest(unittest.TestCase):
@@ -344,6 +372,26 @@ class SampleSliceTest(unittest.TestCase):
                 medium_interior = _interior_rate(plain[26][0], 26)
                 wall_ref = _wall_lines(plain[26][0])
                 self.assertGreater(len(wall_ref), 100)
+                self.assertEqual(
+                    hashlib.sha256("\n".join(wall_ref).encode()).hexdigest(),
+                    WALLS_AT_BELT_START,
+                )
+                centerlines = _sparse_centerlines(plain[26][0])
+                self.assertGreater(len(centerlines), 100)
+                self.assertEqual(
+                    _layer1_g1(plain[26][0], 5),
+                    [
+                        "G1 X148.535 Y0.090 F600",
+                        "G1 Z1.952 F12720",
+                        "G1 X149.535 Y0.090 E0.12410 F600",
+                        "G1 X149.535 Y1.528 E0.17844 F600",
+                        "G1 X149.092 Y1.597 E0.05572 F600",
+                    ],
+                )
+                self.assertIn("M73 P0 R94", plain[26][0])
+                from constants import FILAMENT_AREA
+
+                stated = {14: 0.295, 20: 0.379, 26: 0.471, 32: 0.612, 38: 0.753}
                 for percent in PRESETS:
                     text, stats = plain[percent]
                     label = LABELS[percent]
@@ -368,7 +416,14 @@ class SampleSliceTest(unittest.TestCase):
                     toe, low, high = _toe_first(text)
                     self.assertTrue(toe, f"{label} toe-first low={low} high={high}")
                     self.assertEqual(_wall_lines(text), wall_ref, label)
+                    self.assertEqual(_sparse_centerlines(text), centerlines, label)
                     interior = _interior_rate(text, percent)
+                    mm3 = interior * FILAMENT_AREA
+                    self.assertLess(
+                        abs(mm3 - stated[percent]) / stated[percent],
+                        0.01,
+                        f"{label} {mm3:.4f} mm^3/mm vs {stated[percent]}",
+                    )
                     ratio = interior / medium_interior
                     expect = {14: 0.482, 20: 0.619, 26: 0.769, 32: 1.0, 38: 1.231}[percent] / 0.769
                     self.assertAlmostEqual(ratio, expect, delta=0.02, msg=f"{label} ratio {ratio} vs {expect}")
@@ -380,7 +435,7 @@ class SampleSliceTest(unittest.TestCase):
                     pad_digest = _sha(pad_text)
                     row = (
                         f"{label} {percent}% sha256={digest} time={stats['elapsed_s']}s "
-                        f"g={stats.get('filament_g')} first={_first_extrude(text)} "
+                        f"g={stats.get('filament_g')} mm3_per_mm={mm3:.4f} first={_first_extrude(text)} "
                         f"toe={low:.2f}->{high:.2f} ratio_vs_medium={ratio:.4f} "
                         f"pad_sha256={pad_digest} pad_time={pad_stats['elapsed_s']}s pad_g={pad_stats.get('filament_g')}"
                     )
