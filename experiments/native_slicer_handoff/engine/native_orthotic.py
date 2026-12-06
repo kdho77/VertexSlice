@@ -2097,21 +2097,93 @@ class _Out:
             self.filament += e
 
 
-def _production_start(density_percent: int = 26, region_percents: list[int] | None = None, profile=None):
+# One bead of belt contact at the toe before the wall climbs. Not a leader loop.
+_BELT_START_MM = 1.0
+
+
+def _apply_apexlight_belt_start(moves):
+    """Make the first extrusion of this layer a bead on the belt at the toe.
+
+    The toe cap's first slice sits above the belt, so the wall seam is near
+    Y 1.5 and the first extruding line would otherwise end there. A 1 mm bead
+    is prepended at Y 0.090, at the seam's own X, and the existing wall follows
+    it. No loop is added. A wall whose first extruding segment is already on
+    the belt is left alone.
+    """
+    updated = []
+    prime = None
+    started = False
+    for kind, pts, width, speed, tag in moves:
+        if not started and kind == "outer" and pts:
+            started = True
+            x0, y0 = float(pts[0][0]), float(pts[0][1])
+            nxt_y = float(pts[1][1]) if len(pts) > 1 else y0
+            already = abs(y0 - BELT_Y) <= 0.02 and abs(nxt_y - BELT_Y) <= 0.02
+            if not already:
+                start = (x0 - _BELT_START_MM, float(BELT_Y))
+                belt = (x0, float(BELT_Y))
+                # ``pts`` already begins at the seam, so the climb is start -> belt -> seam.
+                chain = [start, belt]
+                if abs(y0 - BELT_Y) > 0.02 or abs(x0 - belt[0]) > 1e-6:
+                    pts = chain + list(pts)
+                else:
+                    pts = [start] + list(pts)
+                prime = [start, belt, (x0, y0)]
+        updated.append((kind, pts, width, speed, tag))
+    return updated, prime
+
+
+def _print_minutes(moves_by_layer, sections) -> int:
+    """Whole-print minutes from the feeds already on the moves, plus belt advances."""
+    seconds = 0.0
+    for moves in moves_by_layer:
+        for _kind, pts, _width, speed, _tag in moves:
+            if pts and speed:
+                seconds += _length(pts) / float(speed)
+    for prev, section in zip(sections, sections[1:]):
+        seconds += abs(float(section["c"]) - float(prev["c"])) / PROD_TRAVEL
+    if seconds <= 0.0:
+        return 0
+    return max(1, int(round(seconds / 60.0)))
+
+
+def _production_start(
+    density_percent: int = 26,
+    region_percents: list[int] | None = None,
+    profile=None,
+    minutes: int | None = None,
+):
     """Executable start of an Orca ApexCore file. Temps, fans, and pressure advance are resolved.
 
-    ``profile`` is the ApexLight override. None keeps the ApexCore lines.
+    ``profile`` is the ApexLight override. None keeps the ApexCore lines, including
+    ``M73 P0 R0`` and the preset gyroid percent.
     """
     region_note = ""
     if region_percents:
-        shown = ", ".join(f"{item}%" for item in region_percents)
+        if profile is None:
+            shown = ", ".join(f"{item}%" for item in region_percents)
+        else:
+            shown = ", ".join(
+                f"{item}% preset x{profile.hardness(int(item)):.3f}" for item in region_percents
+            )
         region_note = f" regions {shown}."
     temp = TEMP_C if profile is None else profile.temp_c
     title = "native ApexCore" if profile is None else profile.title
+    if profile is None:
+        infill = f"sparse infill {int(density_percent)}% gyroid."
+        time_line = "M73 P0 R0"
+    else:
+        mult = profile.hardness(int(density_percent))
+        infill = (
+            f"sparse infill fixed {REFERENCE_PERCENT}% gyroid. "
+            f"hardness {mult:.3f} ({int(density_percent)}% preset)."
+        )
+        # R is remaining minutes. R0 is not an estimate.
+        time_line = "M73 P0 R0" if minutes is None else f"M73 P0 R{int(minutes)}"
     lines = [
         "; HEADER_BLOCK_START",
         f"; {title}. No Orca slice. No post-slice rewrite.",
-        f"; layer height {H:.2f} mm. {temp} C. sparse infill {int(density_percent)}% gyroid.{region_note} bottom shells {BOTTOM_SHELL_LAYERS}.",
+        f"; layer height {H:.2f} mm. {temp} C. {infill}{region_note} bottom shells {BOTTOM_SHELL_LAYERS}.",
     ]
     if profile is not None:
         lines.append(
@@ -2128,7 +2200,7 @@ def _production_start(density_percent: int = 26, region_percents: list[int] | No
             "; HEADER_BLOCK_END",
             "",
             "; EXECUTABLE_BLOCK_START",
-            "M73 P0 R0",
+            time_line,
             "M201 X5000 Y5000 Z100 E5000",
             "M203 X500 Y500 Z20 E60",
             "M204 P10000 R1000 T10000",
@@ -2264,7 +2336,7 @@ def _bond_gap(plan):
     return min(gaps)
 
 
-def _validate(sections, plans, moves_by_layer, text: str) -> dict:
+def _validate(sections, plans, moves_by_layer, text: str, prime=None) -> dict:
     checks = []
 
     def add(name, ok, detail):
@@ -2297,8 +2369,8 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
 
     zones = []
     toolpaths = []
-    for plan in plans:
-        zones.append(plan["material"])
+    for index, plan in enumerate(plans):
+        zone = plan["material"]
         lines = []
         for _feature, pts, _w, _s in plan["walls"]:
             if len(pts) >= 2:
@@ -2306,6 +2378,16 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         for pts in plan["infill"]:
             if len(pts) >= 2:
                 lines.append(LineString(pts))
+        # ApexLight's opening segment runs from the belt up to the toe seam.
+        # It is the start of that existing wall, not a new outline, so the
+        # motion check has to know the segment without treating the air
+        # beside it as printable.
+        if prime is not None and index == prime[0]:
+            seg = LineString(prime[1])
+            lines.append(seg)
+            pad = seg.buffer(0.2)
+            zone = pad if zone is None or zone.is_empty else unary_union([zone, pad])
+        zones.append(zone)
         toolpaths.append(unary_union(lines) if lines else None)
     motion = motion_defects(text, zones, toolpaths, island_hops=True)
     belt = belt_start_defects(text, sections)
@@ -2622,13 +2704,20 @@ def build_gcode(
             moves.append(("travel", path, None, PROD_TRAVEL, kind))
         moves_by_layer.append(moves)
         prev = _end_point(moves) or prev
+    prime = None
+    if profile is not None and first_printed_index is not None:
+        updated, segment = _apply_apexlight_belt_start(moves_by_layer[first_printed_index])
+        moves_by_layer[first_printed_index] = updated
+        if segment is not None:
+            prime = (first_printed_index, segment)
     out = _Out()
     if profile is not None:
         out.retract_mm = profile.retract_mm
         out.filament_flow = profile.filament_flow
         out.cap_sparse = profile.cap_sparse
     region_percents = sorted({int(region["percent"]) for region in (regions or [])})
-    for line in _production_start(int(density_percent), region_percents, profile):
+    minutes = _print_minutes(moves_by_layer, sections) if profile is not None else None
+    for line in _production_start(int(density_percent), region_percents, profile, minutes):
         out.add(line)
     printed_fan = 0
     for index, (section, plan, moves) in enumerate(zip(sections, plans, moves_by_layer)):
@@ -2640,11 +2729,22 @@ def build_gcode(
             printed_fan += 1
         out.add(f";Z:{section['c']:.3f}")
         if out.x is None:
-            # The reference parks on the first seam before the first belt advance.
-            seam = _seam_point(plan)
-            if seam is not None:
-                out.add(f"G1 X{seam[0]:.3f} Y{seam[1]:.3f} F{feed(PROD_TRAVEL)}")
-                out.x, out.y = seam
+            # ApexCore parks on the seam at travel speed. ApexLight's first
+            # printed layer parks at F600, on the belt when the bead is there.
+            if profile is not None and index == first_printed_index:
+                if prime is not None and index == prime[0]:
+                    px, py = prime[1][0]
+                else:
+                    seam = _seam_point(plan)
+                    px, py = (None, None) if seam is None else seam
+                if px is not None:
+                    out.add(f"G1 X{px:.3f} Y{py:.3f} F{feed(PROD_FIRST)}")
+                    out.x, out.y = px, py
+            else:
+                seam = _seam_point(plan)
+                if seam is not None:
+                    out.add(f"G1 X{seam[0]:.3f} Y{seam[1]:.3f} F{feed(PROD_TRAVEL)}")
+                    out.x, out.y = seam
         # Bare belt advance at the current nozzle X Y. The seam move is a later travel.
         out.add(f"G1 Z{section['c']:.3f} F{feed(PROD_TRAVEL)}")
         out.z = section["c"]
@@ -2666,7 +2766,7 @@ def build_gcode(
     for line in _production_end(out.filament, len(sections), grams):
         out.add(line)
     text = "\n".join(out.lines) + "\n"
-    report = _validate(sections, plans, moves_by_layer, text)
+    report = _validate(sections, plans, moves_by_layer, text, prime)
     report["filament_mm"] = round(out.filament, 2)
     if grams is not None:
         report["filament_g"] = round(grams, 2)
