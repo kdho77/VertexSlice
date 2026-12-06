@@ -139,12 +139,60 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _layer1_g1(gcode: str, count: int) -> list[str]:
+    """The first `count` G1 lines after the first ;Z: marker."""
+    seen = False
+    lines = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            seen = True
+            continue
+        if not seen:
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if head.startswith("G1"):
+            lines.append(head)
+            if len(lines) >= count:
+                break
+    return lines
+
+
 def _first_extrude(gcode: str) -> str:
+    y, _feed, head = _first_extrude_start(gcode)
+    return head if y is not None else ""
+
+
+def _first_extrude_start(gcode: str) -> tuple[float | None, int | None, str]:
+    """Y and feed at the first positive-E move. Y is the nozzle position then.
+
+    The F word may follow E on the same line. That line's F is the move's feed.
+    """
+    y = None
+    feed = None
     for line in gcode.splitlines():
         head = line.split(";", 1)[0].strip()
-        if head.startswith("G1") and " E" in head and " F" in head:
-            return head
-    return ""
+        if not head.startswith("G1"):
+            continue
+        line_y = None
+        line_f = None
+        line_e = None
+        for word in head.split():
+            if len(word) < 2 or word[0] not in "YFE":
+                continue
+            value = float(word[1:])
+            if word[0] == "Y":
+                line_y = value
+            elif word[0] == "F":
+                line_f = int(value)
+            elif word[0] == "E":
+                line_e = value
+        if line_y is not None:
+            y = line_y
+        if line_f is not None:
+            feed = line_f
+        if line_e is not None and line_e > 0:
+            return y, feed, head
+    return None, None, ""
 
 
 def _toe_first(gcode: str) -> tuple[bool, float | None, float | None]:
@@ -300,8 +348,18 @@ class SampleSliceTest(unittest.TestCase):
                     text, stats = plain[percent]
                     label = LABELS[percent]
                     self.assertLess(stats["elapsed_s"], 120.0, label)
-                    self.assertEqual(_first_extrude(text).split("F", 1)[1], "600")
-                    self.assertIn("Y0.090", text)
+                    start_y, start_f, first_e = _first_extrude_start(text)
+                    self.assertAlmostEqual(start_y, 0.090, places=3, msg=first_e)
+                    self.assertEqual(start_f, 600, first_e)
+                    self.assertIn("Y0.090", first_e)
+                    # The sample's first slice is still the toe cap. The belt bead
+                    # is the start of that layer, not an added leader layer.
+                    self.assertIn(";Z:1.952", text)
+                    self.assertNotIn(";Z:0.651", text)
+                    mult = {14: 0.482, 20: 0.619, 26: 0.769, 32: 1.0, 38: 1.231}[percent]
+                    self.assertIn("sparse infill fixed 26% gyroid.", text)
+                    self.assertIn(f"hardness {mult:.3f} ({percent}% preset).", text)
+                    self.assertNotIn("M73 P0 R0", text)
                     self.assertIn("M109 S260", text)
                     self.assertIn("filament_flow_ratio = 0.72", text)
                     self.assertNotIn("\nM562", "\n" + text)
@@ -327,6 +385,10 @@ class SampleSliceTest(unittest.TestCase):
                         f"pad_sha256={pad_digest} pad_time={pad_stats['elapsed_s']}s pad_g={pad_stats.get('filament_g')}"
                     )
                     print(row, flush=True)
+                    if percent == 26:
+                        print("LAYER1_G1", flush=True)
+                        for line in _layer1_g1(text, 5):
+                            print(line, flush=True)
                     rows.append(row)
                     if artifact:
                         dest = Path(artifact)
@@ -335,6 +397,82 @@ class SampleSliceTest(unittest.TestCase):
                         (dest / f"apexlight_{percent}_pad14.gcode").write_text(pad_text, encoding="utf-8")
                 if artifact:
                     (Path(artifact) / "summary.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        finally:
+            if old is None:
+                os.environ.pop("VERTEXSLICE_APEXLIGHT_NATIVE", None)
+            else:
+                os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = old
+
+
+def _with_toe_blade(path: Path) -> None:
+    """The public sample plus a closed blade past the toe, on the plantar face.
+
+    The blade is in the STL the slicer reads. The slicer does not build it.
+    High raw X is the toe after the toe-first rotation.
+    """
+    data = bytearray(SAMPLE.read_bytes())
+    count = struct.unpack_from("<I", data, 80)[0]
+    x0, x1, y0, y1, z0, z1 = 268.0, 290.0, -6.0, 6.0, 0.0, 4.0
+    corners = {
+        "z0": [((x0, y0, z0), (x1, y0, z0), (x1, y1, z0)), ((x0, y0, z0), (x1, y1, z0), (x0, y1, z0))],
+        "z1": [((x0, y0, z1), (x1, y1, z1), (x1, y0, z1)), ((x0, y0, z1), (x0, y1, z1), (x1, y1, z1))],
+        "y0": [((x0, y0, z0), (x0, y0, z1), (x1, y0, z1)), ((x0, y0, z0), (x1, y0, z1), (x1, y0, z0))],
+        "y1": [((x0, y1, z0), (x1, y1, z0), (x1, y1, z1)), ((x0, y1, z0), (x1, y1, z1), (x0, y1, z1))],
+        "x0": [((x0, y0, z0), (x0, y1, z0), (x0, y1, z1)), ((x0, y0, z0), (x0, y1, z1), (x0, y0, z1))],
+        "x1": [((x1, y0, z0), (x1, y0, z1), (x1, y1, z1)), ((x1, y0, z0), (x1, y1, z1), (x1, y1, z0))],
+    }
+    extra = b""
+    added = 0
+    for pair in corners.values():
+        for tri in pair:
+            flat = [0.0, 0.0, 1.0]
+            for vert in tri:
+                flat.extend(vert)
+            extra += struct.pack("<12fH", *flat, 0)
+            added += 1
+    blob = bytearray(data[:84]) + data[84:] + extra
+    struct.pack_into("<I", blob, 80, count + added)
+    path.write_bytes(blob)
+
+
+class RoundBladeStartTest(unittest.TestCase):
+    """Round sample grind with a CAD blade on the toe. First extrusion is on the belt."""
+
+    def test_blade_is_sliced_and_starts_on_the_belt(self):
+        from server.chains.apex_light import run_apex_light
+
+        old = os.environ.get("VERTEXSLICE_APEXLIGHT_NATIVE")
+        os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = "1"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                src = work / "round_blade.stl"
+                _with_toe_blade(src)
+                out, stats = run_apex_light(
+                    src,
+                    work_dir=work / "out",
+                    process_overrides={"sparse_infill_density": "26%"},
+                )
+                text = out.read_text(encoding="utf-8")
+            self.assertLess(stats["elapsed_s"], 120.0)
+            self.assertGreater(stats.get("native_leaders") or 0, 0)
+            start_y, start_f, first_e = _first_extrude_start(text)
+            self.assertAlmostEqual(start_y, 0.090, places=3, msg=first_e)
+            self.assertEqual(start_f, 600, first_e)
+            self.assertIn(";Z:0.651", text)
+            self.assertIn("sparse infill fixed 26% gyroid.", text)
+            self.assertIn("hardness 0.769 (26% preset).", text)
+            self.assertNotIn("M73 P0 R0", text)
+            self.assertNotIn("\nM562", "\n" + text)
+            self.assertNotIn("\nM567", "\n" + text)
+            toe, low, high = _toe_first(text)
+            self.assertTrue(toe, f"toe-first low={low} high={high}")
+            print(
+                f"round blade sha256={_sha(text)} time={stats['elapsed_s']}s "
+                f"g={stats.get('filament_g')} leaders={stats.get('native_leaders')} "
+                f"first={first_e}",
+                flush=True,
+            )
         finally:
             if old is None:
                 os.environ.pop("VERTEXSLICE_APEXLIGHT_NATIVE", None)
