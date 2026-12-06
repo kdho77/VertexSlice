@@ -264,8 +264,8 @@ def build_prepared_slice(stored: StoredJob) -> PreparedSlice:
     )
 
 
-# One worker thread per process. Job rows sit in the store selected by
-# VERTEXSLICE_JOB_STORE (memory unless redis or postgres is set).
+# Slice worker threads (VERTEXSLICE_SLICE_WORKERS, default 2). Job rows sit in the
+# store selected by VERTEXSLICE_JOB_STORE (memory unless redis or postgres is set).
 slice_queue = SliceJobQueue(run_prepared_slice, build_prepared_slice, job_store_from_env())
 
 

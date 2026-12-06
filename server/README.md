@@ -40,6 +40,8 @@ Set service variables:
 - `VERTEXSLICE_REDIS_URL` — required when the store is `redis` (for example `redis://host:6379/0`)
 - `VERTEXSLICE_JOB_DATABASE_URL` — required when the store is `postgres` (libpq URL)
 - `VERTEXSLICE_JOB_RETENTION_S` — optional finished-job lifetime in seconds. Values below 3600 are raised to 3600.
+- `VERTEXSLICE_SLICE_WORKERS` — concurrent slice slots per process (default `2`, max `8`).
+- `VERTEXSLICE_SLICE_EXECUTOR` — `process` (default) runs each slice in a child process so native ApexCore can use two CPUs; `thread` for in-process mocks/tests.
 
 Health: `GET /health`  
 Slice: `POST /v1/slice` (`multipart/form-data`: `profile_id`, `model` file, optional `wall_loops`, `infill_density`, `print_direction`, `belt_insole_place` default true, optional `material`)
@@ -48,7 +50,7 @@ Slice: `POST /v1/slice` (`multipart/form-data`: `profile_id`, `model` file, opti
 
 ### Slice jobs
 
-One in-process worker runs slices off the HTTP event loop, in FIFO order. `POST /v1/slice` still waits on that worker and returns the same G-code body and headers as before. `POST /v1/slice/jobs` validates the same multipart fields, then returns while the worker is busy. Queue time is not slice time: it is not part of `elapsed_s`, and it is not part of the 260s slicer kill.
+Up to `VERTEXSLICE_SLICE_WORKERS` in-process threads (default 2) run slices off the HTTP event loop, in FIFO order. `POST /v1/slice` still waits on a worker and returns the same G-code body and headers as before. `POST /v1/slice/jobs` validates the same multipart fields, then returns while workers are busy. Queue time is not slice time: it is not part of `elapsed_s`, and it is not part of the 260s slicer kill.
 
 Auth on every job route is the same `X-API-Key` check as `POST /v1/slice`. Validation errors (unknown profile, bad material, bad override, upload over the limit) return the same 4xx immediately and do not enter the queue.
 
@@ -92,7 +94,7 @@ If the client drops a synchronous `POST /v1/slice` while that slice is the one o
 
 ### Capacity
 
-One worker, one slice at a time. Throughput is `3600/S` slices per hour, where `S` is one ApexCore slice on the CPU that runs it. A pair of feet is two jobs. Two orders, both feet, is four. Those jobs wait in line and finish; the wait does not fail them.
+Default two workers, so a left/right pair can slice together when both arrive as sync `POST /v1/slice` calls. Throughput scales with worker count up to CPU/RAM: `workers * 3600/S` slices per hour at saturation, where `S` is one ApexCore slice. Extra jobs wait in line; the wait does not fail them.
 
 | S | slices/hour | queue for the 2nd job | queue for the 4th job |
 |---|---|---|---|
