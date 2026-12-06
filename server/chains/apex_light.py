@@ -73,6 +73,8 @@ def golden_env(
 
 # Native path only. Unset, empty, or anything other than 1 stays on the Orca chain.
 APEXLIGHT_NATIVE_LIMIT_S = 120.0
+# X-Chain on the native path. The Orca path keeps CHAIN_APEX_LIGHT.
+APEXLIGHT_NATIVE_CHAIN = "native ApexLight"
 
 
 def apexlight_native_enabled() -> bool:
@@ -89,7 +91,8 @@ def _run_apex_light_native(
     """Fixed 26% gyroid, ApexLight flow and feeds. The Orca chain does not run.
 
     Placement is the ApexCore belt prep (toe-first, X center 140). The engine
-    pins the belt centerline at Y 0.090. A leader is whatever the CAD mesh
+    pins the belt centerline at Y 0.090. A leading slice whose CAD section
+    never meets that belt is not emitted. A leader is whatever the CAD mesh
     already contains. This function does not build, union, or repair one.
     """
     from server.chains.apex_core import (
@@ -144,7 +147,7 @@ def _run_apex_light_native(
     final = work / "apex_light.gcode"
     final.write_text(text, encoding="utf-8")
     stats = {
-        "chain": CHAIN_APEX_LIGHT,
+        "chain": APEXLIGHT_NATIVE_CHAIN,
         "elapsed_s": round(elapsed, 3),
         "native": "1",
         "belt_y_mach_offset_mm": 0,

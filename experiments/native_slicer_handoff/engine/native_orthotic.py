@@ -2118,40 +2118,89 @@ class _Out:
             self.filament += e
 
 
-# One bead of belt contact at the toe before the wall climbs. Not a leader loop.
-_BELT_START_MM = 1.0
+def _section_on_belt(section) -> bool:
+    """The CAD section reaches the belt face. Same 0.02 test as ``_on_belt``."""
+    for poly in section.get("polys") or []:
+        if _on_belt(poly):
+            return True
+    return False
 
 
-def _apply_apexlight_belt_start(moves):
-    """Make the first extrusion of this layer a bead on the belt at the toe.
+def _leading_off_belt(sections) -> int:
+    """Leading slices whose CAD section never meets the belt.
 
-    The toe cap's first slice sits above the belt, so the wall seam is near
-    Y 1.5 and the first extruding line would otherwise end there. A 1 mm bead
-    is prepended at Y 0.090, at the seam's own X, and the existing wall follows
-    it. No loop is added. A wall whose first extruding segment is already on
-    the belt is left alone.
+    The tolerance is ``_on_belt``'s 0.02 mm, unchanged. A section that passes
+    it is pinned to the Y 0.090 centerline. Only the leading run is dropped.
+    A later slice that lifts off the belt is still printed. When the mesh
+    never meets the belt, nothing is dropped: no contact is invented.
     """
-    updated = []
-    prime = None
-    started = False
-    for kind, pts, width, speed, tag in moves:
-        if not started and kind == "outer" and pts:
-            started = True
-            x0, y0 = float(pts[0][0]), float(pts[0][1])
-            nxt_y = float(pts[1][1]) if len(pts) > 1 else y0
-            already = abs(y0 - BELT_Y) <= 0.02 and abs(nxt_y - BELT_Y) <= 0.02
-            if not already:
-                start = (x0 - _BELT_START_MM, float(BELT_Y))
-                belt = (x0, float(BELT_Y))
-                # ``pts`` already begins at the seam, so the climb is start -> belt -> seam.
-                chain = [start, belt]
-                if abs(y0 - BELT_Y) > 0.02 or abs(x0 - belt[0]) > 1e-6:
-                    pts = chain + list(pts)
-                else:
-                    pts = [start] + list(pts)
-                prime = [start, belt, (x0, y0)]
-        updated.append((kind, pts, width, speed, tag))
-    return updated, prime
+    for index, section in enumerate(sections):
+        if _section_on_belt(section):
+            return index
+    return 0
+
+
+def _point_on_belt(point) -> bool:
+    return abs(float(point[1]) - BELT_Y) <= 0.02
+
+
+def _rotate_onto_belt(pts):
+    """Start a closed outer where its existing belt edge begins.
+
+    Direction and vertices stay as the section produced them. The first
+    segment then lies on Y 0.090. A wall that does not meet the belt, or
+    whose first segment is already on it, is returned unchanged. Nothing
+    is inserted.
+    """
+    if not pts or len(pts) < 2:
+        return pts
+    ring = [(float(x), float(y)) for x, y in pts]
+    closed = math.hypot(ring[0][0] - ring[-1][0], ring[0][1] - ring[-1][1]) < 1e-6
+    body = ring[:-1] if closed and len(ring) >= 4 else ring
+    count = len(body)
+    if count < 2:
+        return pts
+
+    def on(index):
+        return _point_on_belt(body[index])
+
+    if _is_belt_bead(body) or (on(0) and on(1)):
+        return pts
+    entries = [
+        index
+        for index in range(count)
+        if on(index) and on((index + 1) % count) and not on((index - 1) % count)
+    ]
+    if not entries:
+        return pts
+    start = min(entries, key=lambda index: (body[index][0], body[index][1]))
+    if start == 0:
+        return pts
+    spun = body[start:] + body[:start]
+    if closed and len(ring) >= 4:
+        spun = spun + [spun[0]]
+    return spun
+
+
+def _seat_first_wall_on_belt(plan) -> None:
+    """Put the first outer seam on the belt point that wall already has.
+
+    The largest outer is first. When that ring meets the belt, its seam
+    moves to the start of the belt edge. When only a later outer meets the
+    belt, that outer leads the layer. No new point is added.
+    """
+    walls = plan.get("walls")
+    if not walls:
+        return
+    for index, (feature, pts, width, speed) in enumerate(walls):
+        if feature != "outer" or not pts:
+            continue
+        if not any(_point_on_belt(point) for point in pts):
+            continue
+        walls[index] = (feature, _rotate_onto_belt(pts), width, speed)
+        if index != 0:
+            walls.insert(0, walls.pop(index))
+        return
 
 
 def _print_minutes(moves_by_layer, sections) -> int:
@@ -2357,7 +2406,7 @@ def _bond_gap(plan):
     return min(gaps)
 
 
-def _validate(sections, plans, moves_by_layer, text: str, prime=None) -> dict:
+def _validate(sections, plans, moves_by_layer, text: str) -> dict:
     checks = []
 
     def add(name, ok, detail):
@@ -2399,15 +2448,6 @@ def _validate(sections, plans, moves_by_layer, text: str, prime=None) -> dict:
         for pts in plan["infill"]:
             if len(pts) >= 2:
                 lines.append(LineString(pts))
-        # ApexLight's opening segment runs from the belt up to the toe seam.
-        # It is the start of that existing wall, not a new outline, so the
-        # motion check has to know the segment without treating the air
-        # beside it as printable.
-        if prime is not None and index == prime[0]:
-            seg = LineString(prime[1])
-            lines.append(seg)
-            pad = seg.buffer(0.2)
-            zone = pad if zone is None or zone.is_empty else unary_union([zone, pad])
         zones.append(zone)
         toolpaths.append(unary_union(lines) if lines else None)
     motion = motion_defects(text, zones, toolpaths, island_hops=True)
@@ -2664,6 +2704,19 @@ def build_gcode(
                 material_profile=profile,
             )
         )
+    # ApexLight does not print a leading slice that never meets the belt.
+    # The toe cap's first plane can be only the tip of the CAD leader, with
+    # its lowest point well above Y 0.090. Emitting it, or drawing a bead
+    # from the belt up to that tip, would put plastic where the mesh has
+    # none. Slice heights and the belt tolerance stay as they are. Shells
+    # were assigned above, from the original plane order, so dropping the
+    # leading run does not turn a later gyroid layer into a bottom shell.
+    if profile is not None:
+        skip = _leading_off_belt(sections)
+        if skip:
+            sections = sections[skip:]
+            plans = plans[skip:]
+            modifiers = modifiers[skip:]
     moves_by_layer = []
     prev = None
     first_printed = False
@@ -2677,6 +2730,10 @@ def build_gcode(
     match_spacing = profile is None or profile.match_spacing_slowdown
     infill_mm_s = None if profile is None else profile.infill_mm_s
     for section, plan, mods in zip(sections, plans, modifiers):
+        # The first emitted ApexLight layer starts on the belt point of its
+        # own outer wall. The seam moves there. The wall is not extended.
+        if profile is not None and not first_printed:
+            _seat_first_wall_on_belt(plan)
         moves = _emit_paths(section, plan, infill_mm_s)
         has_gyroid = any(kind == "gyroid" for kind, _pts, _w, _s, _tag in moves)
         if (
@@ -2698,9 +2755,8 @@ def build_gcode(
             moves = _scale_extrusion(moves, scale)
         else:
             moves, _scale = _slow(moves, MIN_LAYER_S)
-        # The approved first layer is F600. A short toe used to be slowed
-        # from the outer-wall feed instead, because the empty first belt
-        # step consumed the first-layer cap.
+        # The approved first printed layer is F600. That is the first slice
+        # that meets the belt, not a tip that only floats above it.
         if not first_printed and any(kind != "travel" for kind, _pts, _w, _s, _tag in moves):
             capped = []
             for kind, pts, width, speed, tag in moves:
@@ -2725,12 +2781,6 @@ def build_gcode(
             moves.append(("travel", path, None, PROD_TRAVEL, kind))
         moves_by_layer.append(moves)
         prev = _end_point(moves) or prev
-    prime = None
-    if profile is not None and first_printed_index is not None:
-        updated, segment = _apply_apexlight_belt_start(moves_by_layer[first_printed_index])
-        moves_by_layer[first_printed_index] = updated
-        if segment is not None:
-            prime = (first_printed_index, segment)
     out = _Out()
     if profile is not None:
         out.retract_mm = profile.retract_mm
@@ -2751,16 +2801,16 @@ def build_gcode(
         out.add(f";Z:{section['c']:.3f}")
         if out.x is None:
             # ApexCore parks on the seam at travel speed. ApexLight's first
-            # printed layer parks at F600, on the belt when the bead is there.
+            # printed layer parks at F600, on the belt point the wall starts at.
             if profile is not None and index == first_printed_index:
-                if prime is not None and index == prime[0]:
-                    px, py = prime[1][0]
-                else:
-                    seam = _seam_point(plan)
-                    px, py = (None, None) if seam is None else seam
-                if px is not None:
-                    out.add(f"G1 X{px:.3f} Y{py:.3f} F{feed(PROD_FIRST)}")
-                    out.x, out.y = px, py
+                start = None
+                for kind, pts, _w, _s, _tag in moves:
+                    if kind != "travel" and pts:
+                        start = pts[0]
+                        break
+                if start is not None:
+                    out.add(f"G1 X{start[0]:.3f} Y{start[1]:.3f} F{feed(PROD_FIRST)}")
+                    out.x, out.y = start
             else:
                 seam = _seam_point(plan)
                 if seam is not None:
@@ -2787,7 +2837,7 @@ def build_gcode(
     for line in _production_end(out.filament, len(sections), grams):
         out.add(line)
     text = "\n".join(out.lines) + "\n"
-    report = _validate(sections, plans, moves_by_layer, text, prime)
+    report = _validate(sections, plans, moves_by_layer, text)
     report["filament_mm"] = round(out.filament, 2)
     if grams is not None:
         report["filament_g"] = round(grams, 2)

@@ -74,6 +74,7 @@ class FlagTest(unittest.TestCase):
                         out, stats = run_apex_light(stl, work_dir=work)
                 self.assertEqual(seen, ["h_curaE.py"])
                 self.assertNotIn("native", stats)
+                self.assertEqual(stats["chain"], "apex_light-pr17q-postedit")
                 self.assertIn("orca stand-in", out.read_text(encoding="utf-8"))
         finally:
             if old is None:
@@ -311,6 +312,91 @@ def _interior_rate(gcode: str, percent: int) -> float:
     return _length_weighted_median(_sparse_segments(gcode))
 
 
+def _first_layer_extrusion(gcode: str) -> tuple[set[int], list[float], list[str]]:
+    """Positive-E moves on the first printed layer: feeds, destination Y, lines."""
+    seen = False
+    feeds: set[int] = set()
+    ys: list[float] = []
+    lines: list[str] = []
+    x = y = None
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            if seen:
+                break
+            seen = True
+        if not seen:
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if not head.startswith("G1"):
+            continue
+        nx, ny, ne, nf = x, y, None, None
+        for word in head.split():
+            if len(word) < 2:
+                continue
+            if word[0] == "X":
+                nx = float(word[1:])
+            elif word[0] == "Y":
+                ny = float(word[1:])
+            elif word[0] == "E":
+                ne = float(word[1:])
+            elif word[0] == "F":
+                nf = int(float(word[1:]))
+        if ne is not None and ne > 0 and nx is not None and ny is not None:
+            feeds.add(nf)
+            ys.append(ny)
+            lines.append(head)
+        if nx is not None:
+            x, y = nx, ny
+    return feeds, ys, lines
+
+
+def _wall_lines_excluding(gcode: str, skip_z: set[str]) -> list[str]:
+    """Outer, inner, and solid extrusion lines on every layer except ``skip_z``."""
+    feature = ""
+    z = None
+    kept = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            z = raw.split(":", 1)[1]
+            continue
+        if z is None or z in skip_z:
+            continue
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        if feature in ("Outer wall", "Inner wall", "Internal solid infill"):
+            head = raw.split(";", 1)[0].strip()
+            if head.startswith("G1") and " E" in head:
+                kept.append(head)
+    return kept
+
+
+def _engine_at_commit(sha: str):
+    """The native engine as it was at ``sha``. Sibling modules stay the working tree."""
+    import importlib.util
+    import subprocess
+
+    source = subprocess.check_output(
+        ["git", "show", f"{sha}:experiments/native_slicer_handoff/engine/native_orthotic.py"],
+        cwd=REPO,
+    ).decode("utf-8")
+    engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
+    needle = "ENGINE = Path(__file__).resolve().parent\nREPO = ENGINE.parents[2]\n"
+    if needle not in source:
+        raise AssertionError(f"{sha} engine layout changed")
+    source = source.replace(
+        needle,
+        f"ENGINE = Path({str(engine)!r})\nREPO = Path({str(REPO)!r})\n",
+        1,
+    )
+    path = Path(tempfile.mkdtemp()) / f"native_orthotic_{sha[:12]}.py"
+    path.write_text(source, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(f"native_orthotic_{sha[:12]}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _sparse_centerlines(gcode: str) -> list[str]:
     """Sparse G1 lines with the E word removed. Spacing and speed, not volume."""
     feature = ""
@@ -329,9 +415,9 @@ def _sparse_centerlines(gcode: str) -> list[str]:
     return kept
 
 
-# Outer, inner, and solid lines of the Medium sample at 38df978a, before the
-# sparse volume change. Walls and solids must stay on these lines.
-WALLS_AT_BELT_START = "d58290d592cd87ac3c18c08bf7966e863f4387c4f611fb5d806f4589bab5b89e"
+# Live image this branch starts from. ApexCore, and ApexLight layers after the
+# first printed one, stay byte-identical to this engine.
+ENGINE_BASE = "5c473eb6573a7508edd74204bd0482f5cc1b50b6"
 
 
 class SampleSliceTest(unittest.TestCase):
@@ -372,23 +458,57 @@ class SampleSliceTest(unittest.TestCase):
                 medium_interior = _interior_rate(plain[26][0], 26)
                 wall_ref = _wall_lines(plain[26][0])
                 self.assertGreater(len(wall_ref), 100)
-                self.assertEqual(
-                    hashlib.sha256("\n".join(wall_ref).encode()).hexdigest(),
-                    WALLS_AT_BELT_START,
-                )
                 centerlines = _sparse_centerlines(plain[26][0])
                 self.assertGreater(len(centerlines), 100)
+                # Z 1.952 is the toe tip. Its section stays above the belt, so it
+                # is not printed. The first emitted layer is the next slice,
+                # which does meet the belt, and it starts on that wall's own
+                # belt edge. Nothing is drawn in from Y 0.090 up to the tip.
                 self.assertEqual(
                     _layer1_g1(plain[26][0], 5),
                     [
-                        "G1 X148.535 Y0.090 F600",
-                        "G1 Z1.952 F12720",
-                        "G1 X149.535 Y0.090 E0.12410 F600",
-                        "G1 X149.535 Y1.528 E0.17844 F600",
-                        "G1 X149.092 Y1.597 E0.05572 F600",
+                        "G1 X151.854 Y0.090 F600",
+                        "G1 Z2.602 F12720",
+                        "G1 X151.546 Y0.090 E0.03823 F600",
+                        "G1 X146.004 Y0.090 E0.68770 F600",
+                        "G1 X145.769 Y0.090 E0.02923 F600",
                     ],
                 )
+                first_feeds, first_ys, first_lines = _first_layer_extrusion(plain[26][0])
+                self.assertEqual(first_feeds, {600})
+                self.assertAlmostEqual(first_ys[0], 0.090, places=3)
+                self.assertEqual(
+                    first_lines[:5],
+                    [
+                        "G1 X151.546 Y0.090 E0.03823 F600",
+                        "G1 X146.004 Y0.090 E0.68770 F600",
+                        "G1 X145.769 Y0.090 E0.02923 F600",
+                        "G1 X145.511 Y0.510 E0.06113 F600",
+                        "G1 X145.381 Y0.513 E0.01621 F600",
+                    ],
+                )
+                self.assertNotIn("G1 X149.535 Y0.090 E0.12410 F600", plain[26][0])
+                self.assertNotIn("G1 X149.535 Y1.528 E0.17844 F600", plain[26][0])
                 self.assertIn("M73 P0 R94", plain[26][0])
+                import native_orthotic
+                from server.chains.apex_core import prepare_belt_stl
+
+                placed, _meta = prepare_belt_stl(SAMPLE)
+                previous, _old_report = _engine_at_commit(ENGINE_BASE).slice_stl(
+                    placed, density_percent=26, material="apex_light"
+                )
+                sections = native_orthotic.sections_of(native_orthotic.read_stl(placed), 0.0)
+                skip = native_orthotic._leading_off_belt(sections)
+                self.assertGreater(skip, 0)
+                self.assertGreater(float(sections[0]["polys"][0].bounds[1]), 0.11)
+                skipped_z = {f"{section['c']:.3f}" for section in sections[:skip]}
+                first_z = f"{sections[skip]['c']:.3f}"
+                self.assertEqual(first_z, "2.602")
+                self.assertEqual(
+                    _wall_lines_excluding(plain[26][0], skipped_z | {first_z}),
+                    _wall_lines_excluding(previous, skipped_z | {first_z}),
+                )
+                self.assertEqual(_sparse_centerlines(plain[26][0]), _sparse_centerlines(previous))
                 from constants import FILAMENT_AREA
 
                 stated = {14: 0.295, 20: 0.379, 26: 0.471, 32: 0.612, 38: 0.753}
@@ -396,13 +516,18 @@ class SampleSliceTest(unittest.TestCase):
                     text, stats = plain[percent]
                     label = LABELS[percent]
                     self.assertLess(stats["elapsed_s"], 120.0, label)
+                    self.assertEqual(stats["chain"], "native ApexLight")
                     start_y, start_f, first_e = _first_extrude_start(text)
                     self.assertAlmostEqual(start_y, 0.090, places=3, msg=first_e)
                     self.assertEqual(start_f, 600, first_e)
                     self.assertIn("Y0.090", first_e)
-                    # The sample's first slice is still the toe cap. The belt bead
-                    # is the start of that layer, not an added leader layer.
-                    self.assertIn(";Z:1.952", text)
+                    feeds, ys, _lines = _first_layer_extrusion(text)
+                    self.assertEqual(feeds, {600}, label)
+                    self.assertAlmostEqual(ys[0], 0.090, places=3)
+                    # The floating toe tip is not a printed layer. The first
+                    # slice that meets the belt is.
+                    self.assertNotIn(";Z:1.952", text)
+                    self.assertIn(";Z:2.602", text)
                     self.assertNotIn(";Z:0.651", text)
                     mult = {14: 0.482, 20: 0.619, 26: 0.769, 32: 1.0, 38: 1.231}[percent]
                     self.assertIn("sparse infill fixed 26% gyroid.", text)
@@ -459,15 +584,16 @@ class SampleSliceTest(unittest.TestCase):
                 os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = old
 
 
-def _with_toe_blade(path: Path) -> None:
-    """The public sample plus a closed blade past the toe, on the plantar face.
+def _with_toe_blade(path: Path, z0: float = 0.0, z1: float = 4.0) -> None:
+    """The public sample plus a closed blade past the toe.
 
     The blade is in the STL the slicer reads. The slicer does not build it.
-    High raw X is the toe after the toe-first rotation.
+    High raw X is the toe after the toe-first rotation. ``z0`` of 0 sits on
+    the plantar face. A ``z0`` above that leaves the tip off the belt.
     """
     data = bytearray(SAMPLE.read_bytes())
     count = struct.unpack_from("<I", data, 80)[0]
-    x0, x1, y0, y1, z0, z1 = 268.0, 290.0, -6.0, 6.0, 0.0, 4.0
+    x0, x1, y0, y1 = 268.0, 290.0, -6.0, 6.0
     corners = {
         "z0": [((x0, y0, z0), (x1, y0, z0), (x1, y1, z0)), ((x0, y0, z0), (x1, y1, z0), (x0, y1, z0))],
         "z1": [((x0, y0, z1), (x1, y1, z1), (x1, y0, z1)), ((x0, y0, z1), (x0, y1, z1), (x1, y1, z1))],
@@ -510,10 +636,15 @@ class RoundBladeStartTest(unittest.TestCase):
                 )
                 text = out.read_text(encoding="utf-8")
             self.assertLess(stats["elapsed_s"], 120.0)
+            self.assertEqual(stats["chain"], "native ApexLight")
             self.assertGreater(stats.get("native_leaders") or 0, 0)
             start_y, start_f, first_e = _first_extrude_start(text)
             self.assertAlmostEqual(start_y, 0.090, places=3, msg=first_e)
             self.assertEqual(start_f, 600, first_e)
+            feeds, ys, _lines = _first_layer_extrusion(text)
+            self.assertEqual(feeds, {600})
+            self.assertTrue(ys)
+            self.assertLessEqual(max(ys), 0.11)
             self.assertIn(";Z:0.651", text)
             self.assertIn("sparse infill fixed 26% gyroid.", text)
             self.assertIn("hardness 0.769 (26% preset).", text)
@@ -534,39 +665,103 @@ class RoundBladeStartTest(unittest.TestCase):
             else:
                 os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = old
 
+    def test_floating_toe_is_skipped_until_the_belt(self):
+        """A CAD toe tip whose first slices miss the belt is not printed.
 
-class ApexCoreBytesTest(unittest.TestCase):
-    """The ApexCore engine at c71e2446, flag off and fixed-gyroid on, stays byte-identical."""
+        The blade is raised off the plantar face, so the leading sections
+        float. The first printed layer is the first section that meets the
+        belt, started at Y 0.090 and run at F600. Extrusion stays on the
+        points the section already had.
+        """
+        from server.chains.apex_light import run_apex_light
 
-    BASE = "c71e244680a2e91c217ac88bd2205c7c9a580d1e"
+        old = os.environ.get("VERTEXSLICE_APEXLIGHT_NATIVE")
+        os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = "1"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                src = work / "floating_toe.stl"
+                _with_toe_blade(src, z0=1.6, z1=4.0)
+                out, stats = run_apex_light(
+                    src,
+                    work_dir=work / "out",
+                    process_overrides={"sparse_infill_density": "26%"},
+                )
+                text = out.read_text(encoding="utf-8")
+                self._assert_on_the_section(text, src)
+            self.assertLess(stats["elapsed_s"], 120.0)
+            self.assertEqual(stats["chain"], "native ApexLight")
+            start_y, start_f, first_e = _first_extrude_start(text)
+            self.assertAlmostEqual(start_y, 0.090, places=3, msg=first_e)
+            self.assertEqual(start_f, 600, first_e)
+            feeds, ys, lines = _first_layer_extrusion(text)
+            self.assertEqual(feeds, {600})
+            self.assertAlmostEqual(ys[0], 0.090, places=3)
+            self.assertNotIn("\nM562", "\n" + text)
+            self.assertNotIn("\nM567", "\n" + text)
+            print(
+                f"floating toe sha256={_sha(text)} time={stats['elapsed_s']}s "
+                f"first={first_e} layer_lines={len(lines)}",
+                flush=True,
+            )
+        finally:
+            if old is None:
+                os.environ.pop("VERTEXSLICE_APEXLIGHT_NATIVE", None)
+            else:
+                os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = old
 
-    def test_sample_matches_base_engine(self):
-        import importlib.util
-        import subprocess
-
+    def _assert_on_the_section(self, gcode: str, stl: Path) -> None:
         import native_orthotic
         from server.chains.apex_core import prepare_belt_stl
 
-        source = subprocess.check_output(
-            ["git", "show", f"{self.BASE}:experiments/native_slicer_handoff/engine/native_orthotic.py"],
-            cwd=REPO,
-        ).decode("utf-8")
-        # The base file resolves the repo from its own path. The extracted copy
-        # is not inside the tree, so point those two lines at the real repo.
-        # Sibling modules (constants, extrusion, gyroid) are unchanged at this base.
-        engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
-        needle = "ENGINE = Path(__file__).resolve().parent\nREPO = ENGINE.parents[2]\n"
-        self.assertIn(needle, source)
-        source = source.replace(
-            needle,
-            f"ENGINE = Path({str(engine)!r})\nREPO = Path({str(REPO)!r})\n",
-            1,
+        placed, _meta = prepare_belt_stl(stl)
+        sections = native_orthotic.sections_of(native_orthotic.read_stl(placed), 0.0)
+        skip = native_orthotic._leading_off_belt(sections)
+        self.assertGreater(skip, 0)
+        self.assertGreater(float(sections[0]["polys"][0].bounds[1]), 0.11)
+        first = sections[skip]
+        plan = native_orthotic._plan_layer(
+            first,
+            bottom_shell=skip < native_orthotic.BOTTOM_SHELL_LAYERS,
+            density_percent=26,
+            modifiers=[],
+            material_profile=native_orthotic._LightProfile(),
         )
-        path = Path(tempfile.mkdtemp()) / "native_orthotic_c71e2446.py"
-        path.write_text(source, encoding="utf-8")
-        spec = importlib.util.spec_from_file_location("native_orthotic_c71e2446", path)
-        base = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(base)
+        native_orthotic._seat_first_wall_on_belt(plan)
+        def q(value) -> float:
+            return float(f"{float(value):.3f}")
+
+        planned = set()
+        for _feature, pts, _width, _speed in plan["walls"]:
+            for point in pts:
+                planned.add((q(point[0]), q(point[1])))
+        for pts in plan["infill"]:
+            for point in pts:
+                planned.add((q(point[0]), q(point[1])))
+        _feeds, _ys, lines = _first_layer_extrusion(gcode)
+        self.assertGreater(len(lines), 0)
+        for line in lines:
+            x = y = None
+            for word in line.split():
+                if word.startswith("X"):
+                    x = float(word[1:])
+                elif word.startswith("Y"):
+                    y = float(word[1:])
+            self.assertIn((x, y), planned, line)
+        zs = [raw.split(":", 1)[1] for raw in gcode.splitlines() if raw.startswith(";Z:")]
+        skipped = {f"{section['c']:.3f}" for section in sections[:skip]}
+        self.assertTrue(skipped.isdisjoint(zs))
+        self.assertEqual(zs[0], f"{first['c']:.3f}")
+
+
+class ApexCoreBytesTest(unittest.TestCase):
+    """ApexCore at 5c473eb6, fixed-gyroid off and on, stays byte-identical."""
+
+    def test_sample_matches_base_engine(self):
+        import native_orthotic
+        from server.chains.apex_core import prepare_belt_stl
+
+        base = _engine_at_commit(ENGINE_BASE)
         placed, _meta = prepare_belt_stl(SAMPLE)
         old_fixed = os.environ.get("VERTEXSLICE_APEXCORE_FIXED_GYROID")
         try:
