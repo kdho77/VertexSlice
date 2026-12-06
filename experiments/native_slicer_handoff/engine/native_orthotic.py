@@ -120,9 +120,9 @@ def hardness_multiplier(percent: int) -> float:
     return int(percent) / float(REFERENCE_PERCENT)
 
 
-# ApexLight sparse extrusion versus that same 26% reference bead.
-# Extra Soft / Soft / Medium / Hard / Extra Hard, locked percents.
-# Not preset/26. Medium is 76.9% of the reference bead, not 100%.
+# Locked fractions of the approved thick-line amount, not of the 1.00 mm bead.
+# Extra Soft / Soft / Medium / Hard / Extra Hard. Not preset/26.
+# Medium is 76.9% of that amount, not 100%.
 APEXLIGHT_HARDNESS = {
     14: 0.482,
     20: 0.619,
@@ -130,16 +130,35 @@ APEXLIGHT_HARDNESS = {
     32: 1.0,
     38: 1.231,
 }
+# Hard, 100% of the approved Round thick line, in mm^3 per mm of sparse
+# centerline. bead_area(1.2188) * 0.72 * 1.6509 rounds to this. The other
+# presets are this volume times the fraction above. The 26% centerlines stay.
+APEXLIGHT_REFERENCE_MM3_PER_MM = 0.612
 # ApexLight.json inherits this. Used only for the gram footer on that path.
 APEXLIGHT_FILAMENT_DENSITY_G_PER_CM3 = 1.20
 
 
 def apexlight_hardness_multiplier(percent: int) -> float:
-    """ApexLight sparse multiplier. The five presets only."""
+    """ApexLight fraction of the approved thick-line volume. The five presets only."""
     if int(percent) not in APEXLIGHT_HARDNESS:
         allowed = ", ".join(f"{item}%" for item in sorted(APEXLIGHT_HARDNESS))
         raise NativeUnsupported(f"unsupported density {percent}% (ApexLight presets are {allowed})")
     return APEXLIGHT_HARDNESS[int(percent)]
+
+
+def apexlight_sparse_mm3_per_mm(percent: int) -> float:
+    """Absolute plastic per millimetre of ApexLight sparse centerline."""
+    return APEXLIGHT_REFERENCE_MM3_PER_MM * apexlight_hardness_multiplier(percent)
+
+
+def apexlight_sparse_scale(percent: int, filament_flow: float = 0.72) -> float:
+    """E multiplier on the native 1.00 mm bead that deposits the approved volume.
+
+    Filament flow is applied again when the line is emitted, so the scale is
+    the target volume divided by bead area times that flow. The wall-bond band
+    stays multiplier 1, the native bead. Centerline spacing is not an input.
+    """
+    return apexlight_sparse_mm3_per_mm(percent) / (bead_area(SPARSE_WALL_W) * float(filament_flow))
 
 
 class _LightProfile:
@@ -157,6 +176,7 @@ class _LightProfile:
         self.belt_mm_s = float(light.BELT_WALL_MM_S)
         self.filament_flow = float(light.FLOW_RATIO)
         self.hardness = apexlight_hardness_multiplier
+        self.sparse_scale = lambda percent, flow=self.filament_flow: apexlight_sparse_scale(percent, flow)
         self.fixed_gyroid = True
         self.cap_sparse = False
         self.per_layer_fan = True
@@ -1172,9 +1192,10 @@ def _plan_layer(
                 infill = _concentric(region, wall_w)
             elif (fixed_gyroid_enabled() if material_profile is None else material_profile.fixed_gyroid) and not spacing_only:
                 # Every preset uses the 26% centerlines. ApexCore hardness is
-                # preset/26. ApexLight passes its own table. The wall-bond
+                # preset/26 on the 1.00 mm bead. ApexLight's scale deposits the
+                # approved mm^3 per mm on those same centerlines. The wall-bond
                 # band stays at multiplier 1 either way.
-                flow_of = hardness_multiplier if material_profile is None else material_profile.hardness
+                flow_of = hardness_multiplier if material_profile is None else material_profile.sparse_scale
                 field = _gyroid_in(region, section["c"], scale_for_percent(REFERENCE_PERCENT))
                 zones = []
                 for poly, percent, _scale in modifiers or []:
