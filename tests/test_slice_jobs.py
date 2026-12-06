@@ -1,4 +1,4 @@
-"""Async slice jobs: one FIFO worker, health while a slice runs, byte-identical results.
+"""Async slice jobs: FIFO workers, health while a slice runs, byte-identical results.
 
 The slicer is patched. These tests do not run orca-slicer and do not call production.
 """
@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+
+os.environ.setdefault("VERTEXSLICE_SLICE_WORKERS", "1")
+os.environ.setdefault("VERTEXSLICE_SLICE_EXECUTOR", "thread")
 import re
 import subprocess
 import sys
