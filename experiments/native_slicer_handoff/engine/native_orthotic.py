@@ -55,6 +55,7 @@ MIN_LAYER_S = 4.0
 # (F2100) and 60 mm/s (F3600). The t3038 start block's extra G90, second
 # M83, and M204 S4000 are not part of this profile.
 PROD_TRAVEL = 212.0
+_TRAVEL_FEED = str(feed(PROD_TRAVEL))
 PROD_OUTER = 35.0
 PROD_INNER = 42.0
 PROD_INFILL = 60.0
@@ -2131,55 +2132,71 @@ class _Out:
         self.lines.append(text)
 
     def travel(self, pts, kind):
+        add = self.lines.append
         length = _length(pts)
         do_retract = self.retract_mm > 0 and length > TRAVEL_LIMIT_MM and kind != "same"
         if do_retract:
-            self.add(f"G1 E-{self.retract_mm:.1f} F{RETRACT_F}")
+            add("G1 E-%.1f F%d" % (self.retract_mm, RETRACT_F))
+        x0 = self.x
+        y0 = self.y
         for x, y in pts:
-            if self.x is not None and abs(x - self.x) < 5e-4 and abs(y - self.y) < 5e-4:
+            if x0 is not None and abs(x - x0) < 5e-4 and abs(y - y0) < 5e-4:
                 continue
-            self.add(f"G1 X{x:.3f} Y{y:.3f} F{feed(PROD_TRAVEL)}")
-            self.x, self.y = x, y
+            add("G1 X%.3f Y%.3f F%s" % (x, y, _TRAVEL_FEED))
+            x0, y0 = x, y
+        self.x, self.y = x0, y0
         if do_retract:
-            self.add(f"G1 E{self.retract_mm:.2f} F{RETRACT_F}")
+            add("G1 E%.2f F%d" % (self.retract_mm, RETRACT_F))
 
     def extrude(self, pts, width, speed, feature, belt_mm_s: float | None = None):
+        add = self.lines.append
         if feature != self.feature:
-            self.add(f";TYPE:{feature}")
+            add(";TYPE:%s" % feature)
             self.feature = feature
-        self.add(f";WIDTH:{width:.5f}")
+        add(";WIDTH:%.5f" % width)
         # The nominal width stays 1.00 mm. ``flow`` scales filament length.
         # A sparse segment whose multiplier would exceed 35 mm^3/s is slowed.
         # Walls, solids, and travels do not read ``flow``.
         flow = getattr(pts, "flow", None)
+        area = bead_area(width)
+        x0 = self.x
+        y0 = self.y
+        filament = self.filament
+        scale_flow = self.filament_flow != 1.0
+        filament_flow = self.filament_flow
+        cap = feature == "Sparse infill" and self.cap_sparse
+        belt = belt_mm_s is not None and feature == "Outer wall"
+        feeds = {}
         for index, (x, y) in enumerate(pts):
-            if self.x is None:
-                self.add(f"G1 X{x:.3f} Y{y:.3f} F{feed(PROD_TRAVEL)}")
-                self.x, self.y = x, y
+            if x0 is None:
+                add("G1 X%.3f Y%.3f F%s" % (x, y, _TRAVEL_FEED))
+                x0, y0 = x, y
                 continue
-            dist = math.hypot(x - self.x, y - self.y)
+            dist = math.hypot(x - x0, y - y0)
             if dist < 5e-4:
                 continue
-            e = extrusion_length(width, dist)
-            if self.filament_flow != 1.0:
-                e *= self.filament_flow
+            # Same product as extrusion_length: length * area / filament area.
+            e = dist * area / FILAMENT_AREA
+            if scale_flow:
+                e *= filament_flow
             mult = 1.0
             if flow is not None and index > 0:
                 mult = float(flow[index - 1])
                 e *= mult
             segment_speed = speed
-            if feature == "Sparse infill" and self.cap_sparse:
+            if cap:
                 segment_speed = capped_sparse_speed(mult, speed)
-            elif (
-                belt_mm_s is not None
-                and feature == "Outer wall"
-                and self.y is not None
-                and max(self.y, y) <= 0.1
-            ):
+            elif belt and y0 is not None and max(y0, y) <= 0.1:
                 segment_speed = belt_mm_s
-            self.add(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f} F{feed(segment_speed)}")
-            self.x, self.y = x, y
-            self.filament += e
+            feed_text = feeds.get(segment_speed)
+            if feed_text is None:
+                feed_text = str(feed(segment_speed))
+                feeds[segment_speed] = feed_text
+            add("G1 X%.3f Y%.3f E%.5f F%s" % (x, y, e, feed_text))
+            x0, y0 = x, y
+            filament += e
+        self.x, self.y = x0, y0
+        self.filament = filament
 
 
 def _section_on_belt(section) -> bool:
