@@ -29,6 +29,7 @@ from constants import (
     FLOW_ABS_MAX,
     GYROID_K,
     H,
+    LAYER_STEP,
     OVERLAP,
     SPARSE_WALL_W,
     SQRT2,
@@ -87,8 +88,18 @@ BOND_MIN_MM = 0.15
 class NativeValidationError(RuntimeError):
     def __init__(self, report):
         self.report = report
-        failed = [item["check"] for item in report["checks"] if not item["ok"]]
-        super().__init__("native ApexCore validation failed: " + ", ".join(failed))
+        failed = [item for item in report["checks"] if not item["ok"]]
+        message = "native ApexCore validation failed: " + ", ".join(item["check"] for item in failed)
+        # Other checks keep the historical message (the check name only).
+        # slice_reaches_end carries the reason a short part was refused.
+        details = [
+            str(item["detail"])
+            for item in failed
+            if item.get("check") == "slice_reaches_end" and item.get("detail")
+        ]
+        if details:
+            message += ": " + "; ".join(details)
+        super().__init__(message)
 
 
 class NativeUnsupported(RuntimeError):
@@ -652,6 +663,27 @@ def _cut_shell(shell: np.ndarray, plane: float, yz_min, yz_max):
     return _stitch(segments)
 
 
+def _section_ceiling(zmax: float) -> int:
+    """First layer index that cannot belong to a part ending at ``zmax``.
+
+    ``plane_z(index)`` is ``round(index * LAYER_STEP, 3)``, so the plane that
+    clears ``zmax`` is a little past ``zmax / LAYER_STEP``. The extra indices
+    are rounding margin. Hitting this ceiling means the scan never reached
+    the end of the part.
+    """
+    return int(math.ceil((float(zmax) + 1.0) / LAYER_STEP)) + 2
+
+
+def _refuse_incomplete_slice(detail: str) -> None:
+    """The belt planes stopped short of the mesh. Do not return a partial section list."""
+    raise NativeValidationError(
+        {
+            "checks": [{"check": "slice_reaches_end", "ok": False, "detail": detail}],
+            "ok": False,
+        }
+    )
+
+
 def sections_of(triangles: np.ndarray, x_offset: float):
     yz = triangles[:, :, 1] + triangles[:, :, 2]
     zmax = float(yz.max())
@@ -665,13 +697,25 @@ def sections_of(triangles: np.ndarray, x_offset: float):
     for shell in shells:
         belt = shell[:, :, 1] + shell[:, :, 2]
         shell_yz.append((belt.min(axis=1), belt.max(axis=1)))
+    # Every belt plane through the end of the part. A fixed 499-layer stop
+    # cut the heel off a long insole and still returned G-code.
+    ceiling = _section_ceiling(zmax)
     sections = []
-    for index in range(1, 500):
+    index = 0
+    # clear: a plane past zmax ended the scan. gap: a plane missed the mesh.
+    stop = "clear"
+    while True:
+        index += 1
+        if index > ceiling:
+            stop = "ceiling"
+            break
         c = plane_z(index)
         if c > zmax + 1e-4:
+            stop = "clear"
             break
         if not np.any((yz_min <= c + 1e-6) & (yz_max >= c - 1e-6)):
             if sections:
+                stop = "gap"
                 break
             continue
         solids = []
@@ -715,6 +759,32 @@ def sections_of(triangles: np.ndarray, x_offset: float):
         )
     if not sections:
         raise ValueError("mesh does not intersect any belt layer plane")
+    if stop == "ceiling":
+        _refuse_incomplete_slice(
+            f"layer scan hit safety ceiling {ceiling} derived from part end {zmax:.3f} "
+            "before the plane cleared it; the part was not fully sliced"
+        )
+    # The last emitted plane has to meet the end of the part. plane_z rounds
+    # to 0.001 mm and can sit 0.0004 mm under zmax - one pitch when the next
+    # plane is the first one past the mesh. A scan that stopped early is
+    # short by a full pitch or more and is refused.
+    # A scan that did reach past zmax can still have one plane at the tip
+    # that intersects the mesh and does not form a section (the cap is below
+    # the minimum area). That plane is the end of the part, not a truncated
+    # heel. Dropping it is the same rule as a shorter insole.
+    last = sections[-1]
+    last_c = float(last["c"])
+    last_index = int(last["index"])
+    tip_only = (
+        stop == "clear"
+        and plane_z(last_index + 1) <= zmax + 1e-4
+        and plane_z(last_index + 2) > zmax + 1e-4
+    )
+    if not tip_only and last_c < zmax - LAYER_STEP - 0.001:
+        _refuse_incomplete_slice(
+            f"last section plane {last_c:.3f} is below part end {zmax:.3f} "
+            f"minus one layer pitch {LAYER_STEP:.3f} mm; the part was not fully sliced"
+        )
     return sections
 
 
