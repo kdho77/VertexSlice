@@ -1180,6 +1180,48 @@ def _split_flow_chain(chain, line, zones, bond, soft_cover, soft_boundary, bond_
     return _FlowChain(points, flows)
 
 
+def _rounded_rect_spacing(width: float, height: float) -> float:
+    """Orca Flow::rounded_rectangle_extrusion_spacing. Centerline pitch of a bead."""
+    return width - height * (1.0 - math.pi / 4.0)
+
+
+def _arachne_second_perimeter_mm() -> float:
+    """Section thickness of Orca's 4-to-5 bead transition.
+
+    ``process_arachne`` feeds Arachne an outline already inset by
+    ``(line_width - spacing)`` per side when ``precise_outer_wall`` and wall
+    sequence InnerOuter are on (``PerimeterGenerator.cpp``). ``WallToolPaths``
+    sets ``wall_add_middle_threshold = min_bead_width / perimeter_width``
+    (0.50 at the locked 50% min bead and 1.00 mm line) and
+    ``max_bead_count = 2 * wall_loops`` (4). ``RedistributeBeadingStrategy::
+    getTransitionThickness(4)`` is ``DistributedBeadingStrategy::
+    getTransitionThickness(2) + 2 * spacing``. The even-count distributed
+    transition is ``2.5 * spacing``, so the outline must be thicker than
+    ``4.5 * spacing`` before a bead is added between the two inner walls.
+    Adding the precise-outer-wall inset back gives the section thickness.
+    """
+    spacing = _rounded_rect_spacing(SPARSE_WALL_W, H)
+    return 4.5 * spacing + 2.0 * (SPARSE_WALL_W - spacing)
+
+
+def _second_perimeter_min_mm(material_profile, forefoot_single_wall: bool) -> float:
+    """Section thickness below which the second perimeter is omitted.
+
+    ApexLight is the Arachne transition above. ApexCore's live file then runs
+    ``forefoot_cura_bond``. ``_thick_cura_fill`` deletes the inner wall while
+    the bead envelope is still at most ``_FOREFOOT_THICK_HI`` (7.5 mm) in
+    ``scripts/g2b_heelmod/postprocess_g2b.py``. ``forefoot_last_layer`` also
+    stops that rewrite at belt layer 165 on an orthocad-sized part. That index
+    is not applied here: the belt has no length cap. The 7.5 mm ceiling is
+    used from the toe until a section exceeds it, which is the same place the
+    stock round toe crosses the cutoff, three layers later. After that the
+    Arachne rule applies, so a thinner heel keeps its inner wall.
+    """
+    if material_profile is None and forefoot_single_wall:
+        return 7.5
+    return _arachne_second_perimeter_mm()
+
+
 def _plan_layer(
     section,
     *,
@@ -1188,6 +1230,7 @@ def _plan_layer(
     modifiers=None,
     spacing_only: bool = False,
     material_profile=None,
+    forefoot_single_wall: bool = False,
 ):
     """Two walls, then gyroid at the requested density. A thin section stays walls only.
 
@@ -1227,16 +1270,43 @@ def _plan_layer(
             continue
         for bead in _belt_beads(part):
             walls.append(("outer", bead, wall_w, outer_mm_s))
+    # Second perimeter only. Hole contours on the outer ring stay: those are
+    # the letter cavities, not the toe's inner wall. Placement of a wall that
+    # is emitted is the existing inset (one bead minus the locked overlap).
+    gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
+    infill_inset = inner_inset + gap
+    min_thickness = _second_perimeter_min_mm(material_profile, forefoot_single_wall)
+    core = material.buffer(-min_thickness / 2.0)
+    # Outside the ApexCore forefoot ceiling, an interior the gyroid already
+    # clips into keeps the wall it is bonded to. Dropping the wall and leaving
+    # that infill would fail skin_bond, and the infill is not moved.
+    interior = None
+    if not forefoot_single_wall:
+        interior = material.buffer(-infill_inset)
+    kept = []
     for poly in inners:
+        fits = not core.is_empty and poly.intersects(core)
+        if not fits and interior is not None and not interior.is_empty:
+            piece = poly.intersection(interior)
+            fits = not piece.is_empty and piece.area > 1.0
+        if not fits:
+            continue
+        kept.append(poly)
         walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, inner_mm_s))
         for hole in poly.interiors:
             walls.append(("inner", _rotate_bottom(hole.coords), wall_w, inner_mm_s))
     infill = []
     bond_region = None
     sparse = False
-    if inners:
-        gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
-        region = material.buffer(-(inner_inset + gap)).intersection(material)
+    # While the forefoot ceiling omits the inner wall, the gyroid that was
+    # clipped to it is omitted too. Emitting it with no inner wall fails
+    # skin_bond. After the ceiling releases, and for ApexLight, the region
+    # is the same one the inner wall was inset from.
+    infill_from = kept if forefoot_single_wall else inners
+    if infill_from:
+        region = material.buffer(-infill_inset).intersection(material)
+        if material_profile is None and len(kept) != len(inners):
+            region = region.intersection(unary_union(kept).buffer(1.0))
         bond_region = region
         if not region.is_empty and region.area > 1.0:
             if bottom_shell:
@@ -1309,6 +1379,8 @@ def _plan_layer(
         "bond_region": bond_region,
         "outers": outers,
         "density_percent": density_percent,
+        "second_perimeter": bool(kept),
+        "forefoot_single_wall": bool(forefoot_single_wall),
     }
 
 
@@ -2743,18 +2815,23 @@ def build_gcode(
     modifiers = _modifier_layers(sections, regions or [], x_offset)
     count = len(sections)
     plans = []
+    # ApexCore's forefoot ceiling (7.5 mm) holds from the toe until a section
+    # exceeds it. Later sections, including a thinner heel, use the Arachne rule.
+    forefoot_single_wall = profile is None
     for ordinal, section in enumerate(sections):
         bottom = ordinal < BOTTOM_SHELL_LAYERS
         top = TOP_SHELL_LAYERS > 0 and ordinal >= count - TOP_SHELL_LAYERS
-        plans.append(
-            _plan_layer(
-                section,
-                bottom_shell=bottom or top,
-                density_percent=int(density_percent),
-                modifiers=modifiers[ordinal],
-                material_profile=profile,
-            )
+        plan = _plan_layer(
+            section,
+            bottom_shell=bottom or top,
+            density_percent=int(density_percent),
+            modifiers=modifiers[ordinal],
+            material_profile=profile,
+            forefoot_single_wall=forefoot_single_wall,
         )
+        if forefoot_single_wall and plan["second_perimeter"]:
+            forefoot_single_wall = False
+        plans.append(plan)
     # ApexLight does not print a leading slice that never meets the belt.
     # The toe cap's first plane can be only the tip of the CAD leader, with
     # its lowest point well above Y 0.090. Emitting it, or drawing a bead
@@ -2801,6 +2878,7 @@ def build_gcode(
                 density_percent=int(density_percent),
                 modifiers=mods,
                 spacing_only=True,
+                forefoot_single_wall=plan.get("forefoot_single_wall", False),
             )
             _shadow, scale = _slow(_emit_paths(section, shadow), MIN_LAYER_S)
             moves = _scale_extrusion(moves, scale)
@@ -2873,6 +2951,11 @@ def build_gcode(
         belt_mm_s = None
         if profile is not None and index != first_printed_index:
             belt_mm_s = profile.belt_mm_s
+        # A layer that starts on the same feature the previous layer ended on
+        # still names that feature. Dropping the inner wall leaves the outer
+        # wall as the last extrusion, and the next layer's outer wall would
+        # otherwise carry the previous label only by persistence.
+        out.feature = None
         for kind, pts, width, speed, tag in moves:
             if kind == "travel":
                 out.travel(pts, tag)
