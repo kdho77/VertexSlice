@@ -15,7 +15,6 @@ import math
 import os
 import struct
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -2486,7 +2485,7 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         for kind, pts, _w, _s, tag in moves:
             if kind == "travel" and tag == "unrouted":
                 unrouted += 1
-    from native_validate import belt_start_defects, motion_defects
+    from native_validate import _scan_gcode, belt_start_defects, motion_defects
 
     zones = []
     toolpaths = []
@@ -2501,8 +2500,9 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
                 lines.append(LineString(pts))
         zones.append(zone)
         toolpaths.append(unary_union(lines) if lines else None)
-    motion = motion_defects(text, zones, toolpaths, island_hops=True)
-    belt = belt_start_defects(text, sections)
+    scan = _scan_gcode(text)
+    motion = motion_defects(text, zones, toolpaths, island_hops=True, scan=scan)
+    belt = belt_start_defects(text, sections, scan=scan)
     add("belt_start", belt["ok"], belt["detail"])
     outside = motion["outside"] + unrouted
     outside_mm = motion["outside_mm"]
@@ -2511,18 +2511,7 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         outside == 0 and motion["extruding_lead_ins"] == 0,
         motion["detail"] + f" unrouted={unrouted}",
     )
-    bad_e = 0
-    for line in text.splitlines():
-        code = line.split(";", 1)[0]
-        if not code.startswith("G1") or "E" not in code:
-            continue
-        if "X" not in code and "Y" not in code:
-            continue
-        for word in code.split():
-            if word.startswith("E"):
-                value = float(word[1:])
-                if value <= 0 or value > 20:
-                    bad_e += 1
+    bad_e = scan["bad_e"]
     add("e_sanity", bad_e == 0, f"bad_extrusions={bad_e}")
     gaps = []
     for plan in plans:
@@ -2539,16 +2528,14 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
     else:
         add("skin_bond", False, "no sparse layer produced an infill-to-wall gap")
     # Handedness from the emitted toolpath, not the file name.
+    # The points are the frozen classifier's extrusion list, read from the
+    # same text in memory. classify_points is unchanged.
     foot = "INCONCLUSIVE"
     try:
         sys.path.insert(0, str(REPO / "validation" / "handedness_gates"))
-        from hand_classify import classify_points, extrusions
+        from hand_classify import classify_points
 
-        with tempfile.NamedTemporaryFile(suffix=".gcode", delete=False) as handle:
-            handle.write(text.encode("utf-8"))
-            path = handle.name
-        foot = classify_points(extrusions(path)).get("foot", "INCONCLUSIVE")
-        Path(path).unlink(missing_ok=True)
+        foot = classify_points(scan["hand_points"]).get("foot", "INCONCLUSIVE")
     except Exception as exc:
         foot = f"ERROR {exc}"
     add("handedness", foot in ("LEFT", "RIGHT"), f"foot={foot}")
