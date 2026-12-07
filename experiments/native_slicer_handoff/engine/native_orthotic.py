@@ -311,7 +311,7 @@ def _stitch(segments, tol=1e-5):
     ys = rounded[:, 1].tolist()
     zs = rounded[:, 2].tolist()
     endkey = [(xs[i], ys[i], zs[i]) for i in range(count * 2)]
-    unused = set(range(count))
+    unused = [True] * count
     ends = {}
     for index in range(count):
         ends.setdefault(endkey[2 * index], []).append(index)
@@ -324,9 +324,15 @@ def _stitch(segments, tol=1e-5):
 
     loops = []
     opens = []
-    while unused:
-        start = min(unused)
-        unused.remove(start)
+    cursor = 0
+    while cursor < count:
+        while cursor < count and not unused[cursor]:
+            cursor += 1
+        if cursor >= count:
+            break
+        # Lowest unused index, the same segment min(unused) selected.
+        start = cursor
+        unused[start] = False
         loop = [packed[start, 0], packed[start, 1]]
         start_key = endkey[2 * start]
         cur = endkey[2 * start + 1]
@@ -335,12 +341,12 @@ def _stitch(segments, tol=1e-5):
             guard += 1
             nxt = None
             for cand in ends.get(cur, ()):
-                if cand in unused:
+                if unused[cand]:
                     nxt = cand
                     break
             if nxt is None:
                 break
-            unused.remove(nxt)
+            unused[nxt] = False
             point, cur = other(nxt, cur)
             loop.append(point)
         if cur == start_key and len(loop) >= 4:
@@ -417,24 +423,32 @@ def _shells(tris: np.ndarray, tol: float = 1e-4):
     count = len(tris)
     if count == 0:
         return []
-    parent = np.arange(count, dtype=np.int32)
+    quantized = np.round(tris.reshape(-1, 3) / tol).astype(np.int64)
+    order = np.lexsort((quantized[:, 2], quantized[:, 1], quantized[:, 0]))
+    sorted_q = quantized[order]
+    changed = np.empty(len(quantized), dtype=bool)
+    changed[0] = True
+    changed[1:] = np.any(sorted_q[1:] != sorted_q[:-1], axis=1)
+    gid_sorted = np.cumsum(changed, dtype=np.int32) - 1
+    vertex_of = np.empty(len(quantized), dtype=np.int32)
+    vertex_of[order] = gid_sorted
+    first = [-1] * (int(gid_sorted[-1]) + 1)
+    parent = list(range(count))
+    vertices = vertex_of.tolist()
 
     def find(index):
         while parent[index] != index:
             parent[index] = parent[parent[index]]
-            index = int(parent[index])
+            index = parent[index]
         return index
 
-    quantized = np.round(tris.reshape(-1, 3) / tol).astype(np.int64)
-    xs = quantized[:, 0].tolist()
-    ys = quantized[:, 1].tolist()
-    zs = quantized[:, 2].tolist()
-    buckets = {}
-    for flat, index in enumerate(np.repeat(np.arange(count, dtype=np.int32), 3).tolist()):
-        key = (xs[flat], ys[flat], zs[flat])
-        hit = buckets.get(key)
-        if hit is None:
-            buckets[key] = index
+    # Same link order as the vertex walk: a later triangle joins the earlier
+    # one that already owned the vertex.
+    for flat, vertex in enumerate(vertices):
+        index = flat // 3
+        hit = first[vertex]
+        if hit < 0:
+            first[vertex] = index
         else:
             left, right = find(hit), find(index)
             if left != right:
