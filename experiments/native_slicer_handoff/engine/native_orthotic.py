@@ -663,17 +663,6 @@ def _cut_shell(shell: np.ndarray, plane: float, yz_min, yz_max):
     return _stitch(segments)
 
 
-def _section_ceiling(zmax: float) -> int:
-    """First layer index that cannot belong to a part ending at ``zmax``.
-
-    ``plane_z(index)`` is ``round(index * LAYER_STEP, 3)``, so the plane that
-    clears ``zmax`` is a little past ``zmax / LAYER_STEP``. The extra indices
-    are rounding margin. Hitting this ceiling means the scan never reached
-    the end of the part.
-    """
-    return int(math.ceil((float(zmax) + 1.0) / LAYER_STEP)) + 2
-
-
 def _refuse_incomplete_slice(detail: str) -> None:
     """The belt planes stopped short of the mesh. Do not return a partial section list."""
     raise NativeValidationError(
@@ -697,18 +686,15 @@ def sections_of(triangles: np.ndarray, x_offset: float):
     for shell in shells:
         belt = shell[:, :, 1] + shell[:, :, 2]
         shell_yz.append((belt.min(axis=1), belt.max(axis=1)))
-    # Every belt plane through the end of the part. A fixed 499-layer stop
-    # cut the heel off a long insole and still returned G-code.
-    ceiling = _section_ceiling(zmax)
+    # Every belt plane through the end of the part. A belt printer has no
+    # length limit, so the scan stops only when the plane clears the mesh
+    # or a plane misses the part after slicing has started.
     sections = []
     index = 0
     # clear: a plane past zmax ended the scan. gap: a plane missed the mesh.
     stop = "clear"
     while True:
         index += 1
-        if index > ceiling:
-            stop = "ceiling"
-            break
         c = plane_z(index)
         if c > zmax + 1e-4:
             stop = "clear"
@@ -759,11 +745,6 @@ def sections_of(triangles: np.ndarray, x_offset: float):
         )
     if not sections:
         raise ValueError("mesh does not intersect any belt layer plane")
-    if stop == "ceiling":
-        _refuse_incomplete_slice(
-            f"layer scan hit safety ceiling {ceiling} derived from part end {zmax:.3f} "
-            "before the plane cleared it; the part was not fully sliced"
-        )
     # The last emitted plane has to meet the end of the part. plane_z rounds
     # to 0.001 mm and can sit 0.0004 mm under zmax - one pitch when the next
     # plane is the first one past the mesh. A scan that stopped early is
