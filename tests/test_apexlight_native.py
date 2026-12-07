@@ -350,6 +350,45 @@ def _first_layer_extrusion(gcode: str) -> tuple[set[int], list[float], list[str]
     return feeds, ys, lines
 
 
+def _feature_xy(gcode: str, features: set[str], skip_z: set[str] | None = None) -> list[str]:
+    """Extrusion moves for ``features``, feed word removed, optionally skipping layers."""
+    feature = ""
+    z = None
+    kept = []
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            z = raw.split(":", 1)[1]
+            continue
+        if skip_z and z in skip_z:
+            continue
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        if feature not in features:
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if head.startswith("G1") and " E" in head and ("X" in head or "Y" in head):
+            words = [part for part in head.split() if not part.startswith("F")]
+            kept.append(" ".join(words))
+    return kept
+
+
+def _first_feature_z(gcode: str, feature_name: str) -> str | None:
+    feature = ""
+    z = None
+    for raw in gcode.splitlines():
+        if raw.startswith(";Z:"):
+            z = raw.split(":", 1)[1]
+            continue
+        if raw.startswith(";TYPE:"):
+            feature = raw.split(":", 1)[1].strip()
+            continue
+        head = raw.split(";", 1)[0].strip()
+        if feature == feature_name and head.startswith("G1") and " E" in head:
+            return z
+    return None
+
+
 def _wall_lines_excluding(gcode: str, skip_z: set[str]) -> list[str]:
     """Outer, inner, and solid extrusion lines on every layer except ``skip_z``."""
     feature = ""
@@ -489,7 +528,7 @@ class SampleSliceTest(unittest.TestCase):
                 )
                 self.assertNotIn("G1 X149.535 Y0.090 E0.12410 F600", plain[26][0])
                 self.assertNotIn("G1 X149.535 Y1.528 E0.17844 F600", plain[26][0])
-                self.assertIn("M73 P0 R94", plain[26][0])
+                self.assertIn("M73 P0 R88", plain[26][0])
                 import native_orthotic
                 from server.chains.apex_core import prepare_belt_stl
 
@@ -504,10 +543,13 @@ class SampleSliceTest(unittest.TestCase):
                 skipped_z = {f"{section['c']:.3f}" for section in sections[:skip]}
                 first_z = f"{sections[skip]['c']:.3f}"
                 self.assertEqual(first_z, "2.602")
+                # Outer walls stay on the previous engine. The inner wall is
+                # omitted on the thin toe and first appears at belt layer 118.
                 self.assertEqual(
-                    _wall_lines_excluding(plain[26][0], skipped_z | {first_z}),
-                    _wall_lines_excluding(previous, skipped_z | {first_z}),
+                    _feature_xy(plain[26][0], {"Outer wall"}, skipped_z | {first_z}),
+                    _feature_xy(previous, {"Outer wall"}, skipped_z | {first_z}),
                 )
+                self.assertEqual(_first_feature_z(plain[26][0], "Inner wall"), "78.715")
                 self.assertEqual(_sparse_centerlines(plain[26][0]), _sparse_centerlines(previous))
                 from constants import FILAMENT_AREA
 
@@ -755,9 +797,11 @@ class RoundBladeStartTest(unittest.TestCase):
 
 
 class ApexCoreBytesTest(unittest.TestCase):
-    """ApexCore at 5c473eb6, fixed-gyroid off and on, stays byte-identical."""
+    """ApexCore outer walls stay on the base engine. The inner wall waits for the thick section."""
 
     def test_sample_matches_base_engine(self):
+        from collections import Counter
+
         import native_orthotic
         from server.chains.apex_core import prepare_belt_stl
 
@@ -772,8 +816,18 @@ class ApexCoreBytesTest(unittest.TestCase):
                     os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = fixed
                 current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
                 previous, _old_report = base.slice_stl(placed, density_percent=percent)
-                self.assertEqual(current, previous, f"percent={percent} fixed={fixed}")
-                print(f"ApexCore byte match percent={percent} fixed={fixed} sha256={_sha(current)}", flush=True)
+                self.assertEqual(
+                    _feature_xy(current, {"Outer wall"}),
+                    _feature_xy(previous, {"Outer wall"}),
+                    f"percent={percent} fixed={fixed}",
+                )
+                # Toe gyroid clipped to the omitted inner wall is dropped.
+                # What remains is the previous centerlines, not a moved field.
+                old_lines = Counter(_sparse_centerlines(previous))
+                new_lines = Counter(_sparse_centerlines(current))
+                self.assertFalse(new_lines - old_lines, f"percent={percent} fixed={fixed}")
+                self.assertEqual(_first_feature_z(current, "Inner wall"), "111.893")
+                print(f"ApexCore outer match percent={percent} fixed={fixed} sha256={_sha(current)}", flush=True)
         finally:
             if old_fixed is None:
                 os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
