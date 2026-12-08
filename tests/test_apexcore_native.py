@@ -1782,10 +1782,19 @@ class NativeGeometryTest(unittest.TestCase):
         # The two boxes share y=4 and omit that face, so the void is one loop.
         z0, z1 = 1.0, 3.4
         cavity = _l_cavity(cx, z0, z1)
+        # The block sits past the sole and does not meet it. That is a refused
+        # leader, not an extra outer the letter checks need.
         leader = _box_tris(float(mn[0]) + 30, float(mx[1]) + 3, 0.4, float(mn[0]) + 48, float(mx[1]) + 16, 2.4)
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "named.stl"
-            _write_stl(src, [tuple(map(tuple, tri)) for tri in tris] + cavity + leader)
+            _write_stl(src, [tuple(map(tuple, tri)) for tri in tris] + cavity)
+            refused = Path(td) / "named_leader.stl"
+            _write_stl(refused, [tuple(map(tuple, tri)) for tri in tris] + cavity + leader)
+            with self.assertRaises(native_orthotic.NativeValidationError) as caught:
+                _slice_prepared(refused)
+            refused_checks = {item["check"]: item for item in caught.exception.report["checks"]}
+            self.assertFalse(refused_checks["leader_connection"]["ok"])
+            self.assertGreater(caught.exception.report["leaders"], 0)
             text, report, elapsed = _slice_prepared(src)
             from server.chains.apex_core import prepare_belt_stl
 
@@ -1801,7 +1810,6 @@ class NativeGeometryTest(unittest.TestCase):
             self.assertLess(elapsed, 15.0)
             self.assertEqual(report["foot"], "LEFT")
             self.assertEqual(report["outside_segments"], 0)
-            self.assertGreater(report["leaders"], 0)
             self.assertGreater(report["layers_with_holes"], 0)
             self.assertIn("G1 E-1.5 F1800", text)
             leaked = _infill_in_holes(text, sections)
@@ -1824,7 +1832,6 @@ class NativeGeometryTest(unittest.TestCase):
             self.assertLess(elapsed_r, 15.0)
             self.assertEqual(report_r["foot"], "RIGHT")
             self.assertEqual(report_r["outside_segments"], 0)
-            self.assertGreater(report_r["leaders"], 0)
             self.assertIn("high_x", sides_r)
             self.assertNotIn("low_x", sides_r)
             self.assertIn("G1 E-1.5 F1800", text_r)
@@ -2529,8 +2536,8 @@ class NativeGeometryTest(unittest.TestCase):
     def test_mirrored_name_band_travel_stays_inside(self):
         """Right-foot name band. The 126k stand-in does not cut these chords.
 
-        A Y-mirrored foot with three engraved letter frames on one belt band,
-        plus a leader that does not touch the sole. No patient geometry. A
+        A Y-mirrored foot with three engraved letter frames on one belt band.
+        The heel and arch are separate shells. No patient geometry. A
         straight chord into a letter counter, and a straight hop that shaves
         a scallop on the way to the leader, both leak. Routed, the only
         outside piece is the gap between two loops, and that gap stays a hop.
@@ -3034,7 +3041,7 @@ def _belt_wedge_tris():
 
 
 def _belt_face_letter_tris():
-    """Sole, heel, one-sided arch, separate leader, seven letters on the belt face.
+    """Sole, heel, one-sided arch, seven letters on the belt face.
 
     Each letter is a frame (ABCDEFG, not a name). The counter is the sole left
     inside the frame. The side stroke is 0.22 mm, thin enough that a 0.15 mm
@@ -3047,7 +3054,9 @@ def _belt_face_letter_tris():
     sole = _subdivide(_box_tris(0.0, 0.0, 0.2, 120.0, 80.0, 6.4), 2)
     heel = _box_tris(2.0, 2.0, 6.6, 24.0, 70.0, 12.0)
     arch = _box_tris(40.0, 0.4, 6.5, 70.0, 12.0, 10.5)
-    leader = _box_tris(90.0, 86.0, 0.5, 112.0, 100.0, 5.2)
+    # Reaches raw Y 100 so belt placement stays put, and overlaps the sole
+    # so the neck meets the foot. A block that only starts at Y 86 does not.
+    leader = _box_tris(90.0, 70.0, 0.5, 112.0, 100.0, 5.2)
     letters = []
     raw_y = 20.0
     stroke = 0.22
@@ -3096,7 +3105,7 @@ def _letter_band_box(sections):
 
 
 def _name_band_tris():
-    """Sole, heel, one-sided arch, separate leader, three letter frames on one band.
+    """Sole, heel, one-sided arch, three letter frames on one band.
 
     The frames share a raw-X span so one belt layer cuts every letter. Nothing
     here is a patient name or a scan.
@@ -3104,11 +3113,10 @@ def _name_band_tris():
     sole = _subdivide(_box_tris(0.0, 0.0, 0.2, 120.0, 80.0, 6.4), 2)
     heel = _box_tris(2.0, 2.0, 6.6, 24.0, 70.0, 12.0)
     arch = _box_tris(40.0, 0.4, 6.5, 70.0, 12.0, 10.5)
-    leader = _box_tris(90.0, 86.0, 0.5, 112.0, 100.0, 5.2)
     letters = []
     for x0 in (48.0, 66.0, 84.0):
         letters.extend(_stroke_boxes(x0, 28.0, x0 + 12.0, 52.0, 1.8, 0.8, 3.2))
-    return sole + heel + arch + leader + letters
+    return sole + heel + arch + letters
 
 
 def _letter_notch_clips(text: str, sections) -> int:

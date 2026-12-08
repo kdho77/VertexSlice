@@ -67,9 +67,9 @@ def _engraved_stl(src: Path) -> Path:
     low = pts.min(axis=0)
     high = pts.max(axis=0)
     center = float((low[0] + high[0]) / 2.0)
-    # Synthetic cavity plus a separate CAD leader block. The slicer does not build either.
+    # Synthetic cavity. A block that does not meet the sole is refused
+    # by leader_connection and is covered in test_leader_bond.
     cavity = helpers._l_cavity(center, 1.0, 3.4)
-    leader = helpers._box_tris(float(low[0]) + 30, float(high[1]) + 3, 0.4, float(low[0]) + 48, float(high[1]) + 16, 2.4)
     # Stroke boxes spelling TEST NAME, sitting in the raw frame as their own shells.
     letters = []
     cursor = float(low[0]) + 8.0
@@ -81,7 +81,7 @@ def _engraved_stl(src: Path) -> Path:
     dest = src
     helpers._write_stl(
         dest,
-        [tuple(map(tuple, tri)) for tri in tris] + cavity + leader + letters,
+        [tuple(map(tuple, tri)) for tri in tris] + cavity + letters,
     )
     return dest
 
