@@ -154,6 +154,45 @@ def annotate_queue_timing(
     return out
 
 
+def _slice_error_status(exc: BaseException) -> int | None:
+    """Status the HTTP handler would send. None when this process does not map it."""
+    if isinstance(exc, HTTPException):
+        return int(exc.status_code)
+    mapped = {
+        "NativeSliceFailed": 422,
+        "ModifierRegionsNotApplied": 422,
+        "ThreemfError": 400,
+        "SliceTimeoutError": 504,
+    }.get(type(exc).__name__)
+    if mapped is not None:
+        return mapped
+    if isinstance(exc, (RuntimeError, ValueError)):
+        return 500
+    return None
+
+
+def _slice_error_detail(exc: BaseException) -> str:
+    if isinstance(exc, HTTPException):
+        detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+    else:
+        detail = str(exc)
+    text = " ".join(detail.split())
+    if len(text) > 800:
+        return text[:800]
+    return text
+
+
+def log_slice_error(exc: BaseException) -> None:
+    """One line: class, status, and detail. No mesh bytes and no upload name."""
+    status = _slice_error_status(exc)
+    configure_slice_logger().info(
+        "slice_error class=%s status=%s detail=%s",
+        type(exc).__name__,
+        "" if status is None else status,
+        _slice_error_detail(exc),
+    )
+
+
 def log_slice_timing(
     item: WorkItem,
     profile_id: str,
@@ -569,6 +608,8 @@ class SliceJobQueue:
             item.error = exc
             if isinstance(exc, HTTPException):
                 exc.headers = annotate_queue_timing(exc.headers, queue_wait_s, item.arrived_at)
+            if not isinstance(exc, RequestCancelled):
+                log_slice_error(exc)
         finally:
             if not profile_id and item.stored is not None:
                 profile_id = item.stored.profile_id
@@ -593,6 +634,7 @@ class SliceJobQueue:
         from server.slice_process_runner import (
             SliceProcessError,
             prepared_to_blob,
+            reraise_slice_payload,
             reraise_slice_process_error,
             run_prepared_blob,
         )
@@ -607,16 +649,25 @@ class SliceJobQueue:
                     time.sleep(0.01)
                     item.child_pid = _pool_worker_pid(pool)
             try:
-                return future.result()
+                result = future.result()
             except BrokenProcessPool:
                 if item.cancel.is_set():
                     raise RequestCancelled() from None
                 raise
             except SliceProcessError as exc:
+                # A raised copy still unpickles. It is a normal result: this slot stays up.
                 reraise_slice_process_error(exc)
                 raise
+            if isinstance(result, dict) and not result.get("ok", False):
+                reraise_slice_payload(result)
+            if isinstance(result, dict):
+                return result["text"], dict(result.get("headers") or {})
+            return result
         finally:
-            if item.cancel.is_set() or getattr(pool, "_broken", False):
+            # A child Python exception is returned as data. Only a cancel, or a
+            # worker that actually died, replaces this slot. The next job on a
+            # live slot must keep this pool.
+            if item.cancel.is_set() or getattr(pool, "_broken", False) or _pool_dead(pool):
                 self._replace_pool(slot)
 
     def _finish_stored(self, item: WorkItem) -> None:

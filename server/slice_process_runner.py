@@ -11,7 +11,14 @@ from server.jobs import PreparedSlice
 
 
 class SliceProcessError(Exception):
-    """Pickle-safe copy of a slice failure, rebuilt into the original type in the parent."""
+    """Pickle-safe copy of a slice failure, rebuilt into the original type in the parent.
+
+    BaseException's default pickle calls ``cls(*exc.args)``. ``args`` is only the
+    message, so the parent used to die in ``ForkingPickler.loads`` with
+    ``TypeError: SliceProcessError.__init__() missing 5 required positional
+    arguments`` and then mark that slot's pool broken. ``__reduce__`` passes every
+    field the constructor requires.
+    """
 
     def __init__(
         self,
@@ -26,10 +33,16 @@ class SliceProcessError(Exception):
         super().__init__(str(text))
         self.module = module
         self.qualname = qualname
-        self.exc_args = exc_args
+        self.exc_args = tuple(exc_args)
         self.status_code = status_code
         self.detail = detail
-        self.headers = headers
+        self.headers = None if headers is None else {str(key): str(value) for key, value in dict(headers).items()}
+
+    def __reduce__(self):
+        return (
+            SliceProcessError,
+            (self.module, self.qualname, self.exc_args, self.status_code, self.detail, self.headers),
+        )
 
 
 def pool_initializer() -> None:
@@ -75,6 +88,49 @@ def reraise_slice_process_error(exc: SliceProcessError) -> None:
     raise cls(*exc.exc_args) from None
 
 
+def reraise_slice_payload(payload: dict) -> None:
+    """Rebuild the child failure from the plain dict the worker returned."""
+    args = payload.get("exc_args") or ()
+    reraise_slice_process_error(
+        SliceProcessError(
+            str(payload.get("module") or ""),
+            str(payload.get("qualname") or "Exception"),
+            tuple(args),
+            payload.get("status_code"),
+            payload.get("detail"),
+            payload.get("headers"),
+        )
+    )
+
+
+def raise_error_probe(filename: str) -> None:
+    """Raise a synthetic failure for a ``probe-`` filename. Any other name returns.
+
+    ``VERTEXSLICE_ERROR_PROBE=1`` is the only switch. Production leaves it unset,
+    so a real upload name cannot take this path. The model bytes are not read.
+    """
+    name = filename or ""
+    if not name.startswith("probe-"):
+        return
+    kind, _, rest = name.partition("|")
+    if kind == "probe-http":
+        from fastapi import HTTPException
+
+        code_text, _, detail = rest.partition("|")
+        raise HTTPException(
+            status_code=int(code_text),
+            detail=detail,
+            headers={"X-Slice-Seconds": "1.500", "X-Test-Marker": "kept"},
+        )
+    if kind == "probe-native":
+        from server.chains.apex_core import NativeSliceFailed
+
+        raise NativeSliceFailed(rest)
+    if kind == "probe-runtime":
+        raise RuntimeError(rest)
+    raise RuntimeError("unknown slice error probe")
+
+
 def _isolation_probe(blob: dict) -> tuple[str, dict[str, str]]:
     """Test hook. VERTEXSLICE_ISOLATION_PROBE=1 makes the child wait, then return fixed bytes.
 
@@ -96,9 +152,25 @@ def _isolation_probe(blob: dict) -> tuple[str, dict[str, str]]:
     return f"; probe {name}\n", {"X-Slice-Seconds": "0.010"}
 
 
-def run_prepared_blob(blob: dict) -> tuple[str, dict[str, str]]:
+def _error_dict(exc: BaseException) -> dict:
+    """Fields the parent needs. No traceback, model bytes, or filename."""
+    frozen = exc if isinstance(exc, SliceProcessError) else freeze_slice_error(exc)
+    return {
+        "ok": False,
+        "module": frozen.module,
+        "qualname": frozen.qualname,
+        "exc_args": tuple(frozen.exc_args),
+        "status_code": frozen.status_code,
+        "detail": frozen.detail,
+        "headers": frozen.headers,
+    }
+
+
+def _run_prepared_blob(blob: dict) -> tuple[str, dict[str, str]]:
     if os.environ.get("VERTEXSLICE_ISOLATION_PROBE") == "1":
         return _isolation_probe(blob)
+    if os.environ.get("VERTEXSLICE_ERROR_PROBE") == "1":
+        raise_error_probe(str(blob.get("filename") or ""))
     from server.app import run_prepared_slice
     from server.profile_registry import get_profile
 
@@ -116,9 +188,19 @@ def run_prepared_blob(blob: dict) -> tuple[str, dict[str, str]]:
         belt_insole_place=blob["belt_insole_place"],
         timeout_s=blob["timeout_s"],
     )
+    return run_prepared_slice(prepared)
+
+
+def run_prepared_blob(blob: dict) -> dict:
+    """Run one slice. Failures return a plain dict so the pool stays usable.
+
+    Raising across ``ProcessPoolExecutor`` pickles the exception. A child
+    failure that cannot be unpickled is not delivered: the queue thread marks
+    that whole pool broken and the client sees ``BrokenProcessPool``. Returning
+    the status, detail, and headers as data keeps the worker alive.
+    """
     try:
-        return run_prepared_slice(prepared)
-    except SliceProcessError:
-        raise
+        text, headers = _run_prepared_blob(blob)
     except Exception as exc:
-        raise freeze_slice_error(exc) from None
+        return _error_dict(exc)
+    return {"ok": True, "text": text, "headers": dict(headers)}
