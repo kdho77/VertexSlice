@@ -8,6 +8,7 @@ tree (Linux /proc) and frees this process's worker.
 """
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import threading
@@ -92,6 +93,64 @@ def error_text(exc: BaseException) -> str:
             return detail
         return str(detail)
     return str(exc)
+
+
+def configure_slice_logger() -> logging.Logger:
+    """Logger for startup flags and one timing line per slice. No request bodies."""
+    logger = logging.getLogger("vertexslice")
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+    return logger
+
+
+def annotate_queue_timing(
+    headers: dict[str, str] | None,
+    queue_wait_s: float,
+    arrived_at: datetime | None,
+) -> dict[str, str]:
+    """Add queue-wait and total seconds. Other header values are left as the runner set them."""
+    out = {str(key): str(value) for key, value in dict(headers or {}).items()}
+    out["X-Queue-Wait-Seconds"] = f"{max(0.0, queue_wait_s):.3f}"
+    if arrived_at is None:
+        total = max(0.0, queue_wait_s)
+    else:
+        total = max(0.0, (_utcnow() - arrived_at).total_seconds())
+    out["X-Total-Seconds"] = f"{total:.3f}"
+    return out
+
+
+def log_slice_timing(
+    item: WorkItem,
+    profile_id: str,
+    material_id: str,
+    suffix: str,
+    queue_wait_s: float,
+    arrived_at: datetime | None,
+) -> None:
+    headers: dict[str, str] = dict(item.headers or {})
+    if not headers and isinstance(item.error, HTTPException) and item.error.headers:
+        headers = {str(key): str(value) for key, value in dict(item.error.headers).items()}
+    queue = headers.get("X-Queue-Wait-Seconds") or f"{max(0.0, queue_wait_s):.3f}"
+    total = headers.get("X-Total-Seconds")
+    if not total and arrived_at is not None:
+        total = f"{max(0.0, (_utcnow() - arrived_at).total_seconds()):.3f}"
+    outcome = "ok" if item.error is None else type(item.error).__name__
+    configure_slice_logger().info(
+        "slice_timing queue_wait_s=%s prep_s=%s slice_s=%s region_verify_s=%s total_s=%s profile=%s material=%s suffix=%s outcome=%s",
+        queue,
+        headers.get("X-Prep-Seconds", ""),
+        headers.get("X-Slice-Seconds", ""),
+        headers.get("X-Region-Verify-Seconds", ""),
+        total or "",
+        profile_id,
+        material_id,
+        suffix,
+        outcome,
+    )
 
 
 def _ppid(pid: int) -> int | None:
@@ -361,6 +420,12 @@ class SliceJobQueue:
         return item
 
     def _execute(self, item: WorkItem) -> None:
+        queue_wait_s = 0.0
+        if item.arrived_at is not None:
+            queue_wait_s = max(0.0, (_utcnow() - item.arrived_at).total_seconds())
+        profile_id = ""
+        material_id = ""
+        suffix = ""
         try:
             if item.cancel.is_set():
                 item.error = RequestCancelled()
@@ -371,15 +436,25 @@ class SliceJobQueue:
                     item.error = RequestCancelled()
                     return
                 prepared = self._prepare(item.stored)
-            text, headers = self._runner(prepared)
+            profile_id = prepared.profile_id
+            material_id = prepared.material_id
+            suffix = prepared.suffix
+            text, headers = self._run_slice(prepared)
             item.text = text
-            item.headers = headers
+            item.headers = annotate_queue_timing(headers, queue_wait_s, item.arrived_at)
         except Exception as exc:
             item.error = exc
+            if isinstance(exc, HTTPException):
+                exc.headers = annotate_queue_timing(exc.headers, queue_wait_s, item.arrived_at)
         finally:
+            if not profile_id and item.stored is not None:
+                profile_id = item.stored.profile_id
+                material_id = item.stored.material_id
+                suffix = item.stored.suffix
             item.prepared = None
             if item.error is None and item.text is None and not item.cancel.is_set():
                 item.error = RuntimeError("slice produced no gcode")
+            log_slice_timing(item, profile_id, material_id, suffix, queue_wait_s, item.arrived_at)
             self._finish_stored(item)
             with self._cv:
                 if self._current is item:
@@ -387,6 +462,10 @@ class SliceJobQueue:
                     self._current_pids = None
                 self._cv.notify_all()
             item.done.set()
+
+    def _run_slice(self, prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
+        """One slice on this thread. A later commit can run the same call in another process."""
+        return self._runner(prepared)
 
     def _finish_stored(self, item: WorkItem) -> None:
         stored = item.stored

@@ -262,10 +262,16 @@ class SliceJobTests(unittest.TestCase):
         self.assertEqual(without_stamp(result.content), without_stamp(sync.content))
         self.assertEqual(seen, [sample, sample])
         self.assertEqual(timeouts, [260, 260])
-        sync_x = {k: v for k, v in sync.headers.items() if k.lower().startswith("x-")}
-        job_x = {k: v for k, v in result.headers.items() if k.lower().startswith("x-")}
+        # Queue wait and total are the clock around each request. Slice, prep, and region are the work.
+        clocks = {"x-queue-wait-seconds", "x-total-seconds"}
+        sync_x = {k: v for k, v in sync.headers.items() if k.lower().startswith("x-") and k.lower() not in clocks}
+        job_x = {k: v for k, v in result.headers.items() if k.lower().startswith("x-") and k.lower() not in clocks}
         self.assertEqual(job_x, sync_x)
         self.assertEqual(sync.headers["x-slice-seconds"], "1.25")
+        self.assertEqual(sync.headers["x-prep-seconds"], "0.000")
+        self.assertEqual(sync.headers["x-region-verify-seconds"], "0.000")
+        self.assertIn("x-queue-wait-seconds", {k.lower() for k in sync.headers})
+        self.assertIn("x-total-seconds", {k.lower() for k in result.headers})
         self.assertEqual(sync.headers["x-chain"], "apex_core-g2b-v1")
         self.assertLess(overhead, 5.0)
         print(f"JOB_AND_SYNC_WALL_S={overhead:.4f}")

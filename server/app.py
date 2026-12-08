@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import shutil
 import tempfile
+import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -16,7 +19,7 @@ from starlette.responses import Response
 
 from server import build_info
 from server.job_store import StoredJob, job_store_from_env
-from server.jobs import DEFAULT_RETENTION_S, PreparedSlice, SliceJobQueue
+from server.jobs import DEFAULT_RETENTION_S, PreparedSlice, SliceJobQueue, configure_slice_logger
 from server.profile_registry import (
     DEFAULT_MATERIAL_ID,
     applied_infill_density,
@@ -25,7 +28,7 @@ from server.profile_registry import (
     list_profiles,
     resolve_material,
 )
-from server.chains.apex_core import NativeSliceFailed
+from server.chains.apex_core import NativeSliceFailed, native_time_limit_s
 from server.slice_engine import SliceTimeoutError, slice_stl
 from server.slice_overrides import parse_slice_overrides
 from server.threemf_modifiers import ModifierRegionsNotApplied, ThreemfError, is_3mf_file
@@ -170,6 +173,15 @@ async def _validated_slice(
     )
 
 
+def _phase_headers(stats: dict, prep_s: float, region_s: float) -> dict[str, str]:
+    """Prep and region are new. X-Slice-Seconds stays the slice elapsed_s string."""
+    return {
+        "X-Slice-Seconds": str(stats.get("elapsed_s", "")),
+        "X-Prep-Seconds": f"{max(0.0, prep_s):.3f}",
+        "X-Region-Verify-Seconds": f"{max(0.0, region_s):.3f}",
+    }
+
+
 def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
     """Run one slice. Raises the same exceptions the sync handler turns into HTTP errors.
 
@@ -180,6 +192,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
         dest = tmpdir / f"model{prepared.suffix}"
         dest.write_bytes(prepared.model_bytes)
         overrides = prepared.overrides
+        t_slice = time.perf_counter()
         gcode_path, stats = slice_stl(
             dest,
             prepared.profile,
@@ -190,13 +203,22 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
             print_direction=overrides.get("print_direction"),
             material=prepared.material_id,
         )
+        slice_wall_s = time.perf_counter() - t_slice
+        try:
+            elapsed_f = float(stats.get("elapsed_s"))
+        except (TypeError, ValueError):
+            elapsed_f = None
+        # elapsed_s starts after belt/3MF prep inside the chain. The remainder is that prep.
+        prep_s = slice_wall_s if elapsed_f is None else max(0.0, slice_wall_s - elapsed_f)
         gcode_text = gcode_path.read_text(encoding="utf-8", errors="replace")
         region_report = None
+        region_s = 0.0
         if is_3mf_file(dest, filename=prepared.filename):
             from server.region_infill import format_region_failure, verify_sliced_regions
 
             global_pct = float(str(overrides["sparse_infill_density"]).rstrip("%"))
             engine = "native" if str(stats.get("native") or "") == "1" else "orca"
+            t_region = time.perf_counter()
             region_report = verify_sliced_regions(
                 dest,
                 gcode_text,
@@ -207,7 +229,9 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                 y_offset_fallback=stats.get("belt_y_mach_offset_mm"),
                 engine=engine,
             )
+            region_s = time.perf_counter() - t_region
             if region_report["prepared"] and region_report["verified"] < region_report["prepared"]:
+                phase = _phase_headers(stats, prep_s, region_s)
                 raise HTTPException(
                     status_code=422,
                     detail=format_region_failure(region_report),
@@ -215,10 +239,12 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                         "X-VertexSlice-Regions": str(region_report["verified"]),
                         "X-VertexSlice-Regions-Verified": str(region_report["verified"]),
                         "X-VertexSlice-Regions-Prepared": str(region_report["prepared"]),
+                        **phase,
                     },
                 )
+        phase = _phase_headers(stats, prep_s, region_s)
         headers = {
-            "X-Slice-Seconds": str(stats.get("elapsed_s", "")),
+            **phase,
             "X-Peak-RSS-KB": str(stats.get("peak_rss_kb") or ""),
             "X-Profile-Id": prepared.profile_id,
             "X-Material": prepared.material_id,
@@ -267,6 +293,58 @@ def build_prepared_slice(stored: StoredJob) -> PreparedSlice:
 # One worker thread per process. Job rows sit in the store selected by
 # VERTEXSLICE_JOB_STORE (memory unless redis or postgres is set).
 slice_queue = SliceJobQueue(run_prepared_slice, build_prepared_slice, job_store_from_env())
+
+_STARTUP_FLAGS = (
+    "VS_APEX_CORE_NATIVE",
+    "VS_APEX_CORE_REWORK",
+    "VERTEXSLICE_APEXLIGHT_NATIVE",
+    "VERTEXSLICE_APEXCORE_FIXED_GYROID",
+    "VERTEXSLICE_WALL_SIMPLIFY",
+    "VERTEXSLICE_WALL_SIMPLIFY_MM",
+    "VERTEXSLICE_RETRACT_OPTIMIZE",
+    "VERTEXSLICE_COMB_MAX_FACTOR",
+    "VERTEXSLICE_MOTION_OPTIMIZE",
+    "VERTEXSLICE_JOB_STORE",
+    "RAILWAY_DEPLOYMENT_ID",
+    "RAILWAY_GIT_COMMIT_SHA",
+    "RAILWAY_REPLICA_ID",
+    "RAILWAY_ENVIRONMENT_NAME",
+    "RAILWAY_SERVICE_NAME",
+)
+
+
+def _flag_text(name: str) -> str:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return "unset"
+    return raw.strip()
+
+
+def log_startup() -> None:
+    """Image/build id and the flags this process will actually use. No secrets."""
+    if os.environ.get("VERTEXSLICE_SLICE_CHILD") == "1":
+        return
+    logger = configure_slice_logger()
+    shown = " ".join(f"{name}={_flag_text(name)}" for name in _STARTUP_FLAGS)
+    logger.info(
+        "startup slice_workers=1 slice_executor=thread native_timeout_s=%.3f %s",
+        native_time_limit_s(),
+        shown,
+    )
+
+    def _wait_for_build() -> None:
+        for _ in range(240):
+            value = build_info.current_build()
+            if value:
+                logger.info("startup build=%s", value)
+                return
+            time.sleep(0.25)
+        logger.info("startup build=unavailable")
+
+    threading.Thread(target=_wait_for_build, name="startup-build-log", daemon=True).start()
+
+
+log_startup()
 
 
 async def _await_slice(item, request: Request) -> str:
