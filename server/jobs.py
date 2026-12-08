@@ -1,17 +1,27 @@
-"""FIFO slice worker for /v1/slice and /v1/slice/jobs.
+"""FIFO slice workers for /v1/slice and /v1/slice/jobs.
 
-One thread per process runs the existing slice function off the asyncio event
-loop. Job rows live in a JobStore. claim is atomic, so several processes can
-share a Redis or Postgres store and still slice each job once. The default
-store is in-memory. Disconnecting a sync client cancels that slice's subprocess
-tree (Linux /proc) and frees this process's worker.
+VERTEXSLICE_SLICE_WORKERS threads (default 2) run slices off the asyncio event
+loop. VERTEXSLICE_SLICE_EXECUTOR=process (the default) runs each slice in a
+spawned child so native ApexCore, which holds the GIL, can use a second CPU.
+Each worker thread owns a one-process pool. Cancelling a slice SIGKILLs that
+child and its descendants only. The other slot is a different process and keeps
+running. A shared pool cannot be used for this: killing one ProcessPoolExecutor
+worker marks that whole pool broken and terminates its other workers. Job rows
+live in a JobStore. claim is atomic, so several processes can share a Redis or
+Postgres store and still slice each job once. The default store is in-memory.
+Thread mode still SIGKILLs processes that appeared under this server after the
+slice started (Linux /proc). That is the in-process path tests use for an Orca
+subprocess. The worker slot frees when the slice returns.
 """
 from __future__ import annotations
 
+import logging
+import multiprocessing
 import os
 import signal
 import threading
 import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
@@ -41,9 +51,30 @@ __all__ = [
     "error_text",
     "job_store_from_env",
     "kill_new_descendants",
+    "kill_pid_tree",
+    "slice_executor_from_env",
+    "slice_workers_from_env",
 ]
 
 _POLL_S = 0.25
+
+
+def slice_workers_from_env() -> int:
+    """Concurrent slice slots in this process. Default 2, capped at 8."""
+    raw = os.environ.get("VERTEXSLICE_SLICE_WORKERS", "2").strip()
+    try:
+        count = int(raw)
+    except ValueError:
+        count = 1
+    return max(1, min(count, 8))
+
+
+def slice_executor_from_env() -> str:
+    """process (default) escapes the GIL. thread keeps in-process mocks and tests."""
+    raw = os.environ.get("VERTEXSLICE_SLICE_EXECUTOR", "").strip().lower()
+    if raw in ("thread", "process"):
+        return raw
+    return "process"
 
 
 class RequestCancelled(Exception):
@@ -75,6 +106,7 @@ class WorkItem:
     error: BaseException | None = None
     killer_started: bool = False
     stored_done: bool = False
+    child_pid: int | None = None
 
     def __post_init__(self) -> None:
         if self.cancel is None:
@@ -92,6 +124,103 @@ def error_text(exc: BaseException) -> str:
             return detail
         return str(detail)
     return str(exc)
+
+
+def configure_slice_logger() -> logging.Logger:
+    """Logger for startup flags and one timing line per slice. No request bodies."""
+    logger = logging.getLogger("vertexslice")
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+    return logger
+
+
+def annotate_queue_timing(
+    headers: dict[str, str] | None,
+    queue_wait_s: float,
+    arrived_at: datetime | None,
+) -> dict[str, str]:
+    """Add queue-wait and total seconds. Other header values are left as the runner set them."""
+    out = {str(key): str(value) for key, value in dict(headers or {}).items()}
+    out["X-Queue-Wait-Seconds"] = f"{max(0.0, queue_wait_s):.3f}"
+    if arrived_at is None:
+        total = max(0.0, queue_wait_s)
+    else:
+        total = max(0.0, (_utcnow() - arrived_at).total_seconds())
+    out["X-Total-Seconds"] = f"{total:.3f}"
+    return out
+
+
+def _slice_error_status(exc: BaseException) -> int | None:
+    """Status the HTTP handler would send. None when this process does not map it."""
+    if isinstance(exc, HTTPException):
+        return int(exc.status_code)
+    mapped = {
+        "NativeSliceFailed": 422,
+        "ModifierRegionsNotApplied": 422,
+        "ThreemfError": 400,
+        "SliceTimeoutError": 504,
+    }.get(type(exc).__name__)
+    if mapped is not None:
+        return mapped
+    if isinstance(exc, (RuntimeError, ValueError)):
+        return 500
+    return None
+
+
+def _slice_error_detail(exc: BaseException) -> str:
+    if isinstance(exc, HTTPException):
+        detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+    else:
+        detail = str(exc)
+    text = " ".join(detail.split())
+    if len(text) > 800:
+        return text[:800]
+    return text
+
+
+def log_slice_error(exc: BaseException) -> None:
+    """One line: class, status, and detail. No mesh bytes and no upload name."""
+    status = _slice_error_status(exc)
+    configure_slice_logger().info(
+        "slice_error class=%s status=%s detail=%s",
+        type(exc).__name__,
+        "" if status is None else status,
+        _slice_error_detail(exc),
+    )
+
+
+def log_slice_timing(
+    item: WorkItem,
+    profile_id: str,
+    material_id: str,
+    suffix: str,
+    queue_wait_s: float,
+    arrived_at: datetime | None,
+) -> None:
+    headers: dict[str, str] = dict(item.headers or {})
+    if not headers and isinstance(item.error, HTTPException) and item.error.headers:
+        headers = {str(key): str(value) for key, value in dict(item.error.headers).items()}
+    queue = headers.get("X-Queue-Wait-Seconds") or f"{max(0.0, queue_wait_s):.3f}"
+    total = headers.get("X-Total-Seconds")
+    if not total and arrived_at is not None:
+        total = f"{max(0.0, (_utcnow() - arrived_at).total_seconds()):.3f}"
+    outcome = "ok" if item.error is None else type(item.error).__name__
+    configure_slice_logger().info(
+        "slice_timing queue_wait_s=%s prep_s=%s slice_s=%s region_verify_s=%s total_s=%s profile=%s material=%s suffix=%s outcome=%s",
+        queue,
+        headers.get("X-Prep-Seconds", ""),
+        headers.get("X-Slice-Seconds", ""),
+        headers.get("X-Region-Verify-Seconds", ""),
+        total or "",
+        profile_id,
+        material_id,
+        suffix,
+        outcome,
+    )
 
 
 def _ppid(pid: int) -> int | None:
@@ -134,7 +263,8 @@ def kill_new_descendants(root: int, before: set[int]) -> None:
 
     Children are signalled before their parents. The slice function and the
     worker thread are not processes in this set, so a successful slice that
-    is not cancelled is left alone.
+    is not cancelled is left alone. Process mode does not use this. A second
+    foot's child is also new, and this sweep would kill it too.
     """
     me = os.getpid()
     fresh = [pid for pid in descendant_pids(root) if pid not in before and pid != me and pid > 1]
@@ -143,6 +273,54 @@ def kill_new_descendants(root: int, before: set[int]) -> None:
             os.kill(pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
+
+
+def kill_pid_tree(pid: int) -> None:
+    """SIGKILL one process and its descendants. Every other pid is left alone."""
+    if pid <= 1 or pid == os.getpid():
+        return
+    for child in descendant_pids(pid):
+        if child <= 1 or child == os.getpid():
+            continue
+        try:
+            os.kill(child, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _pool_worker_pid(pool: ProcessPoolExecutor) -> int | None:
+    """Pid of the live worker in a one-process pool, if it has spawned."""
+    procs = getattr(pool, "_processes", None) or {}
+    alive = [int(pid) for pid, proc in procs.items() if proc.is_alive()]
+    if alive:
+        return alive[0]
+    return None
+
+
+def _pool_dead(pool: ProcessPoolExecutor) -> bool:
+    """True when this pool spawned a worker and that worker is gone."""
+    procs = getattr(pool, "_processes", None) or {}
+    if not procs:
+        return False
+    return not any(proc.is_alive() for proc in procs.values())
+
+
+class _PoolGroup:
+    """One ProcessPoolExecutor per worker slot. shutdown() covers every slot."""
+
+    def __init__(self, queue: "SliceJobQueue"):
+        self._queue = queue
+
+    def shutdown(self, wait: bool = True, cancel_futures: bool = False) -> None:
+        pools = list(self._queue._pools or [])
+        for pool in pools:
+            if pool is None:
+                continue
+            pool.shutdown(wait=wait, cancel_futures=cancel_futures)
 
 
 def stored_from_prepared(prepared: PreparedSlice, job_id: str) -> StoredJob:
@@ -171,10 +349,13 @@ class SliceJobQueue:
         self._prepare = prepare
         self._store = store if store is not None else MemoryJobStore()
         self._sync: list[WorkItem] = []
-        self._current: WorkItem | None = None
-        self._current_pids: set[int] | None = None
+        self._active: dict[WorkItem, set[int]] = {}
         self._cv = threading.Condition()
-        self._thread: threading.Thread | None = None
+        self._threads: list[threading.Thread] = []
+        self._max_workers = slice_workers_from_env()
+        self._executor_mode = slice_executor_from_env()
+        self._pools: list[ProcessPoolExecutor | None] | None = None
+        self._process_pool: _PoolGroup | None = None
         self._started = False
 
     @property
@@ -194,8 +375,16 @@ class SliceJobQueue:
             if self._started:
                 return
             self._store.add_waiter(self._cv)
-            self._thread = threading.Thread(target=self._loop, name="slice-job-worker", daemon=True)
-            self._thread.start()
+            if self._executor_mode == "process":
+                # One pool per slot. Killing a worker breaks only that pool.
+                self._pools = [self._new_pool() for _ in range(self._max_workers)]
+                self._process_pool = _PoolGroup(self)
+            for index in range(self._max_workers):
+                thread = threading.Thread(
+                    target=self._loop, args=(index,), name=f"slice-job-worker-{index}", daemon=True
+                )
+                thread.start()
+                self._threads.append(thread)
             self._started = True
 
     def submit_sync(self, prepared: PreparedSlice) -> WorkItem:
@@ -204,7 +393,7 @@ class SliceJobQueue:
         item = WorkItem(prepared=prepared, stored=None, arrived_at=_utcnow())
         with self._cv:
             self._sync.append(item)
-            self._cv.notify()
+            self._cv.notify_all()
         self._store.wake()
         return item
 
@@ -220,11 +409,11 @@ class SliceJobQueue:
             local_extra = self._local_extra_locked()
         position = self._store.enqueue(job, local_extra=local_extra)
         with self._cv:
-            self._cv.notify()
+            self._cv.notify_all()
         return job_id, position
 
     def cancel(self, item: WorkItem) -> None:
-        """Drop a queued sync slice, or kill the subprocess tree if it is running."""
+        """Drop a queued sync slice, or kill only the child running this slice."""
         item.cancel.set()
         with self._cv:
             if item in self._sync:
@@ -234,10 +423,10 @@ class SliceJobQueue:
                 item.done.set()
                 self._cv.notify_all()
                 return
-            if self._current is not item or item.killer_started:
+            if item not in self._active or item.killer_started:
                 return
             item.killer_started = True
-            before = set(self._current_pids or ())
+            before = set(self._active.get(item, ()))
         self._arm_killer(item, before)
 
     def get(self, job_id: str) -> JobView | None:
@@ -267,55 +456,89 @@ class SliceJobQueue:
         with self._cv:
             queued = list(self._sync)
             self._sync.clear()
-            current = self._current
+            active = list(self._active)
         self._store.reset()
         for item in queued:
             item.cancel.set()
             if item.error is None:
                 item.error = RequestCancelled()
             item.done.set()
-        if current is not None and not current.done.is_set():
-            self.cancel(current)
-            current.done.wait(timeout=5)
+        for item in active:
+            if not item.done.is_set():
+                self.cancel(item)
+                item.done.wait(timeout=5)
         self.wait_idle(2)
 
     def _local_extra_locked(self) -> int:
-        """A sync slice on this process is not a row in the store, so count it here."""
-        current = self._current
-        if current is not None and current.stored is None:
-            return 1
-        return 0
+        """Sync slices on this process are not rows in the store, so count them here."""
+        return sum(1 for item in self._active if item.stored is None)
 
     def _busy_locked(self) -> bool:
-        if self._current is not None or self._sync:
+        if self._active or self._sync:
             return True
         return self._store.has_pending()
 
     def _arm_killer(self, item: WorkItem, before: set[int]) -> None:
         def _run() -> None:
             while not item.done.is_set():
-                kill_new_descendants(os.getpid(), before)
-                item.done.wait(0.05)
-            kill_new_descendants(os.getpid(), before)
+                self._kill_cancelled(item, before)
+                if item.done.wait(0.05):
+                    break
+            self._kill_cancelled(item, before)
 
         threading.Thread(target=_run, name="slice-cancel", daemon=True).start()
 
-    def _loop(self) -> None:
+    def _kill_cancelled(self, item: WorkItem, before: set[int]) -> None:
+        if self._executor_mode == "process":
+            if item.child_pid:
+                kill_pid_tree(item.child_pid)
+            return
+        kill_new_descendants(os.getpid(), before)
+
+    def _new_pool(self) -> ProcessPoolExecutor:
+        from server.slice_process_runner import pool_initializer
+
+        return ProcessPoolExecutor(
+            max_workers=1,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=pool_initializer,
+        )
+
+    def _replace_pool(self, slot: int) -> ProcessPoolExecutor:
+        """Drop a pool whose worker was killed and open a fresh one on that slot."""
+        assert self._pools is not None
+        old = self._pools[slot]
+        if old is not None:
+            try:
+                old.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+        pool = self._new_pool()
+        self._pools[slot] = pool
+        return pool
+
+    def _usable_pool(self, slot: int) -> ProcessPoolExecutor:
+        assert self._pools is not None
+        pool = self._pools[slot]
+        if pool is None or getattr(pool, "_broken", False) or _pool_dead(pool):
+            return self._replace_pool(slot)
+        return pool
+
+    def _loop(self, slot: int) -> None:
         while True:
             item = None
             try:
                 item = self._take()
                 if item is None:
                     continue
-                self._execute(item)
+                self._execute(item, slot)
             except Exception as exc:
                 if item is not None:
                     item.error = item.error or exc
                     item.done.set()
                 with self._cv:
-                    if item is not None and self._current is item:
-                        self._current = None
-                        self._current_pids = None
+                    if item is not None:
+                        self._active.pop(item, None)
                     self._cv.notify_all()
 
     def _take(self) -> WorkItem | None:
@@ -349,18 +572,22 @@ class SliceJobQueue:
                 item.done.set()
                 self._cv.notify_all()
                 return None
-            self._current = item
-            self._current_pids = set(descendant_pids(os.getpid()))
+            self._active[item] = set(descendant_pids(os.getpid()))
             return item
 
     def _adopt(self, stored: StoredJob) -> WorkItem:
         item = WorkItem(prepared=None, stored=stored, arrived_at=stored.queued_at)
         with self._cv:
-            self._current = item
-            self._current_pids = set(descendant_pids(os.getpid()))
+            self._active[item] = set(descendant_pids(os.getpid()))
         return item
 
-    def _execute(self, item: WorkItem) -> None:
+    def _execute(self, item: WorkItem, slot: int) -> None:
+        queue_wait_s = 0.0
+        if item.arrived_at is not None:
+            queue_wait_s = max(0.0, (_utcnow() - item.arrived_at).total_seconds())
+        profile_id = ""
+        material_id = ""
+        suffix = ""
         try:
             if item.cancel.is_set():
                 item.error = RequestCancelled()
@@ -371,22 +598,77 @@ class SliceJobQueue:
                     item.error = RequestCancelled()
                     return
                 prepared = self._prepare(item.stored)
-            text, headers = self._runner(prepared)
+            profile_id = prepared.profile_id
+            material_id = prepared.material_id
+            suffix = prepared.suffix
+            text, headers = self._run_slice(item, prepared, slot)
             item.text = text
-            item.headers = headers
+            item.headers = annotate_queue_timing(headers, queue_wait_s, item.arrived_at)
         except Exception as exc:
             item.error = exc
+            if isinstance(exc, HTTPException):
+                exc.headers = annotate_queue_timing(exc.headers, queue_wait_s, item.arrived_at)
+            if not isinstance(exc, RequestCancelled):
+                log_slice_error(exc)
         finally:
+            if not profile_id and item.stored is not None:
+                profile_id = item.stored.profile_id
+                material_id = item.stored.material_id
+                suffix = item.stored.suffix
             item.prepared = None
             if item.error is None and item.text is None and not item.cancel.is_set():
                 item.error = RuntimeError("slice produced no gcode")
+            log_slice_timing(item, profile_id, material_id, suffix, queue_wait_s, item.arrived_at)
             self._finish_stored(item)
             with self._cv:
-                if self._current is item:
-                    self._current = None
-                    self._current_pids = None
+                self._active.pop(item, None)
                 self._cv.notify_all()
             item.done.set()
+
+    def _run_slice(self, item: WorkItem, prepared: PreparedSlice, slot: int) -> tuple[str, dict[str, str]]:
+        """Thread mode calls the runner here. Process mode runs it in this slot's child."""
+        if self._pools is None:
+            return self._runner(prepared)
+        from concurrent.futures.process import BrokenProcessPool
+
+        from server.slice_process_runner import (
+            SliceProcessError,
+            prepared_to_blob,
+            reraise_slice_payload,
+            reraise_slice_process_error,
+            run_prepared_blob,
+        )
+
+        pool = self._usable_pool(slot)
+        try:
+            future = pool.submit(run_prepared_blob, prepared_to_blob(prepared))
+            item.child_pid = _pool_worker_pid(pool)
+            if item.child_pid is None:
+                deadline = time.monotonic() + 2.0
+                while item.child_pid is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                    item.child_pid = _pool_worker_pid(pool)
+            try:
+                result = future.result()
+            except BrokenProcessPool:
+                if item.cancel.is_set():
+                    raise RequestCancelled() from None
+                raise
+            except SliceProcessError as exc:
+                # A raised copy still unpickles. It is a normal result: this slot stays up.
+                reraise_slice_process_error(exc)
+                raise
+            if isinstance(result, dict) and not result.get("ok", False):
+                reraise_slice_payload(result)
+            if isinstance(result, dict):
+                return result["text"], dict(result.get("headers") or {})
+            return result
+        finally:
+            # A child Python exception is returned as data. Only a cancel, or a
+            # worker that actually died, replaces this slot. The next job on a
+            # live slot must keep this pool.
+            if item.cancel.is_set() or getattr(pool, "_broken", False) or _pool_dead(pool):
+                self._replace_pool(slot)
 
     def _finish_stored(self, item: WorkItem) -> None:
         stored = item.stored

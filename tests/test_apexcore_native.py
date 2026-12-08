@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import math
 import os
+
+os.environ.setdefault("VERTEXSLICE_SLICE_WORKERS", "1")
+os.environ.setdefault("VERTEXSLICE_SLICE_EXECUTOR", "thread")
 import struct
 import sys
 import tempfile

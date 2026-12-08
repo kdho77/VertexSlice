@@ -7,6 +7,9 @@ the Lua script has on a real server.
 from __future__ import annotations
 
 import os
+
+os.environ.setdefault("VERTEXSLICE_SLICE_WORKERS", "1")
+os.environ.setdefault("VERTEXSLICE_SLICE_EXECUTOR", "thread")
 import threading
 import time
 import unittest

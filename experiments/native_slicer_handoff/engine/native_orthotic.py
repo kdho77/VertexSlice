@@ -15,7 +15,6 @@ import math
 import os
 import struct
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -25,9 +24,11 @@ from shapely.prepared import prep
 
 from constants import (
     BELT_Y,
+    FILAMENT_AREA,
     FLOW_ABS_MAX,
     GYROID_K,
     H,
+    LAYER_STEP,
     OVERLAP,
     SPARSE_WALL_W,
     SQRT2,
@@ -39,6 +40,23 @@ from constants import (
 from extrusion import bead_area, extrusion_length
 from gyroid import gyroid_chains
 from meshio import read_stl
+from toolpath_opt import (
+    FlowPath,
+    baseline_retract_reason,
+    build_comb_zones,
+    confine_travel,
+    drop_quantized_duplicates,
+    marlin_motion_report,
+    order_disconnected,
+    path_length,
+    quant_same_xy,
+    resolve_comb_max_factor,
+    resolve_flag,
+    resolve_wall_simplify_mm,
+    retract_decision,
+    retract_log_enabled,
+    simplify_wall_path,
+)
 
 ENGINE = Path(__file__).resolve().parent
 REPO = ENGINE.parents[2]
@@ -54,6 +72,7 @@ MIN_LAYER_S = 4.0
 # (F2100) and 60 mm/s (F3600). The t3038 start block's extra G90, second
 # M83, and M204 S4000 are not part of this profile.
 PROD_TRAVEL = 212.0
+_TRAVEL_FEED = str(feed(PROD_TRAVEL))
 PROD_OUTER = 35.0
 PROD_INNER = 42.0
 PROD_INFILL = 60.0
@@ -86,8 +105,18 @@ BOND_MIN_MM = 0.15
 class NativeValidationError(RuntimeError):
     def __init__(self, report):
         self.report = report
-        failed = [item["check"] for item in report["checks"] if not item["ok"]]
-        super().__init__("native ApexCore validation failed: " + ", ".join(failed))
+        failed = [item for item in report["checks"] if not item["ok"]]
+        message = "native ApexCore validation failed: " + ", ".join(item["check"] for item in failed)
+        # Other checks keep the historical message (the check name only).
+        # slice_reaches_end carries the reason a short part was refused.
+        details = [
+            str(item["detail"])
+            for item in failed
+            if item.get("check") == "slice_reaches_end" and item.get("detail")
+        ]
+        if details:
+            message += ": " + "; ".join(details)
+        super().__init__(message)
 
 
 class NativeUnsupported(RuntimeError):
@@ -117,6 +146,73 @@ def fixed_gyroid_enabled() -> bool:
 def hardness_multiplier(percent: int) -> float:
     """Sparse-infill extrusion versus the 26% bead. Computed, not a table."""
     return int(percent) / float(REFERENCE_PERCENT)
+
+
+# Locked fractions of the approved thick-line amount, not of the 1.00 mm bead.
+# Extra Soft / Soft / Medium / Hard / Extra Hard. Not preset/26.
+# Medium is 76.9% of that amount, not 100%.
+APEXLIGHT_HARDNESS = {
+    14: 0.482,
+    20: 0.619,
+    26: 0.769,
+    32: 1.0,
+    38: 1.231,
+}
+# Hard, 100% of the approved Round thick line, in mm^3 per mm of sparse
+# centerline. bead_area(1.2188) * 0.72 * 1.6509 rounds to this. The other
+# presets are this volume times the fraction above. The 26% centerlines stay.
+APEXLIGHT_REFERENCE_MM3_PER_MM = 0.612
+# ApexLight.json inherits this. Used only for the gram footer on that path.
+APEXLIGHT_FILAMENT_DENSITY_G_PER_CM3 = 1.20
+
+
+def apexlight_hardness_multiplier(percent: int) -> float:
+    """ApexLight fraction of the approved thick-line volume. The five presets only."""
+    if int(percent) not in APEXLIGHT_HARDNESS:
+        allowed = ", ".join(f"{item}%" for item in sorted(APEXLIGHT_HARDNESS))
+        raise NativeUnsupported(f"unsupported density {percent}% (ApexLight presets are {allowed})")
+    return APEXLIGHT_HARDNESS[int(percent)]
+
+
+def apexlight_sparse_mm3_per_mm(percent: int) -> float:
+    """Absolute plastic per millimetre of ApexLight sparse centerline."""
+    return APEXLIGHT_REFERENCE_MM3_PER_MM * apexlight_hardness_multiplier(percent)
+
+
+def apexlight_sparse_scale(percent: int, filament_flow: float = 0.72) -> float:
+    """E multiplier on the native 1.00 mm bead that deposits the approved volume.
+
+    Filament flow is applied again when the line is emitted, so the scale is
+    the target volume divided by bead area times that flow. The wall-bond band
+    stays multiplier 1, the native bead. Centerline spacing is not an input.
+    """
+    return apexlight_sparse_mm3_per_mm(percent) / (bead_area(SPARSE_WALL_W) * float(filament_flow))
+
+
+class _LightProfile:
+    """ApexLight feeds and flow. Absent on the ApexCore path, which keeps its constants."""
+
+    def __init__(self):
+        sys.path.insert(0, str(REPO / "validation"))
+        import apex_light as light
+
+        # validation/apex_light.py. The chain's h_curaD inserts pressure advance 0.05.
+        self.temp_c = int(light.NOZZLE_C)
+        self.outer_mm_s = float(light.OUTER_WALL_MM_S)
+        self.inner_mm_s = float(light.INNER_WALL_MM_S)
+        self.infill_mm_s = float(light.INFILL_MM_S)
+        self.belt_mm_s = float(light.BELT_WALL_MM_S)
+        self.filament_flow = float(light.FLOW_RATIO)
+        self.hardness = apexlight_hardness_multiplier
+        self.sparse_scale = lambda percent, flow=self.filament_flow: apexlight_sparse_scale(percent, flow)
+        self.fixed_gyroid = True
+        self.cap_sparse = False
+        self.per_layer_fan = True
+        self.match_spacing_slowdown = False
+        self.retract_mm = 0.0
+        self.opening_fans = False
+        self.title = "native ApexLight"
+        self.density = APEXLIGHT_FILAMENT_DENSITY_G_PER_CM3
 
 
 def flow_multiplier(percent: int, region_percent: int | None = None) -> float | None:
@@ -233,7 +329,7 @@ def _stitch(segments, tol=1e-5):
     ys = rounded[:, 1].tolist()
     zs = rounded[:, 2].tolist()
     endkey = [(xs[i], ys[i], zs[i]) for i in range(count * 2)]
-    unused = set(range(count))
+    unused = [True] * count
     ends = {}
     for index in range(count):
         ends.setdefault(endkey[2 * index], []).append(index)
@@ -246,9 +342,15 @@ def _stitch(segments, tol=1e-5):
 
     loops = []
     opens = []
-    while unused:
-        start = min(unused)
-        unused.remove(start)
+    cursor = 0
+    while cursor < count:
+        while cursor < count and not unused[cursor]:
+            cursor += 1
+        if cursor >= count:
+            break
+        # Lowest unused index, the same segment min(unused) selected.
+        start = cursor
+        unused[start] = False
         loop = [packed[start, 0], packed[start, 1]]
         start_key = endkey[2 * start]
         cur = endkey[2 * start + 1]
@@ -257,12 +359,12 @@ def _stitch(segments, tol=1e-5):
             guard += 1
             nxt = None
             for cand in ends.get(cur, ()):
-                if cand in unused:
+                if unused[cand]:
                     nxt = cand
                     break
             if nxt is None:
                 break
-            unused.remove(nxt)
+            unused[nxt] = False
             point, cur = other(nxt, cur)
             loop.append(point)
         if cur == start_key and len(loop) >= 4:
@@ -339,24 +441,32 @@ def _shells(tris: np.ndarray, tol: float = 1e-4):
     count = len(tris)
     if count == 0:
         return []
-    parent = np.arange(count, dtype=np.int32)
+    quantized = np.round(tris.reshape(-1, 3) / tol).astype(np.int64)
+    order = np.lexsort((quantized[:, 2], quantized[:, 1], quantized[:, 0]))
+    sorted_q = quantized[order]
+    changed = np.empty(len(quantized), dtype=bool)
+    changed[0] = True
+    changed[1:] = np.any(sorted_q[1:] != sorted_q[:-1], axis=1)
+    gid_sorted = np.cumsum(changed, dtype=np.int32) - 1
+    vertex_of = np.empty(len(quantized), dtype=np.int32)
+    vertex_of[order] = gid_sorted
+    first = [-1] * (int(gid_sorted[-1]) + 1)
+    parent = list(range(count))
+    vertices = vertex_of.tolist()
 
     def find(index):
         while parent[index] != index:
             parent[index] = parent[parent[index]]
-            index = int(parent[index])
+            index = parent[index]
         return index
 
-    quantized = np.round(tris.reshape(-1, 3) / tol).astype(np.int64)
-    xs = quantized[:, 0].tolist()
-    ys = quantized[:, 1].tolist()
-    zs = quantized[:, 2].tolist()
-    buckets = {}
-    for flat, index in enumerate(np.repeat(np.arange(count, dtype=np.int32), 3).tolist()):
-        key = (xs[flat], ys[flat], zs[flat])
-        hit = buckets.get(key)
-        if hit is None:
-            buckets[key] = index
+    # Same link order as the vertex walk: a later triangle joins the earlier
+    # one that already owned the vertex.
+    for flat, vertex in enumerate(vertices):
+        index = flat // 3
+        hit = first[vertex]
+        if hit < 0:
+            first[vertex] = index
         else:
             left, right = find(hit), find(index)
             if left != right:
@@ -584,6 +694,16 @@ def _cut_shell(shell: np.ndarray, plane: float, yz_min, yz_max):
     return _stitch(segments)
 
 
+def _refuse_incomplete_slice(detail: str) -> None:
+    """The belt planes stopped short of the mesh. Do not return a partial section list."""
+    raise NativeValidationError(
+        {
+            "checks": [{"check": "slice_reaches_end", "ok": False, "detail": detail}],
+            "ok": False,
+        }
+    )
+
+
 def sections_of(triangles: np.ndarray, x_offset: float):
     yz = triangles[:, :, 1] + triangles[:, :, 2]
     zmax = float(yz.max())
@@ -597,13 +717,22 @@ def sections_of(triangles: np.ndarray, x_offset: float):
     for shell in shells:
         belt = shell[:, :, 1] + shell[:, :, 2]
         shell_yz.append((belt.min(axis=1), belt.max(axis=1)))
+    # Every belt plane through the end of the part. A belt printer has no
+    # length limit, so the scan stops only when the plane clears the mesh
+    # or a plane misses the part after slicing has started.
     sections = []
-    for index in range(1, 500):
+    index = 0
+    # clear: a plane past zmax ended the scan. gap: a plane missed the mesh.
+    stop = "clear"
+    while True:
+        index += 1
         c = plane_z(index)
         if c > zmax + 1e-4:
+            stop = "clear"
             break
         if not np.any((yz_min <= c + 1e-6) & (yz_max >= c - 1e-6)):
             if sections:
+                stop = "gap"
                 break
             continue
         solids = []
@@ -647,6 +776,27 @@ def sections_of(triangles: np.ndarray, x_offset: float):
         )
     if not sections:
         raise ValueError("mesh does not intersect any belt layer plane")
+    # The last emitted plane has to meet the end of the part. plane_z rounds
+    # to 0.001 mm and can sit 0.0004 mm under zmax - one pitch when the next
+    # plane is the first one past the mesh. A scan that stopped early is
+    # short by a full pitch or more and is refused.
+    # A scan that did reach past zmax can still have one plane at the tip
+    # that intersects the mesh and does not form a section (the cap is below
+    # the minimum area). That plane is the end of the part, not a truncated
+    # heel. Dropping it is the same rule as a shorter insole.
+    last = sections[-1]
+    last_c = float(last["c"])
+    last_index = int(last["index"])
+    tip_only = (
+        stop == "clear"
+        and plane_z(last_index + 1) <= zmax + 1e-4
+        and plane_z(last_index + 2) > zmax + 1e-4
+    )
+    if not tip_only and last_c < zmax - LAYER_STEP - 0.001:
+        _refuse_incomplete_slice(
+            f"last section plane {last_c:.3f} is below part end {zmax:.3f} "
+            f"minus one layer pitch {LAYER_STEP:.3f} mm; the part was not fully sliced"
+        )
     return sections
 
 
@@ -1087,7 +1237,15 @@ def _split_flow_chain(chain, line, zones, bond, soft_cover, soft_boundary, bond_
     return _FlowChain(points, flows)
 
 
-def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modifiers=None, spacing_only: bool = False):
+def _plan_layer(
+    section,
+    *,
+    bottom_shell: bool,
+    density_percent: int = 26,
+    modifiers=None,
+    spacing_only: bool = False,
+    material_profile=None,
+):
     """Two walls, then gyroid at the requested density. A thin section stays walls only.
 
     Each loop is its own wall. A hole (a name letter) is walled on its boundary.
@@ -1115,20 +1273,22 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
     # inset parks that row at Y=0.5, and a section thinner than one bead
     # (the leader wedge at the first belt step) disappears entirely.
     touching = _on_belt(material)
+    outer_mm_s = PROD_OUTER if material_profile is None else material_profile.outer_mm_s
+    inner_mm_s = PROD_INNER if material_profile is None else material_profile.inner_mm_s
     walls = []
     for poly in outers:
-        walls.append(("outer", _rotate_bottom(_pin_belt_edge(poly.exterior.coords, touching)), wall_w, PROD_OUTER))
+        walls.append(("outer", _rotate_bottom(_pin_belt_edge(poly.exterior.coords, touching)), wall_w, outer_mm_s))
         for hole in poly.interiors:
-            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, PROD_INNER))
+            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, inner_mm_s))
     for part in _components(material):
         if _rings(part.buffer(-outer_inset)):
             continue
         for bead in _belt_beads(part):
-            walls.append(("outer", bead, wall_w, PROD_OUTER))
+            walls.append(("outer", bead, wall_w, outer_mm_s))
     for poly in inners:
-        walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, PROD_INNER))
+        walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, inner_mm_s))
         for hole in poly.interiors:
-            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, PROD_INNER))
+            walls.append(("inner", _rotate_bottom(hole.coords), wall_w, inner_mm_s))
     infill = []
     bond_region = None
     sparse = False
@@ -1139,10 +1299,12 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
         if not region.is_empty and region.area > 1.0:
             if bottom_shell:
                 infill = _concentric(region, wall_w)
-            elif fixed_gyroid_enabled() and not spacing_only:
-                # Every preset uses the 26% centerlines. Hardness is the
-                # extrusion multiplier preset/26, including the base. The
-                # wall-bond band stays at multiplier 1.
+            elif (fixed_gyroid_enabled() if material_profile is None else material_profile.fixed_gyroid) and not spacing_only:
+                # Every preset uses the 26% centerlines. ApexCore hardness is
+                # preset/26 on the 1.00 mm bead. ApexLight's scale deposits the
+                # approved mm^3 per mm on those same centerlines. The wall-bond
+                # band stays at multiplier 1 either way.
+                flow_of = hardness_multiplier if material_profile is None else material_profile.sparse_scale
                 field = _gyroid_in(region, section["c"], scale_for_percent(REFERENCE_PERCENT))
                 zones = []
                 for poly, percent, _scale in modifiers or []:
@@ -1150,9 +1312,9 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
                         continue
                     if int(percent) == int(density_percent):
                         continue
-                    zones.append((poly, hardness_multiplier(int(percent))))
+                    zones.append((poly, flow_of(int(percent))))
                 infill.extend(
-                    _apply_fixed_flow(field, zones, _bond_ring(region), hardness_multiplier(density_percent))
+                    _apply_fixed_flow(field, zones, _bond_ring(region), flow_of(density_percent))
                 )
             else:
                 # The global field is built on the whole interior, then clipped.
@@ -1969,7 +2131,16 @@ def _is_belt_bead(pts) -> bool:
     return max(point[1] for point in pts) <= BELT_Y + 0.02 and min(point[1] for point in pts) >= BELT_Y - 0.02
 
 
-def _emit_paths(section, plan):
+def _straight_inside(cache, start, end) -> bool:
+    """The chord used by the reorder step. Same test as an interior travel."""
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-4:
+        return True
+    line = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+    walls = None if cache is None else cache.get("walls")
+    return _inside(line, cache) and not _blocked_by_wall(line, walls)
+
+
+def _emit_paths(section, plan, infill_mm_s: float | None = None, *, retract_optimize: bool = False):
     """One sequence: walls as closed loops, then infill, travels between them."""
     items = []
     for feature, pts, width, speed in plan["walls"]:
@@ -1977,7 +2148,7 @@ def _emit_paths(section, plan):
             items.append((feature, pts, width, speed))
     feature = "gyroid" if plan["sparse"] else "solid"
     width = plan["gyroid_w"] if plan["sparse"] else plan["wall_w"]
-    speed = PROD_INFILL
+    speed = PROD_INFILL if infill_mm_s is None else float(infill_mm_s)
     for pts in plan["infill"]:
         if len(pts) >= 2 and width:
             items.append((feature, pts, width, speed))
@@ -1988,6 +2159,20 @@ def _emit_paths(section, plan):
     if outer.geom_type != "Polygon":
         outer = max(_rings(outer), key=lambda g: g.area)
     cache = _plan_cache(plan)
+    # Reorder only when the retract flag is on. The first wall stays the seam.
+    # A hop is "inside" when its straight line stays in the outer-wall loop.
+    if retract_optimize:
+        grown = [poly.buffer(0.05) for poly in _comb_source_polygons(plan)]
+
+        def _hop_inside(start, end, grown=grown):
+            if math.hypot(float(end[0]) - float(start[0]), float(end[1]) - float(start[1])) < 1e-4:
+                return True
+            if not grown:
+                return _straight_inside(cache, start, end)
+            line = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+            return any(region.covers(line) for region in grown)
+
+        items = order_disconnected(items, _hop_inside)
     moves = []
     cursor = None
     for feature, pts, width, speed in items:
@@ -1999,95 +2184,357 @@ def _emit_paths(section, plan):
     return moves
 
 
+def _comb_source_polygons(plan):
+    """Outer-wall centerlines as emitted, holes kept, belt edge pinned.
+
+    The planner polygon still has the belt row at half a bead width. The
+    G-code drops that row to Y 0.090. The comb boundary has to use the same
+    row, or a travel along the belt is measured against the wrong edge.
+    """
+    touching = _on_belt(plan.get("material"))
+    polygons = []
+    for poly in plan.get("outers") or []:
+        if poly is None or poly.is_empty or poly.geom_type != "Polygon":
+            continue
+        pinned = _pin_belt_edge(list(poly.exterior.coords), touching)
+        holes = [list(ring.coords) for ring in poly.interiors]
+        geom = Polygon(pinned, holes)
+        if not geom.is_valid:
+            geom = geom.buffer(0)
+        if geom.is_empty:
+            continue
+        if geom.geom_type == "Polygon":
+            polygons.append(geom)
+        elif geom.geom_type == "MultiPolygon":
+            polygons.extend(part for part in geom.geoms if not part.is_empty)
+    return polygons
+
+
 class _Out:
     def __init__(self):
         self.lines = []
         self.x = self.y = self.z = None
         self.feature = None
         self.filament = 0.0
+        # Defaults are the ApexCore path. ApexLight overwrites these before emit.
+        self.retract_mm = RETRACT_MM
+        self.filament_flow = 1.0
+        self.cap_sparse = True
+        # Off unless build_gcode turns a flag on. The travel/extrude branches
+        # below then keep the historical tests, so the file bytes do not change.
+        self.retract_optimize = False
+        self.motion_optimize = False
+        self.comb_zones = None
+        self.comb_max_factor = 3.0
+        self.retract_log = None
+        self.motion_dropped = 0
 
     def add(self, text):
         self.lines.append(text)
 
-    def travel(self, pts, kind):
-        length = _length(pts)
-        if length > TRAVEL_LIMIT_MM and kind != "same":
-            self.add(f"G1 E-{RETRACT_MM:.1f} F{RETRACT_F}")
-        for x, y in pts:
-            if self.x is not None and abs(x - self.x) < 5e-4 and abs(y - self.y) < 5e-4:
-                continue
-            self.add(f"G1 X{x:.3f} Y{y:.3f} F{feed(PROD_TRAVEL)}")
-            self.x, self.y = x, y
-        if length > TRAVEL_LIMIT_MM and kind != "same":
-            self.add(f"G1 E{RETRACT_MM:.2f} F{RETRACT_F}")
+    def _note_retract(self, length, kind, do_retract, reason):
+        if self.retract_log is None:
+            return
+        self.retract_log.append(
+            {
+                "reason": reason,
+                "kind": kind,
+                "length_mm": round(float(length), 3),
+                "retract": bool(do_retract),
+            }
+        )
 
-    def extrude(self, pts, width, speed, feature):
+    def travel(self, pts, kind):
+        add = self.lines.append
+        if self.retract_optimize:
+            # The path _connect already chose can still leave the outer wall.
+            # Test that polyline, and replace it when a shorter-enough route
+            # stays inside the comb boundary.
+            pts, kind, inside = confine_travel(
+                pts,
+                kind,
+                self.comb_zones,
+                max_factor=self.comb_max_factor,
+            )
+            length = _length(pts)
+            do_retract, reason = retract_decision(
+                length=length,
+                kind=kind,
+                retract_mm=self.retract_mm,
+                inside=inside,
+                travel_limit=TRAVEL_LIMIT_MM,
+            )
+            self._note_retract(length, kind, do_retract, reason)
+        else:
+            length = _length(pts)
+            do_retract = self.retract_mm > 0 and length > TRAVEL_LIMIT_MM and kind != "same"
+            if self.retract_log is not None:
+                _logged, reason = baseline_retract_reason(
+                    length=length,
+                    kind=kind,
+                    retract_mm=self.retract_mm,
+                    travel_limit=TRAVEL_LIMIT_MM,
+                )
+                self._note_retract(length, kind, do_retract, reason)
+        if do_retract:
+            add("G1 E-%.1f F%d" % (self.retract_mm, RETRACT_F))
+        seq = pts
+        if self.motion_optimize and pts:
+            # Drop vertices that emit the same millimetre. A new chord across a
+            # notch would be a different path, and the travel check would fail it.
+            origin = None if self.x is None else (self.x, self.y)
+            before = len(seq)
+            seq = drop_quantized_duplicates(seq, origin)
+            self.motion_dropped += before - len(seq)
+        x0 = self.x
+        y0 = self.y
+        for x, y in seq:
+            if self.motion_optimize:
+                if x0 is not None and quant_same_xy(x, y, x0, y0):
+                    self.motion_dropped += 1
+                    continue
+            elif x0 is not None and abs(x - x0) < 5e-4 and abs(y - y0) < 5e-4:
+                continue
+            add("G1 X%.3f Y%.3f F%s" % (x, y, _TRAVEL_FEED))
+            x0, y0 = x, y
+        self.x, self.y = x0, y0
+        if do_retract:
+            add("G1 E%.2f F%d" % (self.retract_mm, RETRACT_F))
+
+    def extrude(self, pts, width, speed, feature, belt_mm_s: float | None = None):
+        add = self.lines.append
         if feature != self.feature:
-            self.add(f";TYPE:{feature}")
+            add(";TYPE:%s" % feature)
             self.feature = feature
-        self.add(f";WIDTH:{width:.5f}")
+        add(";WIDTH:%.5f" % width)
         # The nominal width stays 1.00 mm. ``flow`` scales filament length.
         # A sparse segment whose multiplier would exceed 35 mm^3/s is slowed.
-        # Walls, solids, and travels do not read ``flow``.
+        # A simplified wall sets ``flow`` so the shorter path keeps the same volume.
+        # Solids and travels leave it unset.
         flow = getattr(pts, "flow", None)
+        area = bead_area(width)
+        x0 = self.x
+        y0 = self.y
+        filament = self.filament
+        scale_flow = self.filament_flow != 1.0
+        filament_flow = self.filament_flow
+        cap = feature == "Sparse infill" and self.cap_sparse
+        belt = belt_mm_s is not None and feature == "Outer wall"
+        feeds = {}
         for index, (x, y) in enumerate(pts):
-            if self.x is None:
-                self.add(f"G1 X{x:.3f} Y{y:.3f} F{feed(PROD_TRAVEL)}")
-                self.x, self.y = x, y
+            if x0 is None:
+                add("G1 X%.3f Y%.3f F%s" % (x, y, _TRAVEL_FEED))
+                x0, y0 = x, y
                 continue
-            dist = math.hypot(x - self.x, y - self.y)
+            dist = math.hypot(x - x0, y - y0)
+            if self.motion_optimize and quant_same_xy(x, y, x0, y0):
+                self.motion_dropped += 1
+                continue
             if dist < 5e-4:
+                if self.motion_optimize:
+                    self.motion_dropped += 1
                 continue
-            e = extrusion_length(width, dist)
+            # Same product as extrusion_length: length * area / filament area.
+            e = dist * area / FILAMENT_AREA
+            if scale_flow:
+                e *= filament_flow
             mult = 1.0
             if flow is not None and index > 0:
                 mult = float(flow[index - 1])
                 e *= mult
             segment_speed = speed
-            if feature == "Sparse infill":
+            if cap:
                 segment_speed = capped_sparse_speed(mult, speed)
-            self.add(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f} F{feed(segment_speed)}")
-            self.x, self.y = x, y
-            self.filament += e
+            elif belt and y0 is not None and max(y0, y) <= 0.1:
+                segment_speed = belt_mm_s
+            feed_text = feeds.get(segment_speed)
+            if feed_text is None:
+                feed_text = str(feed(segment_speed))
+                feeds[segment_speed] = feed_text
+            add("G1 X%.3f Y%.3f E%.5f F%s" % (x, y, e, feed_text))
+            x0, y0 = x, y
+            filament += e
+        self.x, self.y = x0, y0
+        self.filament = filament
 
 
-def _production_start(density_percent: int = 26, region_percents: list[int] | None = None):
-    """Executable start of an Orca ApexCore file. Temps, fans, and pressure advance are resolved."""
+def _section_on_belt(section) -> bool:
+    """The CAD section reaches the belt face. Same 0.02 test as ``_on_belt``."""
+    for poly in section.get("polys") or []:
+        if _on_belt(poly):
+            return True
+    return False
+
+
+def _leading_off_belt(sections) -> int:
+    """Leading slices whose CAD section never meets the belt.
+
+    The tolerance is ``_on_belt``'s 0.02 mm, unchanged. A section that passes
+    it is pinned to the Y 0.090 centerline. Only the leading run is dropped.
+    A later slice that lifts off the belt is still printed. When the mesh
+    never meets the belt, nothing is dropped: no contact is invented.
+    """
+    for index, section in enumerate(sections):
+        if _section_on_belt(section):
+            return index
+    return 0
+
+
+def _point_on_belt(point) -> bool:
+    return abs(float(point[1]) - BELT_Y) <= 0.02
+
+
+def _rotate_onto_belt(pts):
+    """Start a closed outer where its existing belt edge begins.
+
+    Direction and vertices stay as the section produced them. The first
+    segment then lies on Y 0.090. A wall that does not meet the belt, or
+    whose first segment is already on it, is returned unchanged. Nothing
+    is inserted.
+    """
+    if not pts or len(pts) < 2:
+        return pts
+    ring = [(float(x), float(y)) for x, y in pts]
+    closed = math.hypot(ring[0][0] - ring[-1][0], ring[0][1] - ring[-1][1]) < 1e-6
+    body = ring[:-1] if closed and len(ring) >= 4 else ring
+    count = len(body)
+    if count < 2:
+        return pts
+
+    def on(index):
+        return _point_on_belt(body[index])
+
+    if _is_belt_bead(body) or (on(0) and on(1)):
+        return pts
+    entries = [
+        index
+        for index in range(count)
+        if on(index) and on((index + 1) % count) and not on((index - 1) % count)
+    ]
+    if not entries:
+        return pts
+    start = min(entries, key=lambda index: (body[index][0], body[index][1]))
+    if start == 0:
+        return pts
+    spun = body[start:] + body[:start]
+    if closed and len(ring) >= 4:
+        spun = spun + [spun[0]]
+    return spun
+
+
+def _seat_first_wall_on_belt(plan) -> None:
+    """Put the first outer seam on the belt point that wall already has.
+
+    The largest outer is first. When that ring meets the belt, its seam
+    moves to the start of the belt edge. When only a later outer meets the
+    belt, that outer leads the layer. No new point is added.
+    """
+    walls = plan.get("walls")
+    if not walls:
+        return
+    for index, (feature, pts, width, speed) in enumerate(walls):
+        if feature != "outer" or not pts:
+            continue
+        if not any(_point_on_belt(point) for point in pts):
+            continue
+        walls[index] = (feature, _rotate_onto_belt(pts), width, speed)
+        if index != 0:
+            walls.insert(0, walls.pop(index))
+        return
+
+
+def _print_minutes(moves_by_layer, sections) -> int:
+    """Whole-print minutes from the feeds already on the moves, plus belt advances."""
+    seconds = 0.0
+    for moves in moves_by_layer:
+        for _kind, pts, _width, speed, _tag in moves:
+            if pts and speed:
+                seconds += _length(pts) / float(speed)
+    for prev, section in zip(sections, sections[1:]):
+        seconds += abs(float(section["c"]) - float(prev["c"])) / PROD_TRAVEL
+    if seconds <= 0.0:
+        return 0
+    return max(1, int(round(seconds / 60.0)))
+
+
+def _production_start(
+    density_percent: int = 26,
+    region_percents: list[int] | None = None,
+    profile=None,
+    minutes: int | None = None,
+):
+    """Executable start of an Orca ApexCore file. Temps, fans, and pressure advance are resolved.
+
+    ``profile`` is the ApexLight override. None keeps the ApexCore lines, including
+    ``M73 P0 R0`` and the preset gyroid percent.
+    """
     region_note = ""
     if region_percents:
-        shown = ", ".join(f"{item}%" for item in region_percents)
+        if profile is None:
+            shown = ", ".join(f"{item}%" for item in region_percents)
+        else:
+            shown = ", ".join(
+                f"{item}% preset x{profile.hardness(int(item)):.3f}" for item in region_percents
+            )
         region_note = f" regions {shown}."
-    return [
+    temp = TEMP_C if profile is None else profile.temp_c
+    title = "native ApexCore" if profile is None else profile.title
+    if profile is None:
+        infill = f"sparse infill {int(density_percent)}% gyroid."
+        time_line = "M73 P0 R0"
+    else:
+        mult = profile.hardness(int(density_percent))
+        infill = (
+            f"sparse infill fixed {REFERENCE_PERCENT}% gyroid. "
+            f"hardness {mult:.3f} ({int(density_percent)}% preset)."
+        )
+        # R is remaining minutes. R0 is not an estimate.
+        time_line = "M73 P0 R0" if minutes is None else f"M73 P0 R{int(minutes)}"
+    lines = [
         "; HEADER_BLOCK_START",
-        "; native ApexCore. No Orca slice. No post-slice rewrite.",
-        f"; layer height {H:.2f} mm. {TEMP_C} C. sparse infill {int(density_percent)}% gyroid.{region_note} bottom shells {BOTTOM_SHELL_LAYERS}.",
-        "; CONFIG_BLOCK_START",
-        "; print_direction = toe_first",
-        f"; slow_down_layer_time = {MIN_LAYER_S:.0f}",
-        "; CONFIG_BLOCK_END",
-        "; HEADER_BLOCK_END",
-        "",
-        "; EXECUTABLE_BLOCK_START",
-        "M73 P0 R0",
-        "M201 X5000 Y5000 Z100 E5000",
-        "M203 X500 Y500 Z20 E60",
-        "M204 P10000 R1000 T10000",
-        "M205 X10.00 Y10.00 Z0.40 E2.50 ; sets the jerk limits, mm/sec",
-        ";TYPE:Custom",
-        "PRINT_START",
-        f"M104 S{TEMP_C}",
-        "M105",
-        f"M109 S{TEMP_C}",
-        "SET_PRESSURE_ADVANCE ADVANCE=0.05",
-        "M82 ;absolute extrusion mode",
-        "",
-        "M83 ;relative extrusion mode",
-        "M106 S127",
-        "M106 P1 S63",
+        f"; {title}. No Orca slice. No post-slice rewrite.",
+        f"; layer height {H:.2f} mm. {temp} C. {infill}{region_note} bottom shells {BOTTOM_SHELL_LAYERS}.",
     ]
+    if profile is not None:
+        lines.append(
+            f"; filament_flow_ratio = {profile.filament_flow:.2f}. "
+            f"sparse infill speed {profile.infill_mm_s:.0f} mm/s. pressure advance 0.05."
+        )
+        lines.append("; leader = cad mesh only. This slicer does not construct, union-repair, or add a leader.")
+    lines.extend(
+        [
+            "; CONFIG_BLOCK_START",
+            "; print_direction = toe_first",
+            f"; slow_down_layer_time = {MIN_LAYER_S:.0f}",
+            "; CONFIG_BLOCK_END",
+            "; HEADER_BLOCK_END",
+            "",
+            "; EXECUTABLE_BLOCK_START",
+            time_line,
+            # M201 is the Marlin axis ceiling. M204 P/R/T is print, retract, and
+            # travel acceleration. XY is then min(M204, M201) = 5000. The motion
+            # flag does not rewrite these; see toolpath_opt.marlin_motion_report.
+            "M201 X5000 Y5000 Z100 E5000",
+            "M203 X500 Y500 Z20 E60",
+            "M204 P10000 R1000 T10000",
+            "M205 X10.00 Y10.00 Z0.40 E2.50 ; sets the jerk limits, mm/sec",
+            ";TYPE:Custom",
+            "PRINT_START",
+            f"M104 S{temp}",
+            "M105",
+            f"M109 S{temp}",
+            "SET_PRESSURE_ADVANCE ADVANCE=0.05",
+            "M82 ;absolute extrusion mode",
+            "",
+            "M83 ;relative extrusion mode",
+        ]
+    )
+    if profile is None or profile.opening_fans:
+        lines.extend(["M106 S127", "M106 P1 S63"])
+    return lines
 
 
-def _production_end(filament, layers):
+def _production_end(filament, layers, grams: float | None = None):
     """Fan-off prelude plus the machine end block, verbatim."""
     sys.path.insert(0, str(REPO / "validation"))
     from apex_gcode_bookends import MACHINE_END_GCODE
@@ -2105,10 +2552,25 @@ def _production_end(filament, layers):
             "M73 P100 R0",
             "; EXECUTABLE_BLOCK_END",
             f"; filament used [mm] = {filament:.2f}",
-            f"; total layer number: {layers}",
         ]
     )
+    if grams is not None:
+        lines.append(f"; filament used [g] = {grams:.2f}")
+    lines.append(f"; total layer number: {layers}")
     return lines
+
+
+def _filament_grams(mm: float, density_g_per_cm3: float) -> float:
+    """Mass from filament length. Density is g/cm^3, area is mm^2, length is mm."""
+    return float(mm) * FILAMENT_AREA / 1000.0 * float(density_g_per_cm3)
+
+
+def _apexlight_fan(printed_idx: int) -> list[str]:
+    """Cura ramp used by the ApexLight post-process. Layer 0 is off."""
+    sys.path.insert(0, str(REPO / "validation"))
+    from apex_light_postprocess import _fan_lines
+
+    return [line.strip() for line in _fan_lines(printed_idx) if line.strip()]
 
 
 def _layer_busy(moves) -> float:
@@ -2216,12 +2678,12 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         for kind, pts, _w, _s, tag in moves:
             if kind == "travel" and tag == "unrouted":
                 unrouted += 1
-    from native_validate import belt_start_defects, motion_defects
+    from native_validate import _scan_gcode, belt_start_defects, motion_defects
 
     zones = []
     toolpaths = []
-    for plan in plans:
-        zones.append(plan["material"])
+    for index, plan in enumerate(plans):
+        zone = plan["material"]
         lines = []
         for _feature, pts, _w, _s in plan["walls"]:
             if len(pts) >= 2:
@@ -2229,9 +2691,11 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         for pts in plan["infill"]:
             if len(pts) >= 2:
                 lines.append(LineString(pts))
+        zones.append(zone)
         toolpaths.append(unary_union(lines) if lines else None)
-    motion = motion_defects(text, zones, toolpaths, island_hops=True)
-    belt = belt_start_defects(text, sections)
+    scan = _scan_gcode(text)
+    motion = motion_defects(text, zones, toolpaths, island_hops=True, scan=scan)
+    belt = belt_start_defects(text, sections, scan=scan)
     add("belt_start", belt["ok"], belt["detail"])
     outside = motion["outside"] + unrouted
     outside_mm = motion["outside_mm"]
@@ -2240,18 +2704,7 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         outside == 0 and motion["extruding_lead_ins"] == 0,
         motion["detail"] + f" unrouted={unrouted}",
     )
-    bad_e = 0
-    for line in text.splitlines():
-        code = line.split(";", 1)[0]
-        if not code.startswith("G1") or "E" not in code:
-            continue
-        if "X" not in code and "Y" not in code:
-            continue
-        for word in code.split():
-            if word.startswith("E"):
-                value = float(word[1:])
-                if value <= 0 or value > 20:
-                    bad_e += 1
+    bad_e = scan["bad_e"]
     add("e_sanity", bad_e == 0, f"bad_extrusions={bad_e}")
     gaps = []
     for plan in plans:
@@ -2268,16 +2721,14 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
     else:
         add("skin_bond", False, "no sparse layer produced an infill-to-wall gap")
     # Handedness from the emitted toolpath, not the file name.
+    # The points are the frozen classifier's extrusion list, read from the
+    # same text in memory. classify_points is unchanged.
     foot = "INCONCLUSIVE"
     try:
         sys.path.insert(0, str(REPO / "validation" / "handedness_gates"))
-        from hand_classify import classify_points, extrusions
+        from hand_classify import classify_points
 
-        with tempfile.NamedTemporaryFile(suffix=".gcode", delete=False) as handle:
-            handle.write(text.encode("utf-8"))
-            path = handle.name
-        foot = classify_points(extrusions(path)).get("foot", "INCONCLUSIVE")
-        Path(path).unlink(missing_ok=True)
+        foot = classify_points(scan["hand_points"]).get("foot", "INCONCLUSIVE")
     except Exception as exc:
         foot = f"ERROR {exc}"
     add("handedness", foot in ("LEFT", "RIGHT"), f"foot={foot}")
@@ -2449,13 +2900,72 @@ def _modifier_layers(sections, regions, x_offset: float):
     return by_c
 
 
+def _apply_wall_simplify(moves, tol_mm: float, filament_flow: float):
+    """Replace wall polylines with a deviation-limited path. Endpoints stay.
+
+    Runs after feeds are chosen, so a shorter centerline does not trip the
+    minimum-layer slowdown and does not change a print speed. Infill is left
+    on the gyroid the planner built. The scale on each wall puts the same
+    filament volume back onto the shorter path.
+    """
+    stats = {
+        "walls": 0,
+        "points_before": 0,
+        "points_after": 0,
+        "max_deviation_mm": 0.0,
+        "max_volume_deviation_pct": 0.0,
+    }
+    if tol_mm <= 0:
+        return moves, stats
+    simplified_moves = []
+    for kind, pts, width, speed, tag in moves:
+        if kind not in ("outer", "inner") or not pts or len(pts) < 3 or not width:
+            simplified_moves.append((kind, pts, width, speed, tag))
+            continue
+        simplified, scale, deviation = simplify_wall_path(
+            pts, tol_mm, width=float(width), filament_flow=filament_flow
+        )
+        old_len = path_length(pts)
+        new_len = path_length(simplified)
+        if old_len > 1e-9:
+            volume_pct = abs(scale * new_len - old_len) / old_len * 100.0
+            stats["max_volume_deviation_pct"] = max(stats["max_volume_deviation_pct"], volume_pct)
+        stats["walls"] += 1
+        stats["points_before"] += len(pts)
+        stats["points_after"] += len(simplified)
+        stats["max_deviation_mm"] = max(stats["max_deviation_mm"], float(deviation))
+        if abs(scale - 1.0) > 1e-9 and len(simplified) >= 2:
+            simplified = FlowPath(simplified, [scale] * (len(simplified) - 1))
+        simplified_moves.append((kind, simplified, width, speed, tag))
+    return simplified_moves, stats
+
+
+def _retract_summary(entries) -> dict:
+    counts = {}
+    emitted = 0
+    for entry in entries or []:
+        counts[entry["reason"]] = counts.get(entry["reason"], 0) + 1
+        if entry["retract"]:
+            emitted += 1
+    return {"emitted": emitted, "travels": len(entries or []), "by_reason": counts}
+
+
 def build_gcode(
     triangles: np.ndarray,
     *,
     x_offset: float = 0.0,
     density_percent: int = 26,
     regions: list | None = None,
+    material: str = "apex_core",
+    wall_simplify_mm=None,
+    retract_optimize=None,
+    motion_optimize=None,
 ) -> tuple[str, dict]:
+    profile = None
+    if material == "apex_light":
+        profile = _LightProfile()
+    elif material != "apex_core":
+        raise NativeUnsupported(f"unsupported native material {material}")
     scale_for_percent(int(density_percent))
     sections = sections_of(triangles, x_offset)
     open_worst = max((section.get("open_mm", 0.0) for section in sections), default=0.0)
@@ -2475,20 +2985,55 @@ def build_gcode(
                 bottom_shell=bottom or top,
                 density_percent=int(density_percent),
                 modifiers=modifiers[ordinal],
+                material_profile=profile,
             )
         )
+    # ApexLight does not print a leading slice that never meets the belt.
+    # The toe cap's first plane can be only the tip of the CAD leader, with
+    # its lowest point well above Y 0.090. Emitting it, or drawing a bead
+    # from the belt up to that tip, would put plastic where the mesh has
+    # none. Slice heights and the belt tolerance stay as they are. Shells
+    # were assigned above, from the original plane order, so dropping the
+    # leading run does not turn a later gyroid layer into a bottom shell.
+    if profile is not None:
+        skip = _leading_off_belt(sections)
+        if skip:
+            sections = sections[skip:]
+            plans = plans[skip:]
+            modifiers = modifiers[skip:]
     moves_by_layer = []
     prev = None
     first_printed = False
+    first_printed_index = None
     # A coarser spacing field can be short enough to slow the walls while the
     # 26% field is not. Short layers take the spacing plan's slowdown so the
     # walls keep that feed. Long layers are over the floor either way.
+    # ApexLight does not match a spacing file, so it skips that shadow.
     slow_margin = MIN_LAYER_S * (DENSITY_SCALE[14] / float(DENSITY_SCALE[26])) + 0.25
+    use_fixed = fixed_gyroid_enabled() if profile is None else profile.fixed_gyroid
+    match_spacing = profile is None or profile.match_spacing_slowdown
+    infill_mm_s = None if profile is None else profile.infill_mm_s
+    wall_tol = resolve_wall_simplify_mm(wall_simplify_mm)
+    retract_on = resolve_flag(retract_optimize, "VERTEXSLICE_RETRACT_OPTIMIZE")
+    motion_on = resolve_flag(motion_optimize, "VERTEXSLICE_MOTION_OPTIMIZE")
+    filament_flow = 1.0 if profile is None else float(profile.filament_flow)
+    wall_stats = {
+        "walls": 0,
+        "points_before": 0,
+        "points_after": 0,
+        "max_deviation_mm": 0.0,
+        "max_volume_deviation_pct": 0.0,
+    }
     for section, plan, mods in zip(sections, plans, modifiers):
-        moves = _emit_paths(section, plan)
+        # The first emitted ApexLight layer starts on the belt point of its
+        # own outer wall. The seam moves there. The wall is not extended.
+        if profile is not None and not first_printed:
+            _seat_first_wall_on_belt(plan)
+        moves = _emit_paths(section, plan, infill_mm_s, retract_optimize=retract_on)
         has_gyroid = any(kind == "gyroid" for kind, _pts, _w, _s, _tag in moves)
         if (
-            fixed_gyroid_enabled()
+            use_fixed
+            and match_spacing
             and first_printed
             and has_gyroid
             and _layer_busy(moves) < slow_margin
@@ -2505,9 +3050,8 @@ def build_gcode(
             moves = _scale_extrusion(moves, scale)
         else:
             moves, _scale = _slow(moves, MIN_LAYER_S)
-        # The approved first layer is F600. A short toe used to be slowed
-        # from the outer-wall feed instead, because the empty first belt
-        # step consumed the first-layer cap.
+        # The approved first printed layer is F600. That is the first slice
+        # that meets the belt, not a tip that only floats above it.
         if not first_printed and any(kind != "travel" for kind, _pts, _w, _s, _tag in moves):
             capped = []
             for kind, pts, width, speed, tag in moves:
@@ -2517,6 +3061,7 @@ def build_gcode(
                     capped.append((kind, pts, width, PROD_FIRST, tag))
             moves = capped
             first_printed = True
+            first_printed_index = len(moves_by_layer)
         entry = _layer_entry(prev, moves, plan)
         if entry is not None:
             moves = [entry] + moves
@@ -2529,24 +3074,68 @@ def build_gcode(
             outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else plan["material"]
             path, kind = _connect(end, seam, cache, outer)
             moves.append(("travel", path, None, PROD_TRAVEL, kind))
+        if wall_tol > 0:
+            moves, layer_stats = _apply_wall_simplify(moves, wall_tol, filament_flow)
+            for key in wall_stats:
+                if key.startswith("max_"):
+                    wall_stats[key] = max(wall_stats[key], layer_stats[key])
+                else:
+                    wall_stats[key] += layer_stats[key]
         moves_by_layer.append(moves)
         prev = _end_point(moves) or prev
     out = _Out()
+    if profile is not None:
+        out.retract_mm = profile.retract_mm
+        out.filament_flow = profile.filament_flow
+        out.cap_sparse = profile.cap_sparse
+    out.retract_optimize = retract_on
+    out.motion_optimize = motion_on
+    out.comb_max_factor = resolve_comb_max_factor()
+    if retract_on or retract_log_enabled():
+        out.retract_log = []
     region_percents = sorted({int(region["percent"]) for region in (regions or [])})
-    for line in _production_start(int(density_percent), region_percents):
+    minutes = _print_minutes(moves_by_layer, sections) if profile is not None else None
+    for line in _production_start(int(density_percent), region_percents, profile, minutes):
         out.add(line)
-    for section, plan, moves in zip(sections, plans, moves_by_layer):
+    printed_fan = 0
+    for index, (section, plan, moves) in enumerate(zip(sections, plans, moves_by_layer)):
         out.add(";LAYER_CHANGE")
+        extrudes = any(kind != "travel" for kind, _pts, _w, _s, _tag in moves)
+        if profile is not None and profile.per_layer_fan and extrudes:
+            for line in _apexlight_fan(printed_fan):
+                out.add(line)
+            printed_fan += 1
         out.add(f";Z:{section['c']:.3f}")
         if out.x is None:
-            # The reference parks on the first seam before the first belt advance.
-            seam = _seam_point(plan)
-            if seam is not None:
-                out.add(f"G1 X{seam[0]:.3f} Y{seam[1]:.3f} F{feed(PROD_TRAVEL)}")
-                out.x, out.y = seam
+            # ApexCore parks on the seam at travel speed. ApexLight's first
+            # printed layer parks at F600, on the belt point the wall starts at.
+            if profile is not None and index == first_printed_index:
+                start = None
+                for kind, pts, _w, _s, _tag in moves:
+                    if kind != "travel" and pts:
+                        start = pts[0]
+                        break
+                if start is not None:
+                    out.add(f"G1 X{start[0]:.3f} Y{start[1]:.3f} F{feed(PROD_FIRST)}")
+                    out.x, out.y = start
+            else:
+                seam = _seam_point(plan)
+                if seam is not None:
+                    out.add(f"G1 X{seam[0]:.3f} Y{seam[1]:.3f} F{feed(PROD_TRAVEL)}")
+                    out.x, out.y = seam
         # Bare belt advance at the current nozzle X Y. The seam move is a later travel.
-        out.add(f"G1 Z{section['c']:.3f} F{feed(PROD_TRAVEL)}")
-        out.z = section["c"]
+        # The motion flag drops a Z word only when it would not move the belt.
+        z_text = f"G1 Z{section['c']:.3f} F{feed(PROD_TRAVEL)}"
+        if out.motion_optimize and out.z is not None and f"{section['c']:.3f}" == f"{out.z:.3f}":
+            out.motion_dropped += 1
+        else:
+            out.add(z_text)
+            out.z = section["c"]
+        belt_mm_s = None
+        if profile is not None and index != first_printed_index:
+            belt_mm_s = profile.belt_mm_s
+        if out.retract_optimize:
+            out.comb_zones = build_comb_zones(_comb_source_polygons(plan), plan["wall_w"])
         for kind, pts, width, speed, tag in moves:
             if kind == "travel":
                 out.travel(pts, tag)
@@ -2557,13 +3146,17 @@ def build_gcode(
                     "gyroid": "Sparse infill",
                     "solid": "Internal solid infill",
                 }.get(kind, kind)
-                out.extrude(pts, width, speed, type_name)
-    for line in _production_end(out.filament, len(sections)):
+                out.extrude(pts, width, speed, type_name, belt_mm_s=belt_mm_s)
+    grams = None if profile is None else _filament_grams(out.filament, profile.density)
+    for line in _production_end(out.filament, len(sections), grams):
         out.add(line)
     text = "\n".join(out.lines) + "\n"
     report = _validate(sections, plans, moves_by_layer, text)
     report["filament_mm"] = round(out.filament, 2)
+    if grams is not None:
+        report["filament_g"] = round(grams, 2)
     report["density_percent"] = int(density_percent)
+    report["material"] = material
     report["regions"] = [
         {"percent": int(region["percent"]), "pattern": (region.get("pattern") or "gyroid")}
         for region in (regions or [])
@@ -2572,6 +3165,16 @@ def build_gcode(
     report["layers_with_holes"] = sum(
         1 for section in sections if any(len(poly.interiors) for poly in section["polys"])
     )
+    if wall_tol > 0 or retract_on or motion_on or out.retract_log is not None:
+        report["toolpath_opt"] = {
+            "wall_simplify_mm": wall_tol,
+            "retract_optimize": retract_on,
+            "motion_optimize": motion_on,
+            "wall": wall_stats,
+            "retractions": _retract_summary(out.retract_log),
+            "motion_dropped": out.motion_dropped,
+            "marlin": marlin_motion_report() if motion_on else None,
+        }
     return text, report
 
 
@@ -2581,6 +3184,10 @@ def slice_stl(
     x_offset: float = 0.0,
     density_percent: int = 26,
     regions: list | None = None,
+    material: str = "apex_core",
+    wall_simplify_mm=None,
+    retract_optimize=None,
+    motion_optimize=None,
 ) -> tuple[str, dict]:
     try:
         triangles = read_stl(Path(path))
@@ -2591,4 +3198,8 @@ def slice_stl(
         x_offset=x_offset,
         density_percent=density_percent,
         regions=regions,
+        material=material,
+        wall_simplify_mm=wall_simplify_mm,
+        retract_optimize=retract_optimize,
+        motion_optimize=motion_optimize,
     )

@@ -78,74 +78,111 @@ def marching_squares(xs, ys, values):
     pl_x = np.broadcast_to(x0[None, :], tl.shape)
     pl_y = y1[:, None] + tl * (y0 - y1)[:, None]
     count = edge_b.astype(np.int8) + edge_r.astype(np.int8) + edge_t.astype(np.int8) + edge_l.astype(np.int8)
-    js, ixs = np.nonzero((count == 2) | (count == 4))
-    segs = []
-    for j, i in zip(js.tolist(), ixs.tolist()):
-        crosses = []
-        if edge_b[j, i]:
-            crosses.append((float(pb_x[j, i]), float(pb_y[j, i])))
-        if edge_r[j, i]:
-            crosses.append((float(pr_x[j, i]), float(pr_y[j, i])))
-        if edge_t[j, i]:
-            crosses.append((float(pt_x[j, i]), float(pt_y[j, i])))
-        if edge_l[j, i]:
-            crosses.append((float(pl_x[j, i]), float(pl_y[j, i])))
-        if len(crosses) == 2:
-            segs.append((crosses[0], crosses[1]))
-        elif len(crosses) == 4:
-            center = (float(v00[j, i]) + float(v10[j, i]) + float(v11[j, i]) + float(v01[j, i])) / 4.0
-            if center > 0.0:
-                segs.append((crosses[0], crosses[1]))
-                segs.append((crosses[2], crosses[3]))
-            else:
-                segs.append((crosses[1], crosses[2]))
-                segs.append((crosses[3], crosses[0]))
-    return segs
+    # Bit order is the edge order above: bottom, right, top, left.
+    code = (
+        edge_b.astype(np.uint8)
+        + (edge_r.astype(np.uint8) << 1)
+        + (edge_t.astype(np.uint8) << 2)
+        + (edge_l.astype(np.uint8) << 3)
+    )
+    center = (v00 + v10 + v11 + v01) / 4.0
+    positive = (count == 4) & (center > 0.0)
+    negative = (count == 4) & (center <= 0.0)
+
+    def _pairs(mask, x0, y0, x1, y1, seq):
+        jj, ii = np.nonzero(mask)
+        if len(jj) == 0:
+            return np.empty((0, 7), dtype=np.float64)
+        return np.column_stack(
+            (
+                jj.astype(np.float64),
+                ii.astype(np.float64),
+                np.full(len(jj), float(seq), dtype=np.float64),
+                np.asarray(x0, dtype=np.float64)[jj, ii],
+                np.asarray(y0, dtype=np.float64)[jj, ii],
+                np.asarray(x1, dtype=np.float64)[jj, ii],
+                np.asarray(y1, dtype=np.float64)[jj, ii],
+            )
+        )
+
+    blocks = (
+        _pairs(code == 3, pb_x, pb_y, pr_x, pr_y, 0),  # bottom-right
+        _pairs(code == 5, pb_x, pb_y, pt_x, pt_y, 0),  # bottom-top
+        _pairs(code == 9, pb_x, pb_y, pl_x, pl_y, 0),  # bottom-left
+        _pairs(code == 6, pr_x, pr_y, pt_x, pt_y, 0),  # right-top
+        _pairs(code == 10, pr_x, pr_y, pl_x, pl_y, 0),  # right-left
+        _pairs(code == 12, pt_x, pt_y, pl_x, pl_y, 0),  # top-left
+        _pairs(positive, pb_x, pb_y, pr_x, pr_y, 0),
+        _pairs(positive, pt_x, pt_y, pl_x, pl_y, 1),
+        _pairs(negative, pr_x, pr_y, pt_x, pt_y, 0),
+        _pairs(negative, pl_x, pl_y, pb_x, pb_y, 1),
+    )
+    packed = np.concatenate([block for block in blocks if len(block)], axis=0) if any(len(block) for block in blocks) else np.empty((0, 7))
+    if len(packed) == 0:
+        return []
+    # Same cell order as nonzero() on the row-major grid, and the same
+    # segment order inside a four-edge cell.
+    packed = packed[np.lexsort((packed[:, 2], packed[:, 1], packed[:, 0]))]
+    return [
+        ((float(row[3]), float(row[4])), (float(row[5]), float(row[6])))
+        for row in packed
+    ]
 
 
 def _chain(segments, tol=1e-4):
+    count = len(segments)
+    if count == 0:
+        return []
+
     def key(p):
         return (round(p[0] / tol), round(p[1] / tol))
 
-    unused = set(range(len(segments)))
+    key_a = [None] * count
+    key_b = [None] * count
     ends = {}
-    for i, (a, b) in enumerate(segments):
-        ends.setdefault(key(a), []).append(i)
-        ends.setdefault(key(b), []).append(i)
-
-    def other(i, k):
-        a, b = segments[i]
-        if key(a) == k:
-            return b, key(b)
-        return a, key(a)
-
+    for index, (start, end) in enumerate(segments):
+        ka = key(start)
+        kb = key(end)
+        key_a[index] = ka
+        key_b[index] = kb
+        ends.setdefault(ka, []).append(index)
+        ends.setdefault(kb, []).append(index)
+    unused = [True] * count
     chains = []
-    while unused:
-        i0 = min(unused)
-        a, b = segments[i0]
-        unused.remove(i0)
-        forward = [b]
-        backward = [a]
-        # walk both directions
-        for store, start in ((forward, key(b)), (backward, key(a))):
-            cur = start
+    cursor = 0
+    while cursor < count:
+        while cursor < count and not unused[cursor]:
+            cursor += 1
+        if cursor >= count:
+            break
+        # Lowest unused index, the same segment min(unused) selected.
+        start_index = cursor
+        unused[start_index] = False
+        forward = [segments[start_index][1]]
+        backward = [segments[start_index][0]]
+        for store, cur in ((forward, key_b[start_index]), (backward, key_a[start_index])):
             guard = 0
-            while guard < len(segments) + 2:
+            while guard < count + 2:
                 guard += 1
-                cands = [i for i in ends.get(cur, []) if i in unused]
-                if not cands:
+                nxt = None
+                for cand in ends.get(cur, ()):
+                    if unused[cand]:
+                        nxt = cand
+                        break
+                if nxt is None:
                     break
-                nxt = cands[0]
-                unused.remove(nxt)
-                p, nxt_key = other(nxt, cur)
-                store.append(p)
-                cur = nxt_key
+                unused[nxt] = False
+                if key_a[nxt] == cur:
+                    store.append(segments[nxt][1])
+                    cur = key_b[nxt]
+                else:
+                    store.append(segments[nxt][0])
+                    cur = key_a[nxt]
         pts = list(reversed(backward)) + forward
-        # drop consecutive duplicates
         cleaned = [pts[0]]
-        for p in pts[1:]:
-            if abs(p[0] - cleaned[-1][0]) > tol or abs(p[1] - cleaned[-1][1]) > tol:
-                cleaned.append(p)
+        for point in pts[1:]:
+            if abs(point[0] - cleaned[-1][0]) > tol or abs(point[1] - cleaned[-1][1]) > tol:
+                cleaned.append(point)
         if len(cleaned) >= 2:
             chains.append(cleaned)
     return chains
@@ -171,14 +208,18 @@ def _nearest_boundary(x, y, rect):
 def _decimate(points, eps):
     if len(points) <= 3:
         return points
-    def rec(a, b):
-        ax, ay = points[a]
-        bx, by = points[b]
+    count = len(points)
+    keep = bytearray(count)
+    keep[0] = 1
+    keep[count - 1] = 1
+
+    def rec(start, end):
+        ax, ay = points[start]
+        bx, by = points[end]
         best = 0.0
         best_i = None
-        for i in range(a + 1, b):
-            px, py = points[i]
-            # distance from point to the chord
+        for index in range(start + 1, end):
+            px, py = points[index]
             dx, dy = bx - ax, by - ay
             length = math.hypot(dx, dy)
             if length < 1e-12:
@@ -187,11 +228,14 @@ def _decimate(points, eps):
                 dist = abs(dy * px - dx * py + bx * ay - by * ax) / length
             if dist > best:
                 best = dist
-                best_i = i
+                best_i = index
         if best_i is not None and best > eps:
-            return rec(a, best_i) + rec(best_i, b)[1:]
-        return [points[a], points[b]]
-    return rec(0, len(points) - 1)
+            keep[best_i] = 1
+            rec(start, best_i)
+            rec(best_i, end)
+
+    rec(0, count - 1)
+    return [points[index] for index in range(count) if keep[index]]
 
 
 def _anchor(chain, rect):
