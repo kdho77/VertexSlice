@@ -495,8 +495,10 @@ def _parallel_rows(limit: str | None) -> dict:
         }
 
     # Cancel one real foot while the other is slicing.
-    if len(cases) >= 2:
-        left, right = cases[0], cases[1]
+    by_name = {case["name"]: case for case in cases}
+    left = by_name.get("core_std_L") or (cases[0] if cases else None)
+    right = by_name.get("core_std_R") or (cases[1] if len(cases) > 1 else None)
+    if left is not None and right is not None and left is not right:
         print(f"cancel-pair {left['name']} {right['name']}", file=sys.stderr, flush=True)
         t0 = time.perf_counter()
         a = slice_queue.submit_sync(_prep(left, 260))
@@ -538,11 +540,10 @@ def _parallel_rows(limit: str | None) -> dict:
         rows[-2]["phase"] = "timeout"
         rows[-2]["name"] = "fake-sleep"
 
-    pairs = []
-    i = 0
-    while i < len(cases):
-        pairs.append(cases[i : i + 2])
-        i += 2
+    grouped: dict[str, list] = {}
+    for case in cases:
+        grouped.setdefault(case["name"].rsplit("_", 1)[0], []).append(case)
+    pairs = list(grouped.values())
     for group in pairs:
         print("pair " + " ".join(case["name"] for case in group), file=sys.stderr, flush=True)
         t0 = time.perf_counter()
