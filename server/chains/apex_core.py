@@ -119,6 +119,9 @@ def run_apex_core(
             stats["regions_applied"] = prep_meta["regions_applied"]
         if owned:
             stats["work_dir"] = str(work)
+        from server.region_infill import attach_region_placement
+
+        attach_region_placement(stats, prep_meta)
         return final, stats
     # The slicer is the long stage. Later stages are pure Python.
     # Caller timeout is honored (the HTTP handler stays under the 270s proxy cutoff).
@@ -175,6 +178,9 @@ def run_apex_core(
     }
     if prep_meta.get("regions_applied") is not None:
         stats["regions_applied"] = prep_meta["regions_applied"]
+    from server.region_infill import attach_region_placement
+
+    attach_region_placement(stats, prep_meta)
     if rework is not None:
         stats["rework"] = "t3038"
         stats["rework_elapsed_s"] = rework_elapsed

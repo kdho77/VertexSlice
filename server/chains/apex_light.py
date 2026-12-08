@@ -168,6 +168,9 @@ def _run_apex_light_native(
         stats["regions_applied"] = prep_meta["regions_applied"]
     if owned:
         stats["work_dir"] = str(work)
+    from server.region_infill import attach_region_placement
+
+    attach_region_placement(stats, prep_meta)
     return final, stats
 
 
