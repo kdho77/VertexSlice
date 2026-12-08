@@ -130,6 +130,26 @@ class SlotIsolationTest(unittest.TestCase):
         self.assertNotEqual(fast.headers["X-Slice-Temp"], "")
         self.assertNotEqual(fast.headers["X-Slice-Worker-Pid"], str(slow_pid))
 
+    def test_child_error_does_not_stop_the_other_slot(self):
+        queue = self._queue()
+        self._open = queue
+        bad = queue.submit_sync(_prepared("fake:fail:travel_inside", 30))
+        good = queue.submit_sync(_prepared("fake:ok", 30))
+        _wait_pids((bad, good))
+        self.assertNotEqual(bad.worker_pid, good.worker_pid)
+        bad_pid, good_pid = bad.worker_pid, good.worker_pid
+        self.assertTrue(good.done.wait(15))
+        self.assertIsNone(good.error)
+        self.assertEqual(good.text, "OK-GCODE\n")
+        self.assertTrue(_alive(good_pid))
+        self.assertTrue(bad.done.wait(15))
+        from server.chains.apex_core import NativeSliceFailed
+
+        self.assertIsInstance(bad.error, NativeSliceFailed)
+        self.assertIn("travel_inside", str(bad.error))
+        self.assertTrue(_alive(bad_pid))
+        self.assertTrue(_alive(good_pid))
+
 
 if __name__ == "__main__":
     unittest.main()

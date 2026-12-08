@@ -20,7 +20,11 @@ from server.jobs import PreparedSlice, RequestCancelled, descendant_pids
 
 
 class SliceProcessError(Exception):
-    """Pickle-safe copy of a slice failure, rebuilt into the original type in the parent."""
+    """Pickle-safe copy of a slice failure, rebuilt into the original type in the parent.
+
+    The result queue pickles this with Exception.args. Those args are the
+    constructor fields, so the parent receives the same object the child sent.
+    """
 
     def __init__(
         self,
@@ -31,14 +35,20 @@ class SliceProcessError(Exception):
         detail: object,
         headers: dict[str, str] | None,
     ):
-        text = detail if isinstance(detail, str) else (exc_args[0] if exc_args else qualname)
-        super().__init__(str(text))
+        super().__init__(module, qualname, tuple(exc_args), status_code, detail, headers)
         self.module = module
         self.qualname = qualname
-        self.exc_args = exc_args
+        self.exc_args = tuple(exc_args)
         self.status_code = status_code
         self.detail = detail
         self.headers = headers
+
+    def __str__(self) -> str:
+        if isinstance(self.detail, str) and self.detail:
+            return self.detail
+        if self.exc_args:
+            return str(self.exc_args[0])
+        return self.qualname
 
 
 def pool_initializer() -> None:
@@ -98,6 +108,10 @@ def _fake_slice(filename: str) -> tuple[str, dict[str, str]] | None:
         body = "OK-GCODE\n"
     elif spec.startswith("sleep:"):
         delay = float(spec.split(":", 1)[1])
+    elif spec.startswith("fail:"):
+        from server.chains.apex_core import NativeSliceFailed
+
+        raise NativeSliceFailed(spec.split(":", 1)[1] or "native slice failed")
     else:
         return None
     tmp = tempfile.mkdtemp(prefix="vertexslice_upload_")

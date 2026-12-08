@@ -164,27 +164,35 @@ class OverlapTests(unittest.TestCase):
 
 class ProcessErrorTests(unittest.TestCase):
     def test_http_exception_and_native_failure_round_trip(self):
+        import pickle
+
         from fastapi import HTTPException
 
         from server.chains.apex_core import NativeSliceFailed
         from server.slice_engine import SliceTimeoutError
         from server.slice_process_runner import freeze_slice_error, reraise_slice_process_error
 
+        def across_queue(exc):
+            # The slot result queue pickles the frozen error. In-process reraise
+            # is not the path that dropped NativeSliceFailed on the pair run.
+            frozen = pickle.loads(pickle.dumps(freeze_slice_error(exc)))
+            reraise_slice_process_error(frozen)
+
         http = HTTPException(status_code=422, detail="regions failed", headers={"X-Slice-Seconds": "1.5"})
         with self.assertRaises(HTTPException) as caught:
-            reraise_slice_process_error(freeze_slice_error(http))
+            across_queue(http)
         self.assertEqual(caught.exception.status_code, 422)
         self.assertEqual(caught.exception.detail, "regions failed")
         self.assertEqual(caught.exception.headers["X-Slice-Seconds"], "1.5")
 
         native = NativeSliceFailed("belt_start")
         with self.assertRaises(NativeSliceFailed) as native_caught:
-            reraise_slice_process_error(freeze_slice_error(native))
+            across_queue(native)
         self.assertIn("belt_start", str(native_caught.exception))
 
         timeout = SliceTimeoutError("Slice exceeded 260s")
         with self.assertRaises(SliceTimeoutError) as timeout_caught:
-            reraise_slice_process_error(freeze_slice_error(timeout))
+            across_queue(timeout)
         self.assertIn("260s", str(timeout_caught.exception))
 
     def test_process_pool_starts_two_children(self):
