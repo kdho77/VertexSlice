@@ -11,6 +11,7 @@ returned. A failure raises and nothing is written by the caller.
 
 from __future__ import annotations
 
+import inspect
 import math
 import os
 import struct
@@ -98,8 +99,24 @@ MIN_AREA = 0.5
 # An open chain longer than this is missing wall, not a coincident vertex.
 OPEN_CHAIN_MAX_MM = 1.0
 # Bead overlap the rectangle planner locks to the wall. Below this the shell
-# does not meet the infill, which is the PR #58 failure.
+# does not meet the infill, which is the PR #58 failure. This threshold is the
+# insole only. A leader or neck is not held to it.
 BOND_MIN_MM = 0.15
+# Leader support and the insole join need area, not a shared edge. 1e-4 mm^2
+# drops a boolean speck. It is not a wider physical gap.
+LEADER_OVERLAP_MIN_MM2 = 1e-4
+# A shell is the neck-and-block only when the join is a real patch.
+# Letter strokes graze the sole by a few mm². 8 mm² is past that graze
+# and still a small neck, about 2 mm by 4 mm.
+LEADER_JOIN_MM2 = 8.0
+# Half a bead. A leader polygon that still has a ring after this inset is
+# thick enough for the outer wall the planner already draws. A thinner tip
+# is the belt wedge that inset erases, and it is not an empty printed layer.
+LEADER_WALL_INSET_MM = SPARSE_WALL_W / 2.0
+# The outer centerline sits this far inside the section, and the belt pin
+# can pull that row from 0.50 mm down to BELT_Y (0.09). A sample within
+# 0.60 mm is still that leader's wall.
+LEADER_WALL_NEAR_MM = 0.60
 
 
 class NativeValidationError(RuntimeError):
@@ -2598,6 +2615,256 @@ def _slow(moves, floor_s):
     return slowed, scale
 
 
+def _merge_shapes(shapes):
+    """One region from a shell's loops. Empty and sub-area loops are already gone."""
+    if not shapes:
+        return None
+    merged = unary_union(shapes)
+    if merged is None or merged.is_empty:
+        return None
+    if not merged.is_valid:
+        merged = merged.buffer(0)
+    if merged.is_empty:
+        return None
+    return merged
+
+
+def _shell_region(shell, plane, x_offset):
+    """Section of one CAD shell on this belt plane, in machine XY. Read only."""
+    belt = shell[:, :, 1] + shell[:, :, 2]
+    loops, _opens = _cut_shell(shell, plane, belt.min(axis=1), belt.max(axis=1))
+    return _merge_shapes(_loop_shapes(loops, x_offset))
+
+
+def _x_extent(shell):
+    xs = shell.reshape(-1, 3)[:, 0]
+    return float(xs.min()), float(xs.max())
+
+
+def _body_layers(triangles, sections, x_offset):
+    """Insole and leader regions for each section. Does not change a toolpath.
+
+    Shells are the slicer's own vertex components. A cavity (a name letter)
+    is `_shell_is_cavity` and is not a leader. The largest remaining solid
+    is the insole, the same rule as the largest loop being the foot.
+    No second solid means there is no leader to classify, and skin_bond
+    keeps today's whole-layer check.
+
+    Every other solid is left out of the insole bond, so a gyroid loop that
+    sits only in that shell cannot set the insole overlap. The structural
+    leader is narrower. It is a shell whose machine-X extent falls outside
+    the insole, which is a block the neck did not reach, or a shell that
+    both overlaps the insole by `LEADER_JOIN_MM2` and still has area outside
+    it, which is the neck and the block. A heel stacked in machine Y does
+    not overlap the insole section, so it is not that block. Letter
+    cavities are already gone.
+    """
+    shells = _shells(triangles)
+    if len(shells) < 2:
+        return None
+    solids = [shell for shell in shells if not _shell_is_cavity(shell, shells)]
+    if len(solids) < 2:
+        return None
+    solids.sort(key=len, reverse=True)
+    insole_shell = solids[0]
+    others = solids[1:]
+    insole_x0, insole_x1 = _x_extent(insole_shell)
+    x_outside = []
+    for shell in others:
+        x0, x1 = _x_extent(shell)
+        x_outside.append(x0 < insole_x0 - 0.5 or x1 > insole_x1 + 0.5)
+    overlap = [0.0] * len(others)
+    sticks = [False] * len(others)
+    stored = []
+    for section in sections:
+        plane = float(section["c"])
+        insole = _shell_region(insole_shell, plane, x_offset)
+        regions = []
+        for index, shell in enumerate(others):
+            region = _shell_region(shell, plane, x_offset)
+            regions.append(region)
+            if region is None:
+                continue
+            if insole is None or insole.is_empty:
+                sticks[index] = True
+                continue
+            shared = float(region.intersection(insole).area)
+            if shared > overlap[index]:
+                overlap[index] = shared
+            if float(region.difference(insole).area) >= MIN_AREA:
+                sticks[index] = True
+        stored.append((insole, regions))
+    structural_ids = {
+        index
+        for index in range(len(others))
+        if x_outside[index] or (overlap[index] >= LEADER_JOIN_MM2 and sticks[index])
+    }
+    layers = []
+    for insole, regions in stored:
+        extra = [region for region in regions if region is not None]
+        block = [regions[index] for index in structural_ids if regions[index] is not None]
+        layers.append(
+            {
+                "insole": insole,
+                "leader": _merge_shapes(extra),
+                "structural": _merge_shapes(block),
+            }
+        )
+    if all(layer["leader"] is None for layer in layers):
+        return None
+    return layers
+
+
+def _path_is_leader_only(pts, insole, leader) -> bool:
+    """True when the path sits in the leader and not in the insole.
+
+    Any sample in the insole keeps the path on the insole bond, including
+    the overlap where the neck joins the foot. A mesh point that is only
+    inside the leader is the leader's own gyroid or wall.
+    """
+    if leader is None or pts is None or len(pts) < 2:
+        return False
+    step = max(1, len(pts) // 8)
+    samples = list(pts[::step])
+    if samples[-1] != pts[-1]:
+        samples.append(pts[-1])
+    if insole is not None and any(insole.covers(Point(point)) for point in samples):
+        return False
+    return all(leader.covers(Point(point)) for point in samples)
+
+
+def _grown_body(body):
+    """Pad section outlines so a half-bead centerline still belongs to its shell."""
+    if not body:
+        return None
+
+    def grown(geom):
+        if geom is None or geom.is_empty:
+            return None
+        return geom.buffer(LEADER_WALL_NEAR_MM)
+
+    return {"insole": grown(body.get("insole")), "leader": grown(body.get("leader"))}
+
+
+def _insole_bond_gap(plan, body):
+    """`_bond_gap` on insole paths. A walls-only insole layer still returns None.
+
+    Leader paths are left out of the distance. The bead formula is unchanged.
+    """
+    if not body or body.get("leader") is None:
+        return _bond_gap(plan)
+    grown = _grown_body(body)
+    insole = grown.get("insole")
+    leader = grown.get("leader")
+    walls = [wall for wall in plan["walls"] if not _path_is_leader_only(wall[1], insole, leader)]
+    infill = [pts for pts in plan["infill"] if not _path_is_leader_only(pts, insole, leader)]
+    return _bond_gap(
+        {
+            "walls": walls,
+            "infill": infill,
+            "sparse": bool(infill) and bool(plan["sparse"]),
+            "wall_w": plan["wall_w"],
+            "gyroid_w": plan["gyroid_w"],
+        }
+    )
+
+
+def _leader_has_wall(leader, plan) -> bool:
+    """A thick leader section has a wall within half a bead of its outline.
+
+    A tip that the half-bead inset erases has no ring. The planner does not
+    draw a wall there either, so that tip is not a missing wall.
+    """
+    inset = leader.buffer(-LEADER_WALL_INSET_MM)
+    rings = [ring for ring in _rings(inset) if ring.area >= MIN_AREA]
+    if not rings:
+        return True
+    lines = []
+    for _feature, pts, _w, _s in plan.get("walls") or []:
+        if len(pts) >= 2:
+            lines.append(LineString(pts))
+    if not lines:
+        return False
+    return float(leader.distance(unary_union(lines))) <= LEADER_WALL_NEAR_MM
+
+
+def _leader_reports(sections, plans, bodies):
+    """Continuity, walls, and the insole join. No infill-to-wall distance.
+
+    Overlap has to be a positive area (`LEADER_OVERLAP_MIN_MM2`). A neck that
+    only touches an edge is not supported and is not joined. An empty plane
+    between the first and last leader section is a gap in the span. Gyroid
+    loops inside the leader are not checked.
+    """
+    if not bodies:
+        return []
+    present = []
+    for index, body in enumerate(bodies):
+        leader = None if body is None else body.get("structural")
+        if leader is not None and not leader.is_empty:
+            present.append(index)
+    if not present:
+        return []
+    first, last = present[0], present[-1]
+    empty = 0
+    unwalled = 0
+    for index in range(first, last + 1):
+        leader = bodies[index].get("structural") if bodies[index] else None
+        if leader is None or leader.is_empty:
+            empty += 1
+            continue
+        if not _leader_has_wall(leader, plans[index]):
+            unwalled += 1
+    unsupported = 0
+    smallest = None
+    previous = None
+    for index in present:
+        leader = bodies[index]["structural"]
+        if previous is not None:
+            area = float(leader.intersection(previous).area)
+            smallest = area if smallest is None else min(smallest, area)
+            if area <= LEADER_OVERLAP_MIN_MM2:
+                unsupported += 1
+        previous = leader
+    join_layers = 0
+    best_join = 0.0
+    for body in bodies:
+        if body is None:
+            continue
+        leader = body.get("structural")
+        insole = body.get("insole")
+        if leader is None or insole is None:
+            continue
+        area = float(leader.intersection(insole).area)
+        if area > LEADER_OVERLAP_MIN_MM2:
+            join_layers += 1
+            best_join = max(best_join, area)
+    continuity_ok = unsupported == 0
+    printability_ok = empty == 0 and unwalled == 0
+    connection_ok = join_layers > 0
+    overlap_text = "n/a" if smallest is None else f"{smallest:.4f}"
+    return [
+        (
+            "leader_continuity",
+            continuity_ok,
+            f"unsupported_layers={unsupported} min_overlap_mm2={overlap_text} "
+            f"threshold_mm2={LEADER_OVERLAP_MIN_MM2}",
+        ),
+        (
+            "leader_printability",
+            printability_ok,
+            f"empty_layers={empty} unwalled_layers={unwalled} "
+            f"wall_inset_mm={LEADER_WALL_INSET_MM:.2f} wall_near_mm={LEADER_WALL_NEAR_MM:.2f}",
+        ),
+        (
+            "leader_connection",
+            connection_ok,
+            f"join_layers={join_layers} max_overlap_mm2={best_join:.4f} "
+            f"threshold_mm2={LEADER_OVERLAP_MIN_MM2}",
+        ),
+    ]
+
+
 def _bond_gap(plan):
     """How far the infill stops short of the wall centerline. Overlap is bead sum/2 minus this."""
     if not plan["sparse"] or not plan["infill"] or not plan["walls"]:
@@ -2622,7 +2889,7 @@ def _bond_gap(plan):
     return min(gaps)
 
 
-def _validate(sections, plans, moves_by_layer, text: str) -> dict:
+def _validate(sections, plans, moves_by_layer, text: str, bodies=None) -> dict:
     checks = []
 
     def add(name, ok, detail):
@@ -2680,8 +2947,9 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
     bad_e = scan["bad_e"]
     add("e_sanity", bad_e == 0, f"bad_extrusions={bad_e}")
     gaps = []
-    for plan in plans:
-        gap = _bond_gap(plan)
+    classified = bodies if bodies is not None else [None] * len(plans)
+    for plan, body in zip(plans, classified):
+        gap = _insole_bond_gap(plan, body)
         if gap is None:
             continue
         wall_w = plan["wall_w"]
@@ -2693,6 +2961,8 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         add("skin_bond", worst >= BOND_MIN_MM, f"min_overlap_mm={worst:.3f} n={len(gaps)}")
     else:
         add("skin_bond", False, "no sparse layer produced an infill-to-wall gap")
+    for name, ok, detail in _leader_reports(sections, plans, bodies):
+        add(name, ok, detail)
     # Handedness from the emitted toolpath, not the file name.
     # The points are the frozen classifier's extrusion list, read from the
     # same text in memory. classify_points is unchanged.
@@ -2923,6 +3193,28 @@ def _retract_summary(entries) -> dict:
     return {"emitted": emitted, "travels": len(entries or []), "by_reason": counts}
 
 
+def _call_validate(sections, plans, moves_by_layer, text, bodies):
+    """Pass body regions when the validator accepts them.
+
+    The geometry proofs replace `_validate` with the four-argument function
+    this module used to call. Those stubs only need the text. A keyword or a
+    fifth positional is not part of that stub, so the slice still returns.
+    """
+    fn = _validate
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        params = None
+    if params is not None:
+        kinds = {param.kind for param in params.values()}
+        names = set(params)
+        if inspect.Parameter.VAR_POSITIONAL in kinds or "bodies" in names:
+            return fn(sections, plans, moves_by_layer, text, bodies)
+        if inspect.Parameter.VAR_KEYWORD in kinds:
+            return fn(sections, plans, moves_by_layer, text, bodies=bodies)
+    return fn(sections, plans, moves_by_layer, text)
+
+
 def build_gcode(
     triangles: np.ndarray,
     *,
@@ -3124,7 +3416,11 @@ def build_gcode(
     for line in _production_end(out.filament, len(sections), grams):
         out.add(line)
     text = "\n".join(out.lines) + "\n"
-    report = _validate(sections, plans, moves_by_layer, text)
+    # Classification reads the mesh. It is not an input to the planner.
+    # Bodies are a keyword so a caller that still stubs the four-argument
+    # validator (the geometry proofs) keeps today's call.
+    bodies = _body_layers(triangles, sections, x_offset)
+    report = _call_validate(sections, plans, moves_by_layer, text, bodies)
     report["filament_mm"] = round(out.filament, 2)
     if grams is not None:
         report["filament_g"] = round(grams, 2)
