@@ -352,17 +352,48 @@ def _snap_xy(point, y_off: float) -> tuple[float, float]:
     return (round(x / step) * step, round(y / step) * step)
 
 
-def section_machine_polygon(tris, gz: float, y_off: float):
+def _yz_bounds(tris):
+    """Per-triangle min and max of model Y + model Z.
+
+    A belt layer is the plane ``Y + Z = gz``. A triangle whose range misses
+    that plane by more than the section tolerance cannot contribute an edge,
+    so each layer intersects only the triangles that reach it.
+    """
+    raw = _as_tris(tris)
+    if raw.shape[0] == 0:
+        empty = np.zeros(0, dtype=np.float64)
+        return raw, empty, empty
+    yz = raw[:, :, 1] + raw[:, :, 2]
+    return raw, yz.min(axis=1), yz.max(axis=1)
+
+
+def section_machine_polygon(tris, gz: float, y_off: float, bounds=None):
     """Belt-plane cross-section as a polygon in gcode X, Y.
 
     The plane is ``model Y + model Z = gz``. Machine Y is
     ``model Z * √2 + y_off``, so the polygon lines up with the G-code that
     was parsed with the same offset. Wall inset in this plane is isotropic
     millimetres.
+
+    ``bounds`` is the ``_yz_bounds`` of this mesh. Passing it keeps the
+    triangle filter from rebuilding those ranges on every layer.
     """
-    raw = _as_tris(tris)
+    if bounds is None:
+        raw, lo, hi = _yz_bounds(tris)
+    else:
+        raw, lo, hi = bounds
     if raw.shape[0] == 0:
         return Polygon()
+    gz = float(gz)
+    if lo.size == 0 or gz < float(lo.min()) - 1e-6 or gz > float(hi.max()) + 1e-6:
+        return Polygon()
+    # The edge test below treats 1e-7 as on the plane. Keeping every triangle
+    # that comes within 1e-6 leaves that test the same set of edges.
+    sel = np.flatnonzero((lo <= gz + 1e-6) & (hi >= gz - 1e-6))
+    if sel.size == 0:
+        return Polygon()
+    if sel.size != raw.shape[0]:
+        raw = raw[sel]
     yz = raw[:, :, 1] + raw[:, :, 2]
     if gz < float(yz.min()) - 1e-6 or gz > float(yz.max()) + 1e-6:
         return Polygon()
@@ -578,10 +609,15 @@ def _measure_region(
     part_cache: dict[float, object] = {}
     bond_cache: dict[float, object] = {}
     mod_cache: dict[tuple[int, float], object] = {}
+    part_bounds = _yz_bounds(part_tris)
+    mod_bounds = [_yz_bounds(region["triangles"]) for region in regions]
 
     def part_at(height: float):
         if height not in part_cache:
-            part_cache[height] = _sparse_interior(section_machine_polygon(part_tris, height, y_off), inset)
+            part_cache[height] = _sparse_interior(
+                section_machine_polygon(part_tris, height, y_off, part_bounds),
+                inset,
+            )
         return part_cache[height]
 
     def bond_at(height: float):
@@ -592,7 +628,12 @@ def _measure_region(
     def mod_at(index: int, height: float):
         key = (index, height)
         if key not in mod_cache:
-            mod_cache[key] = section_machine_polygon(regions[index]["triangles"], height, y_off)
+            mod_cache[key] = section_machine_polygon(
+                regions[index]["triangles"],
+                height,
+                y_off,
+                mod_bounds[index],
+            )
         return mod_cache[key]
 
     measured = []
