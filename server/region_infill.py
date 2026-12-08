@@ -78,12 +78,36 @@ def gcode_to_model(gx: float, gy: float, gz: float, y_off: float) -> tuple[float
 
 def parse_sparse_segments(gcode: str, y_off: float) -> list[dict]:
     """Sparse-infill extrusions in the placed model frame."""
+    segments, _grouped, _heights, _shells = _index_sparse(gcode, y_off)
+    return segments
+
+
+def _index_sparse(gcode: str, y_off: float):
+    """One pass: sparse segments, those segments grouped by belt Z, layer order, bottom shells.
+
+    The motion parse is the same one ``parse_sparse_segments`` has always used.
+    Layer order matches ``_layer_heights`` and the shell set matches
+    ``_bottom_shell_zs``. Each bucket is the list ``_segments_on`` would build
+    for that rounded Z, so a later measurement does not scan the whole file again.
+    """
     feature = ""
     x = y = z = e_abs = None
     absolute_xyz = True
     absolute_e = False
     segments: list[dict] = []
+    grouped: dict[float, list[dict]] = {}
+    z_comments: list[float] = []
+    seen_z: set[float] = set()
+    shell_seq: list[float] = []
     for raw in gcode.splitlines():
+        zmatch = _Z_COMMENT.match(raw.strip())
+        if zmatch:
+            marker = round(float(zmatch.group(1)), 3)
+            if not shell_seq or shell_seq[-1] != marker:
+                shell_seq.append(marker)
+            if marker not in seen_z:
+                seen_z.add(marker)
+                z_comments.append(marker)
         if raw.startswith(";TYPE:"):
             feature = raw.split(":", 1)[1].strip()
             continue
@@ -146,27 +170,38 @@ def parse_sparse_segments(gcode: str, y_off: float) -> list[dict]:
         length = math.hypot(mx1 - mx0, mz1 - mz0)
         if length <= 0.15:
             continue
-        segments.append(
-            {
-                "mx0": mx0,
-                "my0": my0,
-                "mz0": mz0,
-                "mx1": mx1,
-                "my1": my1,
-                "mz1": mz1,
-                "mx": (mx0 + mx1) / 2,
-                "my": (my0 + my1) / 2,
-                "mz": (mz0 + mz1) / 2,
-                "gx0": px,
-                "gy0": py,
-                "gx1": x,
-                "gy1": y,
-                "gz": z,
-                "length": length,
-                "e": extruded,
-            }
-        )
-    return segments
+        segment = {
+            "mx0": mx0,
+            "my0": my0,
+            "mz0": mz0,
+            "mx1": mx1,
+            "my1": my1,
+            "mz1": mz1,
+            "mx": (mx0 + mx1) / 2,
+            "my": (my0 + my1) / 2,
+            "mz": (mz0 + mz1) / 2,
+            "gx0": px,
+            "gy0": py,
+            "gx1": x,
+            "gy1": y,
+            "gz": z,
+            "length": length,
+            "e": extruded,
+        }
+        segments.append(segment)
+        gz_key = round(float(z), 3)
+        bucket = grouped.get(gz_key)
+        if bucket is None:
+            grouped[gz_key] = [segment]
+        else:
+            bucket.append(segment)
+    heights = list(z_comments)
+    for seg in segments:
+        height = round(float(seg["gz"]), 3)
+        if height not in seen_z:
+            seen_z.add(height)
+            heights.append(height)
+    return segments, grouped, heights, set(shell_seq[:APEX_BOTTOM_SHELL_LAYERS])
 
 
 def _box_volume(box: dict) -> float:
@@ -509,16 +544,37 @@ def resolve_y_offset(material: str | None, fallback: float | None, engine: str |
     return y_mach_offset_mm(material, fallback)
 
 
-def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: float) -> list[dict]:
+def _measure_region(
+    gcode,
+    segments,
+    part_tris,
+    regions,
+    y_off: float,
+    inset: float,
+    grouped=None,
+    heights=None,
+    shells=None,
+) -> list[dict]:
     """Volume per area for each modifier, one denominator definition.
 
     Volume is the clipped E. When a wall-bond band carries a different
     filament per millimetre than the interior beside it, that band is
     removed from the side it sits on.
     """
-    shells = _bottom_shell_zs(gcode)
-    heights = _layer_heights(gcode, segments)
-    by_height = {height: _segments_on(segments, height) for height in heights}
+    if shells is None:
+        shells = _bottom_shell_zs(gcode)
+    if heights is None:
+        heights = _layer_heights(gcode, segments)
+    if grouped is None:
+        grouped = {}
+        for seg in segments:
+            height = round(float(seg["gz"]), 3)
+            bucket = grouped.get(height)
+            if bucket is None:
+                grouped[height] = [seg]
+            else:
+                bucket.append(seg)
+    by_height = grouped
     part_cache: dict[float, object] = {}
     bond_cache: dict[float, object] = {}
     mod_cache: dict[tuple[int, float], object] = {}
@@ -700,7 +756,7 @@ def analyze_regions(
     ``part_tris`` is the placed part mesh. Without it there is no geometry
     to measure, and the region is not verified.
     """
-    segments = parse_sparse_segments(gcode, y_off)
+    segments, grouped, heights, shells = _index_sparse(gcode, y_off)
     inset = SPARSE_INSET_MM if wall_inset_mm is None else float(wall_inset_mm)
     if part_tris is None:
         rows = [
@@ -718,7 +774,17 @@ def analyze_regions(
             for _region in regions
         ]
     else:
-        rows = _measure_region(gcode, segments, part_tris, regions, y_off, inset)
+        rows = _measure_region(
+            gcode,
+            segments,
+            part_tris,
+            regions,
+            y_off,
+            inset,
+            grouped=grouped,
+            heights=heights,
+            shells=shells,
+        )
     reports = []
     for region, row in zip(regions, rows):
         requested = _percent(region["density"])
