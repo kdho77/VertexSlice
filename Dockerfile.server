@@ -61,6 +61,8 @@ ENV LIBGL_ALWAYS_SOFTWARE=1
 ENV ORCA_RESOURCES=/app/resources
 ENV ORCA_SLICER_BIN=/app/bin/orca-slicer
 ENV VERTEXSLICE_API_KEY=dev-change-me
+ENV VERTEXSLICE_SLICE_WORKERS=2
+ENV VERTEXSLICE_SLICE_EXECUTOR=process
 ENV APEX_MIN_LAYER_TIME=4
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

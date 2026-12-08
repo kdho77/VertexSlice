@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+
+os.environ.setdefault("VERTEXSLICE_SLICE_WORKERS", "1")
+os.environ.setdefault("VERTEXSLICE_SLICE_EXECUTOR", "thread")
 import re
 import subprocess
 import sys

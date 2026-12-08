@@ -19,7 +19,14 @@ from starlette.responses import Response
 
 from server import build_info
 from server.job_store import StoredJob, job_store_from_env
-from server.jobs import DEFAULT_RETENTION_S, PreparedSlice, SliceJobQueue, configure_slice_logger
+from server.jobs import (
+    DEFAULT_RETENTION_S,
+    PreparedSlice,
+    SliceJobQueue,
+    configure_slice_logger,
+    slice_executor_from_env,
+    slice_workers_from_env,
+)
 from server.profile_registry import (
     DEFAULT_MATERIAL_ID,
     applied_infill_density,
@@ -70,7 +77,8 @@ def require_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Ke
         raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
 
 
-build_info.start()
+if os.environ.get("VERTEXSLICE_SLICE_CHILD") != "1":
+    build_info.start()
 
 
 @app.get("/health")
@@ -290,8 +298,8 @@ def build_prepared_slice(stored: StoredJob) -> PreparedSlice:
     )
 
 
-# One worker thread per process. Job rows sit in the store selected by
-# VERTEXSLICE_JOB_STORE (memory unless redis or postgres is set).
+# VERTEXSLICE_SLICE_WORKERS slots (default 2). Process mode is the default so a
+# native slice is not stuck on one GIL. Job rows sit in VERTEXSLICE_JOB_STORE.
 slice_queue = SliceJobQueue(run_prepared_slice, build_prepared_slice, job_store_from_env())
 
 _STARTUP_FLAGS = (
@@ -327,7 +335,9 @@ def log_startup() -> None:
     logger = configure_slice_logger()
     shown = " ".join(f"{name}={_flag_text(name)}" for name in _STARTUP_FLAGS)
     logger.info(
-        "startup slice_workers=1 slice_executor=thread native_timeout_s=%.3f %s",
+        "startup slice_workers=%s slice_executor=%s native_timeout_s=%.3f %s",
+        slice_workers_from_env(),
+        slice_executor_from_env(),
         native_time_limit_s(),
         shown,
     )
