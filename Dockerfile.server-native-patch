@@ -1,12 +1,27 @@
-# Thin patch on the live production image. No slicer recompile.
-# Base is digest d0c002ad (Railway deployment 4acecc29). The live slicer
-# image 6f445bed is that digest plus the two engine files below.
-# This recipe layers the pair-slice workers on the same base:
-#   server/jobs.py, server/app.py, server/slice_process_runner.py (new)
-# and keeps the PR #82 engine files. Every other runtime file stays in the base.
-# New code imports only folders the base image already copied:
-#   server/, validation/, experiments/native_slicer_handoff/engine/,
-#   resources/ (profiles), scripts/g2b_heelmod/ (Orca chain only).
+# Thin patch on the live production image. No slicer recompile. Not built here.
+# Base digest is the live image layer under Railway image 6f445bed
+# (deployment d7ed0a05). That image is this digest plus the two engine files
+# copied below. Rollback is deployment d7ed0a05 / image 6f445bed.
+#
+# Overlay is the combined #83 + #84 head. Every file that differs from
+# 372ceee0 is copied. The engine files are copied again so a build that
+# starts from d0c002ad, rather than from 6f445bed, still has the live planner.
+#
+# Imports of the overlay, and where the base image already has them:
+#   stdlib: asyncio, concurrent.futures, dataclasses, importlib, json, logging,
+#           math, multiprocessing, os, pathlib, re, shutil, signal, subprocess,
+#           sys, tempfile, threading, time, uuid
+#   venv (server/requirements.txt): fastapi, starlette, numpy, shapely
+#   server/ (image COPY, plus the files replaced below): app, jobs,
+#           slice_process_runner, region_infill, profile_registry,
+#           slice_engine, threemf_modifiers, chains.apex_core, chains.apex_light,
+#           chains.apex_light_forefoot_fill
+#   validation/ (image COPY): apex_insole_densities, apex_insole_tunables
+#   tools/ (image COPY): tools.belt_pp.pipeline
+#   experiments/native_slicer_handoff/engine/ (copied below): native_orthotic,
+#           toolpath_opt, and the modules those import (gyroid, native_validate)
+#   scripts/g2b_heelmod/ (image COPY): Orca chain only, not the native path
+# No new top-level folder.
 FROM ghcr.io/kdho77/vertexslice-server@sha256:d0c002add9fbfc146730f2bf4cec8eb502a980063690cd1460da0def6983a12e
 ENV VERTEXSLICE_SLICE_WORKERS=2
 ENV VERTEXSLICE_SLICE_EXECUTOR=process
@@ -15,5 +30,8 @@ COPY experiments/native_slicer_handoff/engine/toolpath_opt.py /app/experiments/n
 COPY server/jobs.py /app/server/jobs.py
 COPY server/app.py /app/server/app.py
 COPY server/slice_process_runner.py /app/server/slice_process_runner.py
-# Fail the build if the patched runtime cannot import or the worker flags are wrong.
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner; assert jobs.slice_workers_from_env() == 2; assert jobs.slice_executor_from_env() == 'process'; assert hasattr(slice_process_runner, 'run_prepared_blob')"
+COPY server/region_infill.py /app/server/region_infill.py
+COPY server/chains/apex_core.py /app/server/chains/apex_core.py
+COPY server/chains/apex_light.py /app/server/chains/apex_light.py
+# Fail the build if a patched module cannot import or the worker flags are wrong.
+RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner, region_infill; from server.chains import apex_core, apex_light; assert jobs.slice_workers_from_env() == 2; assert jobs.slice_executor_from_env() == 'process'; assert hasattr(slice_process_runner, 'run_prepared_blob'); assert hasattr(region_infill, 'attach_region_placement'); assert hasattr(jobs, 'kill_pid_tree')"
