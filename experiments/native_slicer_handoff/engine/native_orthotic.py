@@ -704,7 +704,87 @@ def _refuse_incomplete_slice(detail: str) -> None:
     )
 
 
-def sections_of(triangles: np.ndarray, x_offset: float):
+def _closed_loop_area(loops, x_offset: float) -> float:
+    """Section area of closed loops before the 0.5 mm² minimum drops them."""
+    total = 0.0
+    for loop in loops:
+        xy = [_machine(p, x_offset) for p in loop]
+        if len(xy) < 3:
+            continue
+        cleaned = [xy[0]]
+        for point in xy[1:]:
+            if math.hypot(point[0] - cleaned[-1][0], point[1] - cleaned[-1][1]) > 1e-4:
+                cleaned.append(point)
+        if len(cleaned) < 3:
+            continue
+        poly = Polygon(cleaned)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        if poly.is_empty:
+            continue
+        if poly.geom_type == "MultiPolygon":
+            total += sum(float(geom.area) for geom in poly.geoms if geom.geom_type == "Polygon")
+        elif poly.geom_type == "Polygon":
+            total += float(poly.area)
+    return total
+
+
+def _refuse_modifier_drops(triangles: np.ndarray, x_offset: float, sections, stop: str, zmax: float) -> None:
+    """Trailing modifier planes may be omitted only as closed slivers.
+
+    The physical-part endpoint check does not apply. A dropped plane is kept
+    out of the section list only when the scan ended clear and every omitted
+    plane is closed loops under ``MIN_AREA``. A plane at or above that area,
+    an open chain, or a gap still refuses.
+    """
+    if stop != "clear":
+        raise NativeUnsupported(
+            "hardness region scan stopped on a gap before the modifier end "
+            f"{zmax:.3f}; gapped modifier material is not dropped"
+        )
+    last_index = int(sections[-1]["index"])
+    shells = _shells(triangles)
+    cavity = [_shell_is_cavity(shell, shells) for shell in shells]
+    shell_yz = []
+    for shell in shells:
+        belt = shell[:, :, 1] + shell[:, :, 2]
+        shell_yz.append((belt.min(axis=1), belt.max(axis=1)))
+    index = last_index
+    while True:
+        index += 1
+        c = plane_z(index)
+        if c > zmax + 1e-4:
+            return
+        area = 0.0
+        open_mm = 0.0
+        open_n = 0
+        hit = False
+        for shell, is_cavity, (shell_min, shell_max) in zip(shells, cavity, shell_yz):
+            if not np.any((shell_min <= c + 1e-6) & (shell_max >= c - 1e-6)):
+                continue
+            hit = True
+            loops, open_chains = _cut_shell(shell, c, shell_min, shell_max)
+            if is_cavity:
+                continue
+            area += _closed_loop_area(loops, x_offset)
+            open_n += len(open_chains)
+            open_mm += sum(_chain_len(chain) for chain in open_chains)
+        if not hit:
+            raise NativeUnsupported(
+                f"hardness region plane {c:.3f} misses the mesh before modifier end {zmax:.3f}"
+            )
+        if open_n:
+            raise NativeUnsupported(
+                f"hardness region plane {c:.3f} is an open chain ({open_mm:.3f} mm) and was not sliced"
+            )
+        if area >= MIN_AREA:
+            raise NativeUnsupported(
+                f"hardness region plane {c:.3f} area {area:.3f} mm^2 meets the "
+                f"{MIN_AREA:.1f} mm^2 minimum and was not sliced"
+            )
+
+
+def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bool = True):
     yz = triangles[:, :, 1] + triangles[:, :, 2]
     zmax = float(yz.max())
     yz_min = yz.min(axis=1)
@@ -776,27 +856,33 @@ def sections_of(triangles: np.ndarray, x_offset: float):
         )
     if not sections:
         raise ValueError("mesh does not intersect any belt layer plane")
-    # The last emitted plane has to meet the end of the part. plane_z rounds
-    # to 0.001 mm and can sit 0.0004 mm under zmax - one pitch when the next
-    # plane is the first one past the mesh. A scan that stopped early is
-    # short by a full pitch or more and is refused.
-    # A scan that did reach past zmax can still have one plane at the tip
-    # that intersects the mesh and does not form a section (the cap is below
-    # the minimum area). That plane is the end of the part, not a truncated
-    # heel. Dropping it is the same rule as a shorter insole.
-    last = sections[-1]
-    last_c = float(last["c"])
-    last_index = int(last["index"])
-    tip_only = (
-        stop == "clear"
-        and plane_z(last_index + 1) <= zmax + 1e-4
-        and plane_z(last_index + 2) > zmax + 1e-4
-    )
-    if not tip_only and last_c < zmax - LAYER_STEP - 0.001:
-        _refuse_incomplete_slice(
-            f"last section plane {last_c:.3f} is below part end {zmax:.3f} "
-            f"minus one layer pitch {LAYER_STEP:.3f} mm; the part was not fully sliced"
+    # Manufacturing endpoint: the physical insole only. Hardness modifiers
+    # pass physical_endpoint=False and are held to the sliver rule instead.
+    # The check below, LAYER_STEP, and the 0.5 mm² minimum are unchanged.
+    if physical_endpoint:
+        # The last emitted plane has to meet the end of the part. plane_z rounds
+        # to 0.001 mm and can sit 0.0004 mm under zmax - one pitch when the next
+        # plane is the first one past the mesh. A scan that stopped early is
+        # short by a full pitch or more and is refused.
+        # A scan that did reach past zmax can still have one plane at the tip
+        # that intersects the mesh and does not form a section (the cap is below
+        # the minimum area). That plane is the end of the part, not a truncated
+        # heel. Dropping it is the same rule as a shorter insole.
+        last = sections[-1]
+        last_c = float(last["c"])
+        last_index = int(last["index"])
+        tip_only = (
+            stop == "clear"
+            and plane_z(last_index + 1) <= zmax + 1e-4
+            and plane_z(last_index + 2) > zmax + 1e-4
         )
+        if not tip_only and last_c < zmax - LAYER_STEP - 0.001:
+            _refuse_incomplete_slice(
+                f"last section plane {last_c:.3f} is below part end {zmax:.3f} "
+                f"minus one layer pitch {LAYER_STEP:.3f} mm; the part was not fully sliced"
+            )
+    else:
+        _refuse_modifier_drops(triangles, x_offset, sections, stop, zmax)
     return sections
 
 
@@ -2826,10 +2912,35 @@ def _end_point(moves):
     return None
 
 
+def _modifier_inside_part(shape, material) -> bool:
+    """True when this modifier plane meets the physical insole and stays there.
+
+    A hardness mesh may extend past the trimmed foot; that wing is not extruded.
+    The overlap that would be printed has to sit inside the insole section.
+    A plane whose overlap is below the 0.5 mm² minimum is outside the part.
+    Section noise of 0.2 mm² within 0.05 mm is the same rule as ``_strictly_inside``.
+    """
+    if shape is None or shape.is_empty:
+        return True
+    if material is None or material.is_empty:
+        return False
+    part = material if material.is_valid else material.buffer(0)
+    checked = shape if shape.is_valid else shape.buffer(0)
+    covered = checked.intersection(part)
+    if covered.is_empty or float(covered.area) < MIN_AREA:
+        return False
+    return _strictly_inside(covered, part)
+
+
 def _modifier_layers(sections, regions, x_offset: float):
-    """Per main layer, the modifier polygons and their densities. Overlap refuses."""
+    """Per main layer, the modifier polygons and their densities.
+
+    Modifier planes have to sit on an insole plane, and the polygon has to
+    stay inside that insole section. Overlap still refuses.
+    """
     if not regions:
         return [[] for _ in sections]
+    insole_c = {round(float(section["c"]), 4) for section in sections}
     prepared = []
     for region in regions:
         pattern = (region.get("pattern") or "gyroid").strip().lower()
@@ -2843,13 +2954,22 @@ def _modifier_layers(sections, regions, x_offset: float):
         if tris.ndim != 3 or tris.shape[1:] != (3, 3) or len(tris) == 0:
             raise NativeUnsupported("hardness region has no mesh")
         try:
-            mod_sections = sections_of(tris, x_offset)
+            # The manufacturing endpoint is the insole's. A modifier may end
+            # in closed slivers under the 0.5 mm² minimum.
+            mod_sections = sections_of(tris, x_offset, physical_endpoint=False)
         except ValueError as exc:
             raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc
+        for item in mod_sections:
+            plane = round(float(item["c"]), 4)
+            if plane not in insole_c:
+                raise NativeUnsupported(
+                    f"hardness region plane {float(item['c']):.3f} does not align to a physical insole layer"
+                )
         prepared.append((mod_sections, percent, scale))
     by_c = []
     for section in sections:
         mods = []
+        part = unary_union(section["polys"])
         for mod_sections, percent, scale in prepared:
             match = next((item for item in mod_sections if abs(item["c"] - section["c"]) < 1e-6), None)
             if match is None:
@@ -2859,6 +2979,10 @@ def _modifier_layers(sections, regions, x_offset: float):
                     f"hardness region is non-manifold ({match['open_mm']:.1f} mm open at Z {section['c']:.3f})"
                 )
             shape = unary_union(match["polys"])
+            if not _modifier_inside_part(shape, part):
+                raise NativeUnsupported(
+                    f"hardness region is outside the physical insole at Z {section['c']:.3f}"
+                )
             mods.append((shape, percent, scale))
         for i, (poly_a, pct_a, _scale_a) in enumerate(mods):
             for poly_b, pct_b, _scale_b in mods[i + 1 :]:
