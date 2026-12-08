@@ -2912,35 +2912,35 @@ def _end_point(moves):
     return None
 
 
-def _modifier_inside_part(shape, material) -> bool:
-    """True when this modifier plane meets the physical insole and stays there.
+def _modifier_overlap(shape, material):
+    """The part of a modifier section that lies in the physical insole.
 
-    A hardness mesh may extend past the trimmed foot; that wing is not extruded.
-    The overlap that would be printed has to sit inside the insole section.
-    A plane whose overlap is below the 0.5 mm² minimum is outside the part.
-    Section noise of 0.2 mm² within 0.05 mm is the same rule as ``_strictly_inside``.
+    Empty when this plane misses the insole. The polygon handed to the
+    planner is not replaced; infill already clips to the section.
     """
-    if shape is None or shape.is_empty:
-        return True
-    if material is None or material.is_empty:
-        return False
+    if shape is None or shape.is_empty or material is None or material.is_empty:
+        return None
     part = material if material.is_valid else material.buffer(0)
     checked = shape if shape.is_valid else shape.buffer(0)
     covered = checked.intersection(part)
-    if covered.is_empty or float(covered.area) < MIN_AREA:
-        return False
-    return _strictly_inside(covered, part)
+    if covered.is_empty:
+        return None
+    return covered, part
 
 
 def _modifier_layers(sections, regions, x_offset: float):
     """Per main layer, the modifier polygons and their densities.
 
-    Modifier planes have to sit on an insole plane, and the polygon has to
-    stay inside that insole section. Overlap still refuses.
+    A modifier plane inside the insole's belt span has to be one of the
+    insole's planes. A plane past either end is not printed. The overlap
+    that would be extruded has to sit in the insole section, and a modifier
+    that never meets the insole is refused. Overlap of two modifiers still refuses.
     """
     if not regions:
         return [[] for _ in sections]
     insole_c = {round(float(section["c"]), 4) for section in sections}
+    span_lo = min((float(section["c"]) for section in sections), default=0.0)
+    span_hi = max((float(section["c"]) for section in sections), default=0.0)
     prepared = []
     for region in regions:
         pattern = (region.get("pattern") or "gyroid").strip().lower()
@@ -2960,17 +2960,23 @@ def _modifier_layers(sections, regions, x_offset: float):
         except ValueError as exc:
             raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc
         for item in mod_sections:
-            plane = round(float(item["c"]), 4)
-            if plane not in insole_c:
+            # A plane past either end of the insole is not a layer we print.
+            # A plane inside the insole span that is not one of its layers is
+            # a gap, and that modifier material would have nowhere to go.
+            c = float(item["c"])
+            if round(c, 4) in insole_c:
+                continue
+            if span_lo + 1e-4 < c < span_hi - 1e-4:
                 raise NativeUnsupported(
-                    f"hardness region plane {float(item['c']):.3f} does not align to a physical insole layer"
+                    f"hardness region plane {c:.3f} does not align to a physical insole layer"
                 )
         prepared.append((mod_sections, percent, scale))
+    met = [False] * len(prepared)
     by_c = []
     for section in sections:
         mods = []
         part = unary_union(section["polys"])
-        for mod_sections, percent, scale in prepared:
+        for index, (mod_sections, percent, scale) in enumerate(prepared):
             match = next((item for item in mod_sections if abs(item["c"] - section["c"]) < 1e-6), None)
             if match is None:
                 continue
@@ -2979,10 +2985,15 @@ def _modifier_layers(sections, regions, x_offset: float):
                     f"hardness region is non-manifold ({match['open_mm']:.1f} mm open at Z {section['c']:.3f})"
                 )
             shape = unary_union(match["polys"])
-            if not _modifier_inside_part(shape, part):
-                raise NativeUnsupported(
-                    f"hardness region is outside the physical insole at Z {section['c']:.3f}"
-                )
+            overlap = _modifier_overlap(shape, part)
+            if overlap is not None:
+                covered, part_geom = overlap
+                if float(covered.area) >= MIN_AREA:
+                    if not _strictly_inside(covered, part_geom):
+                        raise NativeUnsupported(
+                            f"hardness region is outside the physical insole at Z {section['c']:.3f}"
+                        )
+                    met[index] = True
             mods.append((shape, percent, scale))
         for i, (poly_a, pct_a, _scale_a) in enumerate(mods):
             for poly_b, pct_b, _scale_b in mods[i + 1 :]:
@@ -2994,6 +3005,9 @@ def _modifier_layers(sections, regions, x_offset: float):
                         f"overlapping hardness regions {pct_a}% and {pct_b}% at Z {section['c']:.3f}"
                     )
         by_c.append(mods)
+    for index, (mod_sections, _percent, _scale) in enumerate(prepared):
+        if mod_sections and not met[index]:
+            raise NativeUnsupported("hardness region is outside the physical insole")
     return by_c
 
 
