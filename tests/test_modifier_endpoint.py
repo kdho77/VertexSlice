@@ -1,4 +1,4 @@
-"""Manufacturing endpoint is the physical insole. Modifiers may drop slivers.
+"""Manufacturing endpoint is the physical insole. Modifiers may drop a short tail.
 
 These meshes are synthetic. No patient file.
 """
@@ -111,11 +111,28 @@ def _rounded_modifier():
 
 
 def _wide_tail_modifier():
-    """Two trailing islands. Each loop is under 0.5 mm²; the plane is not."""
+    """Two trailing islands. Each loop is under 0.5 mm²; together they are not."""
     return np.concatenate([
         _box(150.0, 40.0, 0.8, 166.0, 52.0, 3.6),
         _box(154.0, 52.0, 1.4, 154.35, 56.2, 2.3),
         _box(160.0, 52.0, 1.4, 160.35, 56.2, 2.3),
+    ])
+
+
+def _three_sliver_modifier():
+    """Rounded pad whose last three planes are each under 0.5 mm² and sum over it."""
+    return np.concatenate([
+        _box(150.0, 40.0, 0.6, 168.0, 55.0, 4.0),
+        _cone(150.0, 168.0, 55.0, 76.0, 0.6, 4.0),
+    ])
+
+
+def _interior_sliver_modifier():
+    """Two kept blocks with one closed plane under 0.5 mm² between them."""
+    return np.concatenate([
+        _box(150.0, 40.0, 0.8, 166.0, 46.0, 2.2),
+        _box(158.0, 47.1, 1.2, 158.4, 47.8, 1.5),
+        _box(150.0, 48.1, 0.9, 166.0, 60.0, 3.3),
     ])
 
 
@@ -139,10 +156,12 @@ def _first_extrusion(gcode: str) -> str:
     raise AssertionError("no extrusion")
 
 
-def _dropped_tail(triangles):
-    """Planes past the last emitted modifier section, with closed-loop area."""
-    sections = native_orthotic.sections_of(triangles, 0.0, physical_endpoint=False)
-    emitted = {round(section["c"], 3) for section in sections}
+def _plane_areas(triangles):
+    """Kept and dropped area per belt plane, using the section minimum.
+
+    ``dropped`` is the area ``_split_loops_at_min_area`` discards. That is the
+    same polygon area ``_loop_shapes`` compares with ``MIN_AREA``.
+    """
     yz = triangles[:, :, 1] + triangles[:, :, 2]
     zmax = float(yz.max())
     shells = native_orthotic._shells(triangles)
@@ -150,23 +169,34 @@ def _dropped_tail(triangles):
     for shell in shells:
         belt = shell[:, :, 1] + shell[:, :, 2]
         shell_yz.append((belt.min(axis=1), belt.max(axis=1)))
-    dropped = []
+    rows = []
     index = 0
     while True:
         index += 1
         c = plane_z(index)
         if c > zmax + 1e-4:
             break
-        if round(c, 3) in emitted:
-            continue
-        if c < sections[-1]["c"]:
-            continue
-        area = 0.0
+        kept_area = 0.0
+        dropped = 0.0
+        hit = False
         for shell, (shell_min, shell_max) in zip(shells, shell_yz):
+            if not np.any((shell_min <= c + 1e-6) & (shell_max >= c - 1e-6)):
+                continue
+            hit = True
             loops, _chains = native_orthotic._cut_shell(shell, c, shell_min, shell_max)
-            area += native_orthotic._closed_loop_area(loops, 0.0)
-        if area > 0.0:
-            dropped.append((c, area))
+            kept, area = native_orthotic._split_loops_at_min_area(loops, 0.0)
+            dropped += area
+            kept_area += sum(float(geom.area) for geom in kept)
+        if hit and (dropped > 0.0 or kept_area > 0.0):
+            rows.append((index, c, kept_area, dropped))
+    return rows
+
+
+def _dropped_tail(triangles):
+    """Planes past the last emitted modifier section, with the section-filter area."""
+    sections = native_orthotic.sections_of(triangles, 0.0, physical_endpoint=False)
+    last_c = float(sections[-1]["c"])
+    dropped = [(c, area) for _index, c, kept, area in _plane_areas(triangles) if c > last_c and area > 0.0 and kept == 0.0]
     return sections, dropped
 
 
@@ -186,9 +216,12 @@ class ModifierEndpointTest(unittest.TestCase):
 
         _sections, dropped = _dropped_tail(modifier)
         self.assertEqual(len(dropped), 2, dropped)
+        areas = []
         for _plane, area in dropped:
             self.assertGreater(area, 0.0)
             self.assertLess(area, MIN_AREA)
+            areas.append(area)
+        self.assertLess(sum(areas), MIN_AREA)
 
         alone, alone_report = native_orthotic.build_gcode(insole, density_percent=26)
         text, report = native_orthotic.build_gcode(
@@ -254,6 +287,54 @@ class ModifierEndpointTest(unittest.TestCase):
         again = native_orthotic.sections_of(insole, 0.0)
         self.assertEqual(again[-1]["c"], sections[-1]["c"])
         self.assertEqual(len(again), len(sections))
+
+    def test_three_trailing_slivers_summing_past_the_minimum_refuse(self):
+        modifier = _three_sliver_modifier()
+        rows = _plane_areas(modifier)
+        kept = [row for row in rows if row[2] > 0.0]
+        last_kept = kept[-1][0]
+        trailing = [row for row in rows if row[0] > last_kept and row[2] == 0.0 and row[3] > 0.0]
+        self.assertGreaterEqual(len(trailing), 3, trailing)
+        areas = [row[3] for row in trailing]
+        for area in areas:
+            self.assertLess(area, MIN_AREA)
+        self.assertGreaterEqual(sum(areas), MIN_AREA)
+
+        insole = _insole()
+        sections = native_orthotic.sections_of(insole, 0.0)
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._modifier_layers(sections, [_region(modifier)], 0.0)
+        message = str(caught.exception)
+        self.assertIn("dropped trailing area", message)
+        self.assertIn("meets the", message)
+        self.assertIn("0.5", message)
+        self.assertIn("was not sliced", message)
+        self.assertIn("more than one layer pitch", message)
+        self.assertNotIn("slice_reaches_end", message)
+        self.assertEqual(native_orthotic.sections_of(insole, 0.0)[-1]["c"], sections[-1]["c"])
+
+    def test_interior_sliver_before_the_last_section_refuses(self):
+        modifier = _interior_sliver_modifier()
+        rows = _plane_areas(modifier)
+        kept = [row for row in rows if row[2] > 0.0]
+        last_kept = kept[-1][0]
+        interior = [row for row in rows if row[0] < last_kept and row[2] == 0.0 and row[3] > 0.0]
+        self.assertEqual(len(interior), 1, interior)
+        _index, _c, kept_area, dropped = interior[0]
+        self.assertEqual(kept_area, 0.0)
+        self.assertGreater(dropped, 0.0)
+        self.assertLess(dropped, MIN_AREA)
+        self.assertTrue(any(row[0] > interior[0][0] and row[2] >= MIN_AREA for row in rows))
+
+        insole = _insole()
+        sections = native_orthotic.sections_of(insole, 0.0)
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._modifier_layers(sections, [_region(modifier)], 0.0)
+        message = str(caught.exception)
+        self.assertIn("dropped before the last kept section", message)
+        self.assertIn("0.5", message)
+        self.assertNotIn("slice_reaches_end", message)
+        self.assertEqual(native_orthotic.sections_of(insole, 0.0)[-1]["c"], sections[-1]["c"])
 
 
 if __name__ == "__main__":

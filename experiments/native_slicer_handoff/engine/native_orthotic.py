@@ -390,9 +390,17 @@ def _machine(p, x_offset):
     return (x + x_offset, SQRT2 * z)
 
 
-def _loop_shapes(loops, x_offset):
-    """One shapely polygon per closed loop, in machine XY."""
-    shapes = []
+def _split_loops_at_min_area(loops, x_offset):
+    """Closed loops in machine XY, split by the section minimum.
+
+    ``MIN_AREA`` is 0.5 mm² of shapely polygon area after the same point
+    cleanup ``_loop_shapes`` uses. A polygon under that area is not a section.
+    The returned drop total is the sum of those polygon areas, so the modifier
+    bound uses this measure and not a second one. ``_poly_parts`` applies the
+    same constant to a boolean remnant.
+    """
+    kept = []
+    dropped = 0.0
     for loop in loops:
         xy = [_machine(p, x_offset) for p in loop]
         if len(xy) < 3:
@@ -407,26 +415,52 @@ def _loop_shapes(loops, x_offset):
         if not poly.is_valid:
             poly = poly.buffer(0)
         if poly.is_empty or poly.area < MIN_AREA:
+            if not poly.is_empty:
+                dropped += float(poly.area)
             continue
         if poly.geom_type == "MultiPolygon":
-            shapes.extend(geom for geom in poly.geoms if geom.area >= MIN_AREA)
+            for geom in poly.geoms:
+                if geom.area >= MIN_AREA:
+                    kept.append(geom)
+                else:
+                    dropped += float(geom.area)
         elif poly.geom_type == "Polygon":
-            shapes.append(poly)
-    return shapes
+            kept.append(poly)
+    return kept, dropped
 
 
-def _poly_parts(geom):
-    """Polygons in a boolean result. Lines and points are dropped."""
+def _loop_shapes(loops, x_offset):
+    """One shapely polygon per closed loop that meets ``MIN_AREA``, in machine XY."""
+    kept, _dropped = _split_loops_at_min_area(loops, x_offset)
+    return kept
+
+
+def _poly_parts(geom, dropped=None):
+    """Polygons in a boolean result. Lines and points are dropped.
+
+    A piece under ``MIN_AREA`` is not kept. ``dropped``, when passed, receives
+    that same polygon area. Callers that omit it keep the historical result.
+    """
     if geom is None or geom.is_empty:
         return []
     if geom.geom_type == "Polygon":
-        return [geom] if geom.area >= MIN_AREA else []
+        if geom.area >= MIN_AREA:
+            return [geom]
+        if dropped is not None:
+            dropped[0] += float(geom.area)
+        return []
     if geom.geom_type == "MultiPolygon":
-        return [geom for geom in geom.geoms if geom.area >= MIN_AREA]
+        kept = []
+        for part in geom.geoms:
+            if part.area >= MIN_AREA:
+                kept.append(part)
+            elif dropped is not None:
+                dropped[0] += float(part.area)
+        return kept
     if geom.geom_type == "GeometryCollection":
         parts = []
-        for geom in geom.geoms:
-            parts.extend(_poly_parts(geom))
+        for piece in geom.geoms:
+            parts.extend(_poly_parts(piece, dropped))
         return parts
     return []
 
@@ -565,8 +599,11 @@ def _strictly_inside(child, parent) -> bool:
     return False
 
 
-def _nest(loops, x_offset, solids=None, plane=None):
+def _nest(loops, x_offset, solids=None, plane=None, dropped=None):
     """Union overlapping shells. A hole is only a true cavity.
+
+    ``dropped`` is a one-element list. It receives the area ``_loop_shapes``
+    discards on this shell, measured by ``_split_loops_at_min_area``.
 
     A leader that overlaps the toe, or whose outline happens to contain the
     toe tip, is the same solid as the insole. A name letter is a cavity: a
@@ -575,7 +612,9 @@ def _nest(loops, x_offset, solids=None, plane=None):
     which is the same rule for loops that do not come from overlapping shells.
     A leader that does not touch the insole stays its own outer.
     """
-    shapes = _loop_shapes(loops, x_offset)
+    shapes, dropped_area = _split_loops_at_min_area(loops, x_offset)
+    if dropped is not None:
+        dropped[0] += dropped_area
     if len(shapes) <= 1:
         return shapes
     bounds = [shape.bounds for shape in shapes]
@@ -704,38 +743,16 @@ def _refuse_incomplete_slice(detail: str) -> None:
     )
 
 
-def _closed_loop_area(loops, x_offset: float) -> float:
-    """Section area of closed loops before the 0.5 mm² minimum drops them."""
-    total = 0.0
-    for loop in loops:
-        xy = [_machine(p, x_offset) for p in loop]
-        if len(xy) < 3:
-            continue
-        cleaned = [xy[0]]
-        for point in xy[1:]:
-            if math.hypot(point[0] - cleaned[-1][0], point[1] - cleaned[-1][1]) > 1e-4:
-                cleaned.append(point)
-        if len(cleaned) < 3:
-            continue
-        poly = Polygon(cleaned)
-        if not poly.is_valid:
-            poly = poly.buffer(0)
-        if poly.is_empty:
-            continue
-        if poly.geom_type == "MultiPolygon":
-            total += sum(float(geom.area) for geom in poly.geoms if geom.geom_type == "Polygon")
-        elif poly.geom_type == "Polygon":
-            total += float(poly.area)
-    return total
+def _refuse_modifier_drops(sections, omitted, stop: str, zmax: float) -> None:
+    """Trailing modifier slivers may be omitted only inside a tight bound.
 
-
-def _refuse_modifier_drops(triangles: np.ndarray, x_offset: float, sections, stop: str, zmax: float) -> None:
-    """Trailing modifier planes may be omitted only as closed slivers.
-
-    The physical-part endpoint check does not apply. A dropped plane is kept
-    out of the section list only when the scan ended clear and every omitted
-    plane is closed loops under ``MIN_AREA``. A plane at or above that area,
-    an open chain, or a gap still refuses.
+    Each omitted plane was already dropped by ``_split_loops_at_min_area``
+    (the same ``poly.area < MIN_AREA`` test ``_loop_shapes`` uses). Only planes
+    after the last kept section may be missing. Their areas, measured there,
+    must sum to less than 0.5 mm², and the last of them may sit at most one
+    ``LAYER_STEP`` past the single tip plane the physical endpoint exception
+    already allows. An earlier drop, an open chain, a gap, a sum that reaches
+    0.5 mm², or a longer run refuses.
     """
     if stop != "clear":
         raise NativeUnsupported(
@@ -743,45 +760,41 @@ def _refuse_modifier_drops(triangles: np.ndarray, x_offset: float, sections, sto
             f"{zmax:.3f}; gapped modifier material is not dropped"
         )
     last_index = int(sections[-1]["index"])
-    shells = _shells(triangles)
-    cavity = [_shell_is_cavity(shell, shells) for shell in shells]
-    shell_yz = []
-    for shell in shells:
-        belt = shell[:, :, 1] + shell[:, :, 2]
-        shell_yz.append((belt.min(axis=1), belt.max(axis=1)))
-    index = last_index
-    while True:
-        index += 1
-        c = plane_z(index)
-        if c > zmax + 1e-4:
-            return
-        area = 0.0
-        open_mm = 0.0
-        open_n = 0
-        hit = False
-        for shell, is_cavity, (shell_min, shell_max) in zip(shells, cavity, shell_yz):
-            if not np.any((shell_min <= c + 1e-6) & (shell_max >= c - 1e-6)):
-                continue
-            hit = True
-            loops, open_chains = _cut_shell(shell, c, shell_min, shell_max)
-            if is_cavity:
-                continue
-            area += _closed_loop_area(loops, x_offset)
-            open_n += len(open_chains)
-            open_mm += sum(_chain_len(chain) for chain in open_chains)
-        if not hit:
+    for item in omitted:
+        if item["open_n"]:
             raise NativeUnsupported(
-                f"hardness region plane {c:.3f} misses the mesh before modifier end {zmax:.3f}"
+                f"hardness region plane {item['c']:.3f} is an open chain "
+                f"({item['open_mm']:.3f} mm) and was not sliced"
             )
-        if open_n:
-            raise NativeUnsupported(
-                f"hardness region plane {c:.3f} is an open chain ({open_mm:.3f} mm) and was not sliced"
-            )
-        if area >= MIN_AREA:
-            raise NativeUnsupported(
-                f"hardness region plane {c:.3f} area {area:.3f} mm^2 meets the "
-                f"{MIN_AREA:.1f} mm^2 minimum and was not sliced"
-            )
+    interior = [item for item in omitted if int(item["index"]) < last_index]
+    if interior:
+        item = interior[0]
+        raise NativeUnsupported(
+            f"hardness region plane {item['c']:.3f} area {item['area']:.3f} mm^2 "
+            f"is under the {MIN_AREA:.1f} mm^2 minimum and was dropped before "
+            "the last kept section"
+        )
+    trailing = [item for item in omitted if int(item["index"]) > last_index]
+    if not trailing:
+        return
+    total = sum(float(item["area"]) for item in trailing)
+    tip_c = plane_z(last_index + 1)
+    last_drop_c = max(float(item["c"]) for item in trailing)
+    parts = []
+    if total >= MIN_AREA:
+        parts.append(
+            f"dropped trailing area {total:.3f} mm^2 meets the {MIN_AREA:.1f} mm^2 "
+            "minimum and was not sliced"
+        )
+    # The physical tip exception drops only plane_z(last_index + 1). One layer
+    # pitch past that plane is the furthest a trailing sliver may end.
+    if last_drop_c > tip_c + LAYER_STEP + 0.001:
+        parts.append(
+            f"dropped trailing span ends at {last_drop_c:.3f}, more than one layer "
+            f"pitch {LAYER_STEP:.3f} mm beyond the tip plane {tip_c:.3f}"
+        )
+    if parts:
+        raise NativeUnsupported("hardness region " + "; ".join(parts))
 
 
 def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bool = True):
@@ -801,6 +814,8 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
     # length limit, so the scan stops only when the plane clears the mesh
     # or a plane misses the part after slicing has started.
     sections = []
+    # Modifier planes the section filter did not keep. The insole does not use this.
+    omitted = []
     index = 0
     # clear: a plane past zmax ended the scan. gap: a plane missed the mesh.
     stop = "clear"
@@ -820,6 +835,9 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
         opens = []
         loop_count = 0
         part_z = []
+        # Area `_split_loops_at_min_area` discarded on this plane. Same call as the
+        # shapes below when this is a modifier; the insole leaves the list unused.
+        dropped_area = [0.0]
         for shell, is_cavity, tester, (shell_min, shell_max) in zip(shells, cavity, shell_solids, shell_yz):
             loops, open_chains = _cut_shell(shell, c, shell_min, shell_max)
             if not loops and not open_chains:
@@ -831,16 +849,26 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
             if is_cavity:
                 holes.extend(_loop_shapes(loops, x_offset))
             elif loops:
-                solids.extend(_nest(loops, x_offset, tester, c))
+                solids.extend(_nest(loops, x_offset, tester, c, None if physical_endpoint else dropped_area))
         shapes = solids
         if holes and solids:
             material = unary_union(solids).difference(unary_union(holes))
             if not material.is_valid:
                 material = material.buffer(0)
-            shapes = _poly_parts(material)
+            shapes = _poly_parts(material, None if physical_endpoint else dropped_area)
         elif holes and not solids:
             shapes = []
         if not shapes:
+            if not physical_endpoint and (dropped_area[0] > 0.0 or opens):
+                omitted.append(
+                    {
+                        "index": index,
+                        "c": c,
+                        "area": dropped_area[0],
+                        "open_n": len(opens),
+                        "open_mm": sum(_chain_len(chain) for chain in opens),
+                    }
+                )
             continue
         thickness = (max(part_z) - min(part_z)) if part_z else 0.0
         sections.append(
@@ -882,7 +910,7 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
                 f"minus one layer pitch {LAYER_STEP:.3f} mm; the part was not fully sliced"
             )
     else:
-        _refuse_modifier_drops(triangles, x_offset, sections, stop, zmax)
+        _refuse_modifier_drops(sections, omitted, stop, zmax)
     return sections
 
 
@@ -2954,8 +2982,10 @@ def _modifier_layers(sections, regions, x_offset: float):
         if tris.ndim != 3 or tris.shape[1:] != (3, 3) or len(tris) == 0:
             raise NativeUnsupported("hardness region has no mesh")
         try:
-            # The manufacturing endpoint is the insole's. A modifier may end
-            # in closed slivers under the 0.5 mm² minimum.
+            # The manufacturing endpoint is the insole's. A modifier may end in
+            # closed slivers only when `_split_loops_at_min_area` dropped them,
+            # they are trailing, their areas sum to under 0.5 mm², and the run
+            # stays within one layer pitch of the physical tip exception.
             mod_sections = sections_of(tris, x_offset, physical_endpoint=False)
         except ValueError as exc:
             raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc
