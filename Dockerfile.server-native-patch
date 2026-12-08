@@ -1,12 +1,14 @@
 # Thin patch on the live production image. No slicer recompile.
-# Base is digest d0c002ad (Railway deployment 4acecc29). The live slicer
-# image 6f445bed is that digest plus the two engine files below.
-# This recipe layers the pair-slice workers on the same base:
-#   server/jobs.py, server/app.py, server/slice_process_runner.py (new)
-# and keeps the PR #82 engine files. Every other runtime file stays in the base.
-# New code imports only folders the base image already copied:
-#   server/, validation/, experiments/native_slicer_handoff/engine/,
-#   resources/ (profiles), scripts/g2b_heelmod/ (Orca chain only).
+# Base digest d0c002ad is Railway image 6f445bed's lower layer (deployment
+# d7ed0a05). That live image is this digest plus the two engine files below.
+# Rollback is redeploying deployment d7ed0a05 / image 6f445bed, not this file.
+# Combined #83 + #84 files copied over that base:
+#   server/jobs.py server/app.py server/slice_process_runner.py
+#   server/region_infill.py server/chains/apex_core.py server/chains/apex_light.py
+# Imports stay inside folders the base image already has:
+#   server/ (profile_registry, chains, threemf_modifiers, slice_engine, job_store)
+#   validation/  experiments/native_slicer_handoff/engine/
+#   resources/ (profiles)  scripts/g2b_heelmod/ (Orca path only)
 FROM ghcr.io/kdho77/vertexslice-server@sha256:d0c002add9fbfc146730f2bf4cec8eb502a980063690cd1460da0def6983a12e
 ENV VERTEXSLICE_SLICE_WORKERS=2
 ENV VERTEXSLICE_SLICE_EXECUTOR=process
@@ -15,5 +17,8 @@ COPY experiments/native_slicer_handoff/engine/toolpath_opt.py /app/experiments/n
 COPY server/jobs.py /app/server/jobs.py
 COPY server/app.py /app/server/app.py
 COPY server/slice_process_runner.py /app/server/slice_process_runner.py
+COPY server/region_infill.py /app/server/region_infill.py
+COPY server/chains/apex_core.py /app/server/chains/apex_core.py
+COPY server/chains/apex_light.py /app/server/chains/apex_light.py
 # Fail the build if the patched runtime cannot import or the worker flags are wrong.
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner; assert jobs.slice_workers_from_env() == 2; assert jobs.slice_executor_from_env() == 'process'; assert hasattr(slice_process_runner, 'run_prepared_blob')"
+RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner, region_infill; from server.chains import apex_core, apex_light; assert jobs.slice_workers_from_env() == 2; assert jobs.slice_executor_from_env() == 'process'; assert hasattr(slice_process_runner, 'run_prepared_blob'); assert hasattr(region_infill, 'attach_region_placement')"

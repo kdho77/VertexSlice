@@ -5,21 +5,19 @@ loop. VERTEXSLICE_SLICE_EXECUTOR=process (the default) runs each slice in a
 spawned child so native ApexCore, which holds the GIL, can use a second CPU.
 Job rows live in a JobStore. claim is atomic, so several processes can share a
 Redis or Postgres store and still slice each job once. The default store is
-in-memory. Disconnecting a sync client SIGKILLs processes that appeared under
-this server after the slice started (Linux /proc). The pool worker already
-exists in that snapshot, and the native slice runs inside it, so disconnect
-does not kill that in-process work. A subprocess the worker starts afterwards
-(an Orca slice) is still killed. The worker slot frees when the slice returns.
+in-memory. In process mode each slot is its own process. Disconnect or
+timeout SIGKILLs that slot and the processes under it, then starts a
+replacement for that slot only. The other slot keeps slicing. Thread mode
+still SIGKILLs processes that appeared under this server after the slice
+started, which covers an Orca child of this process.
 """
 from __future__ import annotations
 
 import logging
-import multiprocessing
 import os
 import signal
 import threading
 import time
-from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
@@ -103,6 +101,8 @@ class WorkItem:
     error: BaseException | None = None
     killer_started: bool = False
     stored_done: bool = False
+    slot: object = None
+    worker_pid: int | None = None
 
     def __post_init__(self) -> None:
         if self.cancel is None:
@@ -262,7 +262,7 @@ class SliceJobQueue:
         self._threads: list[threading.Thread] = []
         self._max_workers = slice_workers_from_env()
         self._executor_mode = slice_executor_from_env()
-        self._process_pool: ProcessPoolExecutor | None = None
+        self._process_pool = None
         self._started = False
 
     @property
@@ -283,13 +283,9 @@ class SliceJobQueue:
                 return
             self._store.add_waiter(self._cv)
             if self._executor_mode == "process":
-                from server.slice_process_runner import pool_initializer
+                from server.slice_process_runner import SliceProcessSlots
 
-                self._process_pool = ProcessPoolExecutor(
-                    max_workers=self._max_workers,
-                    mp_context=multiprocessing.get_context("spawn"),
-                    initializer=pool_initializer,
-                )
+                self._process_pool = SliceProcessSlots(self._max_workers)
             for index in range(self._max_workers):
                 thread = threading.Thread(target=self._loop, name=f"slice-job-worker-{index}", daemon=True)
                 thread.start()
@@ -335,7 +331,12 @@ class SliceJobQueue:
             if item not in self._active or item.killer_started:
                 return
             item.killer_started = True
+            slot = item.slot
             before = set(self._active.get(item, ()))
+        if self._process_pool is not None:
+            if slot is not None:
+                self._process_pool.kill_slot(slot)
+            return
         self._arm_killer(item, before)
 
     def get(self, job_id: str) -> JobView | None:
@@ -473,7 +474,7 @@ class SliceJobQueue:
             profile_id = prepared.profile_id
             material_id = prepared.material_id
             suffix = prepared.suffix
-            text, headers = self._run_slice(prepared)
+            text, headers = self._run_slice(prepared, item)
             item.text = text
             item.headers = annotate_queue_timing(headers, queue_wait_s, item.arrived_at)
         except Exception as exc:
@@ -495,22 +496,35 @@ class SliceJobQueue:
                 self._cv.notify_all()
             item.done.set()
 
-    def _run_slice(self, prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
-        """Thread mode calls the runner here. Process mode runs it in a spawned child."""
+    def _run_slice(self, prepared: PreparedSlice, item: WorkItem) -> tuple[str, dict[str, str]]:
+        """Thread mode calls the runner here. Process mode runs it in one slot."""
         if self._process_pool is None:
             return self._runner(prepared)
         from server.slice_process_runner import (
             SliceProcessError,
             prepared_to_blob,
             reraise_slice_process_error,
-            run_prepared_blob,
         )
 
+        def _assign(slot, pid: int) -> None:
+            with self._cv:
+                item.slot = slot
+                item.worker_pid = pid
+                if item.cancel.is_set():
+                    self._process_pool.kill_slot(slot)
+
         try:
-            return self._process_pool.submit(run_prepared_blob, prepared_to_blob(prepared)).result()
+            return self._process_pool.run(
+                prepared_to_blob(prepared),
+                item.cancel,
+                int(prepared.timeout_s),
+                _assign,
+            )
         except SliceProcessError as exc:
             reraise_slice_process_error(exc)
             raise
+        finally:
+            item.slot = None
 
     def _finish_stored(self, item: WorkItem) -> None:
         stored = item.stored
