@@ -1,37 +1,7 @@
-# Thin patch on the live production image. No slicer recompile. Not built here.
-# Base digest is the live image layer under Railway image 6f445bed
-# (deployment d7ed0a05). That image is this digest plus the two engine files
-# copied below. Rollback is deployment d7ed0a05 / image 6f445bed.
-#
-# Overlay is the combined #83 + #84 head. Every file that differs from
-# 372ceee0 is copied. The engine files are copied again so a build that
-# starts from d0c002ad, rather than from 6f445bed, still has the live planner.
-#
-# Imports of the overlay, and where the base image already has them:
-#   stdlib: asyncio, concurrent.futures, dataclasses, importlib, json, logging,
-#           math, multiprocessing, os, pathlib, re, shutil, signal, subprocess,
-#           sys, tempfile, threading, time, uuid
-#   venv (server/requirements.txt): fastapi, starlette, numpy, shapely
-#   server/ (image COPY, plus the files replaced below): app, jobs,
-#           slice_process_runner, region_infill, profile_registry,
-#           slice_engine, threemf_modifiers, chains.apex_core, chains.apex_light,
-#           chains.apex_light_forefoot_fill
-#   validation/ (image COPY): apex_insole_densities, apex_insole_tunables
-#   tools/ (image COPY): tools.belt_pp.pipeline
-#   experiments/native_slicer_handoff/engine/ (copied below): native_orthotic,
-#           toolpath_opt, and the modules those import (gyroid, native_validate)
-#   scripts/g2b_heelmod/ (image COPY): Orca chain only, not the native path
-# No new top-level folder.
-FROM ghcr.io/kdho77/vertexslice-server@sha256:d0c002add9fbfc146730f2bf4cec8eb502a980063690cd1460da0def6983a12e
-ENV VERTEXSLICE_SLICE_WORKERS=2
-ENV VERTEXSLICE_SLICE_EXECUTOR=process
+# Thin patch on the live production image (PR #86 speed build, digest d8a950c1).
+# Only the PR #89 change is added: native_orthotic.py = the #86 head (44d550d7)
+# version plus the #89 belt-face offset change (merge commit 31362abd).
+# Everything else is the live image unchanged. Rollback: image d8a950c1.
+FROM ghcr.io/kdho77/vertexslice-server@sha256:d8a950c1272a26a88f15a7a603b8c2e4d1a2132e4c64dd8be39a46a3f1371d08
 COPY experiments/native_slicer_handoff/engine/native_orthotic.py /app/experiments/native_slicer_handoff/engine/native_orthotic.py
-COPY experiments/native_slicer_handoff/engine/toolpath_opt.py /app/experiments/native_slicer_handoff/engine/toolpath_opt.py
-COPY server/jobs.py /app/server/jobs.py
-COPY server/app.py /app/server/app.py
-COPY server/slice_process_runner.py /app/server/slice_process_runner.py
-COPY server/region_infill.py /app/server/region_infill.py
-COPY server/chains/apex_core.py /app/server/chains/apex_core.py
-COPY server/chains/apex_light.py /app/server/chains/apex_light.py
-# Fail the build if a patched module cannot import or the worker flags are wrong.
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner, region_infill; from server.chains import apex_core, apex_light; assert jobs.slice_workers_from_env() == 2; assert jobs.slice_executor_from_env() == 'process'; assert hasattr(slice_process_runner, 'run_prepared_blob'); assert hasattr(region_infill, 'attach_region_placement'); assert hasattr(jobs, 'kill_pid_tree')"
+RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner, region_infill; from server.chains import apex_core, apex_light; assert hasattr(native_orthotic, '_belt_bond_material')"
