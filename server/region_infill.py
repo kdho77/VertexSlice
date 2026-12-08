@@ -78,12 +78,36 @@ def gcode_to_model(gx: float, gy: float, gz: float, y_off: float) -> tuple[float
 
 def parse_sparse_segments(gcode: str, y_off: float) -> list[dict]:
     """Sparse-infill extrusions in the placed model frame."""
+    segments, _grouped, _heights, _shells = _index_sparse(gcode, y_off)
+    return segments
+
+
+def _index_sparse(gcode: str, y_off: float):
+    """One pass: sparse segments, those segments grouped by belt Z, layer order, bottom shells.
+
+    The motion parse is the same one ``parse_sparse_segments`` has always used.
+    Layer order matches ``_layer_heights`` and the shell set matches
+    ``_bottom_shell_zs``. Each bucket is the list ``_segments_on`` would build
+    for that rounded Z, so a later measurement does not scan the whole file again.
+    """
     feature = ""
     x = y = z = e_abs = None
     absolute_xyz = True
     absolute_e = False
     segments: list[dict] = []
+    grouped: dict[float, list[dict]] = {}
+    z_comments: list[float] = []
+    seen_z: set[float] = set()
+    shell_seq: list[float] = []
     for raw in gcode.splitlines():
+        zmatch = _Z_COMMENT.match(raw.strip())
+        if zmatch:
+            marker = round(float(zmatch.group(1)), 3)
+            if not shell_seq or shell_seq[-1] != marker:
+                shell_seq.append(marker)
+            if marker not in seen_z:
+                seen_z.add(marker)
+                z_comments.append(marker)
         if raw.startswith(";TYPE:"):
             feature = raw.split(":", 1)[1].strip()
             continue
@@ -146,27 +170,38 @@ def parse_sparse_segments(gcode: str, y_off: float) -> list[dict]:
         length = math.hypot(mx1 - mx0, mz1 - mz0)
         if length <= 0.15:
             continue
-        segments.append(
-            {
-                "mx0": mx0,
-                "my0": my0,
-                "mz0": mz0,
-                "mx1": mx1,
-                "my1": my1,
-                "mz1": mz1,
-                "mx": (mx0 + mx1) / 2,
-                "my": (my0 + my1) / 2,
-                "mz": (mz0 + mz1) / 2,
-                "gx0": px,
-                "gy0": py,
-                "gx1": x,
-                "gy1": y,
-                "gz": z,
-                "length": length,
-                "e": extruded,
-            }
-        )
-    return segments
+        segment = {
+            "mx0": mx0,
+            "my0": my0,
+            "mz0": mz0,
+            "mx1": mx1,
+            "my1": my1,
+            "mz1": mz1,
+            "mx": (mx0 + mx1) / 2,
+            "my": (my0 + my1) / 2,
+            "mz": (mz0 + mz1) / 2,
+            "gx0": px,
+            "gy0": py,
+            "gx1": x,
+            "gy1": y,
+            "gz": z,
+            "length": length,
+            "e": extruded,
+        }
+        segments.append(segment)
+        gz_key = round(float(z), 3)
+        bucket = grouped.get(gz_key)
+        if bucket is None:
+            grouped[gz_key] = [segment]
+        else:
+            bucket.append(segment)
+    heights = list(z_comments)
+    for seg in segments:
+        height = round(float(seg["gz"]), 3)
+        if height not in seen_z:
+            seen_z.add(height)
+            heights.append(height)
+    return segments, grouped, heights, set(shell_seq[:APEX_BOTTOM_SHELL_LAYERS])
 
 
 def _box_volume(box: dict) -> float:
@@ -317,17 +352,48 @@ def _snap_xy(point, y_off: float) -> tuple[float, float]:
     return (round(x / step) * step, round(y / step) * step)
 
 
-def section_machine_polygon(tris, gz: float, y_off: float):
+def _yz_bounds(tris):
+    """Per-triangle min and max of model Y + model Z.
+
+    A belt layer is the plane ``Y + Z = gz``. A triangle whose range misses
+    that plane by more than the section tolerance cannot contribute an edge,
+    so each layer intersects only the triangles that reach it.
+    """
+    raw = _as_tris(tris)
+    if raw.shape[0] == 0:
+        empty = np.zeros(0, dtype=np.float64)
+        return raw, empty, empty
+    yz = raw[:, :, 1] + raw[:, :, 2]
+    return raw, yz.min(axis=1), yz.max(axis=1)
+
+
+def section_machine_polygon(tris, gz: float, y_off: float, bounds=None):
     """Belt-plane cross-section as a polygon in gcode X, Y.
 
     The plane is ``model Y + model Z = gz``. Machine Y is
     ``model Z * √2 + y_off``, so the polygon lines up with the G-code that
     was parsed with the same offset. Wall inset in this plane is isotropic
     millimetres.
+
+    ``bounds`` is the ``_yz_bounds`` of this mesh. Passing it keeps the
+    triangle filter from rebuilding those ranges on every layer.
     """
-    raw = _as_tris(tris)
+    if bounds is None:
+        raw, lo, hi = _yz_bounds(tris)
+    else:
+        raw, lo, hi = bounds
     if raw.shape[0] == 0:
         return Polygon()
+    gz = float(gz)
+    if lo.size == 0 or gz < float(lo.min()) - 1e-6 or gz > float(hi.max()) + 1e-6:
+        return Polygon()
+    # The edge test below treats 1e-7 as on the plane. Keeping every triangle
+    # that comes within 1e-6 leaves that test the same set of edges.
+    sel = np.flatnonzero((lo <= gz + 1e-6) & (hi >= gz - 1e-6))
+    if sel.size == 0:
+        return Polygon()
+    if sel.size != raw.shape[0]:
+        raw = raw[sel]
     yz = raw[:, :, 1] + raw[:, :, 2]
     if gz < float(yz.min()) - 1e-6 or gz > float(yz.max()) + 1e-6:
         return Polygon()
@@ -441,15 +507,14 @@ def _clipped_length(segments: list[dict], poly) -> float:
     return length
 
 
-def _clipped_deposit(segments: list[dict], poly, *, min_area: float = _MIN_REGION_AREA) -> tuple[float, float]:
-    """Machine path length and filament length (E) clipped to ``poly``.
+def _layer_lines(segments):
+    """One linestring array for every later clip of this layer.
 
-    E is the deposited volume divided by the 1.75 mm filament area, so a
-    ratio of E per area is a ratio of volume per area. A segment that crosses
-    the polygon contributes the fraction of its E that lies inside.
+    The coordinates, span, and E match the arrays ``_clipped_deposit`` used
+    to build on every polygon of the same segments.
     """
-    if not segments or poly is None or poly.is_empty or poly.area < min_area:
-        return 0.0, 0.0
+    if not segments:
+        return None
     coords = np.empty((len(segments), 2, 2), dtype=np.float64)
     spans = np.empty(len(segments), dtype=np.float64)
     extrusions = np.empty(len(segments), dtype=np.float64)
@@ -470,13 +535,65 @@ def _clipped_deposit(segments: list[dict], poly, *, min_area: float = _MIN_REGIO
         extrusions[count] = float(seg["e"])
         count += 1
     if count == 0:
+        return None
+    return shapely.linestrings(coords[:count]), spans[:count], extrusions[:count]
+
+
+def _clipped_deposit(segments, poly, *, min_area: float = _MIN_REGION_AREA, lines=None) -> tuple[float, float]:
+    """Machine path length and filament length (E) clipped to ``poly``.
+
+    E is the deposited volume divided by the 1.75 mm filament area, so a
+    ratio of E per area is a ratio of volume per area. A segment that crosses
+    the polygon contributes the fraction of its E that lies inside.
+    ``lines`` is the ``_layer_lines`` value for these segments.
+    """
+    if poly is None or poly.is_empty or poly.area < min_area:
         return 0.0, 0.0
-    clipped = shapely.intersection(shapely.linestrings(coords[:count]), poly)
+    prepared = lines if lines is not None else _layer_lines(segments)
+    if prepared is None:
+        return 0.0, 0.0
+    geom, spans, extrusions = prepared
+    count = int(spans.shape[0])
+    clipped = shapely.intersection(geom, poly)
     clipped_len = np.asarray(shapely.length(clipped), dtype=np.float64)
     frac = np.zeros(count, dtype=np.float64)
-    np.divide(clipped_len, spans[:count], out=frac, where=spans[:count] > 1e-12)
+    np.divide(clipped_len, spans, out=frac, where=spans > 1e-12)
     np.clip(frac, 0.0, 1.0, out=frac)
-    return float(clipped_len.sum()), float(np.dot(extrusions[:count], frac))
+    return float(clipped_len.sum()), float(np.dot(extrusions, frac))
+
+
+def _baseline_pack(outside_geom, lines, bond) -> dict:
+    """Deposits on the sparse interior outside every modifier.
+
+    That polygon does not depend on which modifier is being scored, so each
+    layer builds it once and every region adds the same numbers.
+    """
+    out_len, out_vol = _clipped_deposit(None, outside_geom, lines=lines)
+    if not bond.is_empty:
+        out_core = _polygonal(outside_geom.difference(bond))
+        out_band = _polygonal(outside_geom.intersection(bond))
+    else:
+        out_core = outside_geom
+        out_band = Polygon()
+    core_area = float(out_core.area)
+    if core_area >= _MIN_REGION_AREA:
+        core_len, core_vol = _clipped_deposit(None, out_core, lines=lines)
+    else:
+        core_len = core_vol = 0.0
+    if out_band.area >= 0.05:
+        band_len, band_vol = _clipped_deposit(None, out_band, lines=lines, min_area=0.05)
+    else:
+        band_len = band_vol = 0.0
+    return {
+        "area": float(outside_geom.area),
+        "len": out_len,
+        "vol": out_vol,
+        "core_area": core_area,
+        "core_len": core_len,
+        "core_vol": core_vol,
+        "band_len": band_len,
+        "band_vol": band_vol,
+    }
 
 
 def _wall_bond(sparse):
@@ -509,23 +626,49 @@ def resolve_y_offset(material: str | None, fallback: float | None, engine: str |
     return y_mach_offset_mm(material, fallback)
 
 
-def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: float) -> list[dict]:
+def _measure_region(
+    gcode,
+    segments,
+    part_tris,
+    regions,
+    y_off: float,
+    inset: float,
+    grouped=None,
+    heights=None,
+    shells=None,
+) -> list[dict]:
     """Volume per area for each modifier, one denominator definition.
 
     Volume is the clipped E. When a wall-bond band carries a different
     filament per millimetre than the interior beside it, that band is
     removed from the side it sits on.
     """
-    shells = _bottom_shell_zs(gcode)
-    heights = _layer_heights(gcode, segments)
-    by_height = {height: _segments_on(segments, height) for height in heights}
+    if shells is None:
+        shells = _bottom_shell_zs(gcode)
+    if heights is None:
+        heights = _layer_heights(gcode, segments)
+    if grouped is None:
+        grouped = {}
+        for seg in segments:
+            height = round(float(seg["gz"]), 3)
+            bucket = grouped.get(height)
+            if bucket is None:
+                grouped[height] = [seg]
+            else:
+                bucket.append(seg)
+    by_height = grouped
     part_cache: dict[float, object] = {}
     bond_cache: dict[float, object] = {}
     mod_cache: dict[tuple[int, float], object] = {}
+    part_bounds = _yz_bounds(part_tris)
+    mod_bounds = [_yz_bounds(region["triangles"]) for region in regions]
 
     def part_at(height: float):
         if height not in part_cache:
-            part_cache[height] = _sparse_interior(section_machine_polygon(part_tris, height, y_off), inset)
+            part_cache[height] = _sparse_interior(
+                section_machine_polygon(part_tris, height, y_off, part_bounds),
+                inset,
+            )
         return part_cache[height]
 
     def bond_at(height: float):
@@ -536,8 +679,41 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
     def mod_at(index: int, height: float):
         key = (index, height)
         if key not in mod_cache:
-            mod_cache[key] = section_machine_polygon(regions[index]["triangles"], height, y_off)
+            mod_cache[key] = section_machine_polygon(
+                regions[index]["triangles"],
+                height,
+                y_off,
+                mod_bounds[index],
+            )
         return mod_cache[key]
+
+    prepared_layers = []
+    for height in heights:
+        if height in shells:
+            continue
+        sparse = part_at(height)
+        if sparse.is_empty:
+            continue
+        mod_sections = [mod_at(other, height) for other in range(len(regions))]
+        outside_geom = sparse
+        for section in mod_sections:
+            if section is None or section.is_empty:
+                continue
+            outside_geom = _polygonal(outside_geom.difference(section))
+        layer_segments = by_height.get(height, [])
+        prepared_layers.append(
+            (
+                height,
+                sparse,
+                mod_sections,
+                outside_geom,
+                layer_segments,
+                _layer_lines(layer_segments),
+                bond_at(height),
+            )
+        )
+    # Outside every modifier is the same polygon on a layer. Score it once.
+    baseline_cache: dict[float, dict] = {}
 
     measured = []
     for index, region in enumerate(regions):
@@ -561,20 +737,8 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
         full_cover = 0
         z_vals: list[float] = []
         segment_count = 0
-        for height in heights:
-            if height in shells:
-                continue
-            sparse = part_at(height)
-            if sparse.is_empty:
-                continue
-            mod_sections = [mod_at(other, height) for other in range(len(regions))]
+        for height, sparse, mod_sections, outside_geom, layer_segments, lines, bond in prepared_layers:
             inside = _polygonal(sparse.intersection(mod_sections[index]))
-            outside_geom = sparse
-            for section in mod_sections:
-                if section is None or section.is_empty:
-                    continue
-                outside_geom = _polygonal(outside_geom.difference(section))
-            layer_segments = by_height.get(height, [])
             inside_ok = inside.area >= _MIN_REGION_AREA
             outside_ok = outside_geom.area >= _MIN_REGION_AREA
             if inside_ok and not outside_ok:
@@ -590,14 +754,16 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
                 continue
             layers += 1
             area_in += float(inside.area)
-            clipped, deposited = _clipped_deposit(layer_segments, inside)
+            clipped, deposited = _clipped_deposit(layer_segments, inside, lines=lines)
             len_in += clipped
             vol_in += deposited
-            area_out += float(outside_geom.area)
-            out_len, out_vol = _clipped_deposit(layer_segments, outside_geom)
-            len_out += out_len
-            vol_out += out_vol
-            bond = bond_at(height)
+            base = baseline_cache.get(height)
+            if base is None:
+                base = _baseline_pack(outside_geom, lines, bond)
+                baseline_cache[height] = base
+            area_out += base["area"]
+            len_out += base["len"]
+            vol_out += base["vol"]
             if not bond.is_empty:
                 core = _polygonal(inside.difference(bond))
                 band = _polygonal(inside.intersection(bond))
@@ -606,28 +772,19 @@ def _measure_region(gcode, segments, part_tris, regions, y_off: float, inset: fl
                 band = Polygon()
             if core.area >= _MIN_REGION_AREA:
                 area_core += float(core.area)
-                core_len, core_vol = _clipped_deposit(layer_segments, core)
+                core_len, core_vol = _clipped_deposit(layer_segments, core, lines=lines)
                 len_core += core_len
                 vol_core += core_vol
             if band.area >= 0.05:
-                band_len, band_vol = _clipped_deposit(layer_segments, band, min_area=0.05)
+                band_len, band_vol = _clipped_deposit(layer_segments, band, lines=lines, min_area=0.05)
                 len_bond += band_len
                 vol_bond += band_vol
-            if not bond.is_empty:
-                out_core = _polygonal(outside_geom.difference(bond))
-                out_band = _polygonal(outside_geom.intersection(bond))
-            else:
-                out_core = outside_geom
-                out_band = Polygon()
-            if out_core.area >= _MIN_REGION_AREA:
-                area_out_core += float(out_core.area)
-                out_core_len, out_core_vol = _clipped_deposit(layer_segments, out_core)
-                len_out_core += out_core_len
-                vol_out_core += out_core_vol
-            if out_band.area >= 0.05:
-                out_band_len, out_band_vol = _clipped_deposit(layer_segments, out_band, min_area=0.05)
-                len_out_bond += out_band_len
-                vol_out_bond += out_band_vol
+            if base["core_area"] >= _MIN_REGION_AREA:
+                area_out_core += base["core_area"]
+                len_out_core += base["core_len"]
+                vol_out_core += base["core_vol"]
+            len_out_bond += base["band_len"]
+            vol_out_bond += base["band_vol"]
             if clipped > 0:
                 minx, miny, maxx, maxy = inside.bounds
                 segment_count += sum(
@@ -700,7 +857,7 @@ def analyze_regions(
     ``part_tris`` is the placed part mesh. Without it there is no geometry
     to measure, and the region is not verified.
     """
-    segments = parse_sparse_segments(gcode, y_off)
+    segments, grouped, heights, shells = _index_sparse(gcode, y_off)
     inset = SPARSE_INSET_MM if wall_inset_mm is None else float(wall_inset_mm)
     if part_tris is None:
         rows = [
@@ -718,7 +875,17 @@ def analyze_regions(
             for _region in regions
         ]
     else:
-        rows = _measure_region(gcode, segments, part_tris, regions, y_off, inset)
+        rows = _measure_region(
+            gcode,
+            segments,
+            part_tris,
+            regions,
+            y_off,
+            inset,
+            grouped=grouped,
+            heights=heights,
+            shells=shells,
+        )
     reports = []
     for region, row in zip(regions, rows):
         requested = _percent(region["density"])
@@ -814,6 +981,34 @@ def format_region_failure(report: dict) -> str:
     return " ".join(lines)
 
 
+def attach_region_placement(stats: dict, prep_meta: dict) -> None:
+    """Remember a belt placement so verification can skip a second prepare.
+
+    The measurement still reads the placed solid and the modifier meshes.
+    It does not read the slicer's density estimate. Callers that omit this
+    leave verification to prepare the 3MF itself.
+    """
+    stl = prep_meta.get("placed_main_stl")
+    if not stl or prep_meta.get("placed_modifiers") is None or not prep_meta.get("placed_main_bounds"):
+        return
+    stats["_region_placement"] = {
+        "placed_main_stl": stl,
+        "placed_main_bounds": prep_meta.get("placed_main_bounds"),
+        "placed_modifiers": prep_meta.get("placed_modifiers"),
+    }
+
+
+def _load_placement(meta: dict):
+    """Copy placed triangles out of a prepare result."""
+    part_tris = np.array(load_stl_triangles(meta["placed_main_stl"]), dtype=np.float64, copy=True)
+    regions = []
+    for mod in meta.get("placed_modifiers") or []:
+        copied = dict(mod)
+        copied["triangles"] = [tuple(tuple(float(v) for v in point) for point in tri) for tri in mod.get("triangles") or []]
+        regions.append(copied)
+    return part_tris, regions, meta["placed_main_bounds"]
+
+
 def verify_sliced_regions(
     model_path: Path,
     gcode: str,
@@ -824,27 +1019,38 @@ def verify_sliced_regions(
     belt_insole_place: bool = True,
     y_offset_fallback: float | None = None,
     engine: str | None = None,
+    placement: dict | None = None,
 ) -> dict:
-    """Place the 3MF the same way the slice did, then measure each modifier."""
+    """Place the 3MF the same way the slice did, then measure each modifier.
+
+    ``placement`` is the meta from the prepare that already fed the slicer.
+    When it is missing, this prepares again. Either way the G-code is scored
+    against the placed meshes, not against the toolpath's own report.
+    """
     from server.threemf_modifiers import prepare_belt_3mf
 
-    direction = "toe_first" if material == "apex_core" else print_direction
-    with tempfile.TemporaryDirectory(prefix="region_infill_") as tmp:
-        _dest, meta = prepare_belt_3mf(
-            Path(model_path),
-            dest_dir=Path(tmp),
-            print_direction=direction,
-            place=belt_insole_place,
-        )
-        # Read the placed solid before this directory is removed. Modifier
-        # triangles are already in memory on the meta dict; copy them so the
-        # verdict does not keep a path into the temp dir.
-        part_tris = np.array(load_stl_triangles(meta["placed_main_stl"]), dtype=np.float64, copy=True)
-        regions = []
-        for mod in meta.get("placed_modifiers") or []:
-            copied = dict(mod)
-            copied["triangles"] = [tuple(tuple(float(v) for v in p) for p in tri) for tri in mod.get("triangles") or []]
-            regions.append(copied)
+    ready = (
+        placement is not None
+        and placement.get("placed_main_stl")
+        and Path(placement["placed_main_stl"]).is_file()
+        and placement.get("placed_modifiers") is not None
+        and placement.get("placed_main_bounds")
+    )
+    if ready:
+        part_tris, regions, part_bounds = _load_placement(placement)
+    else:
+        direction = "toe_first" if material == "apex_core" else print_direction
+        with tempfile.TemporaryDirectory(prefix="region_infill_") as tmp:
+            _dest, meta = prepare_belt_3mf(
+                Path(model_path),
+                dest_dir=Path(tmp),
+                print_direction=direction,
+                place=belt_insole_place,
+            )
+            # Read the placed solid before this directory is removed. Modifier
+            # triangles are already in memory on the meta dict; copy them so the
+            # verdict does not keep a path into the temp dir.
+            part_tris, regions, part_bounds = _load_placement(meta)
     if not regions:
         return {
             "prepared": 0,
@@ -856,7 +1062,7 @@ def verify_sliced_regions(
     return analyze_regions(
         gcode,
         regions=regions,
-        part_bounds=meta["placed_main_bounds"],
+        part_bounds=part_bounds,
         global_density_pct=global_density_pct,
         y_off=resolve_y_offset(material, y_offset_fallback, engine, gcode),
         part_tris=part_tris,

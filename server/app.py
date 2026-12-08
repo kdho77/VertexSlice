@@ -226,6 +226,9 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
 
             global_pct = float(str(overrides["sparse_infill_density"]).rstrip("%"))
             engine = "native" if str(stats.get("native") or "") == "1" else "orca"
+            # The chain already prepared this 3MF. Drop the meshes after the
+            # check so they are not copied onto the HTTP headers.
+            placement = stats.pop("_region_placement", None)
             t_region = time.perf_counter()
             region_report = verify_sliced_regions(
                 dest,
@@ -236,6 +239,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                 belt_insole_place=prepared.belt_insole_place,
                 y_offset_fallback=stats.get("belt_y_mach_offset_mm"),
                 engine=engine,
+                placement=placement,
             )
             region_s = time.perf_counter() - t_region
             if region_report["prepared"] and region_report["verified"] < region_report["prepared"]:
