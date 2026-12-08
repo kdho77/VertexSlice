@@ -832,6 +832,32 @@ def _pin_belt_edge(coords, on_belt: bool):
     return pinned
 
 
+def _belt_bond_material(material, wall_w):
+    """Relax only flat belt-face insets by the outer-wall pin displacement.
+
+    The outer path stays at BELT_Y. Extend the offset construction domain
+    below a real belt face, never the emitted material or outer perimeter.
+    Side edges, raised islands and engraving cavities keep their own insets.
+    """
+    if not _on_belt(material):
+        return material
+    strips = []
+    for part in _components(material):
+        y0 = float(part.bounds[1])
+        if not _on_belt(part):
+            continue
+        delta = y0 + wall_w / 2.0 - BELT_Y
+        if delta <= 0:
+            continue
+        coords = list(part.exterior.coords)
+        for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
+            if abs(y1 - y0) > 1e-6 or abs(y2 - y0) > 1e-6 or abs(x2 - x1) < 1e-6:
+                continue
+            strips.append(Polygon([(x1, y0), (x2, y0),
+                                   (x2, y0 - delta), (x1, y0 - delta)]))
+    return unary_union([material, *strips]) if strips else material
+
+
 def _trim_centerline(line: LineString, margin: float):
     """Shorten a bead so its ends sit half a width inside the section."""
     coords = [(float(x), float(y)) for x, y in line.coords]
@@ -1080,7 +1106,8 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
     outer_inset = wall_w / 2.0
     inner_inset = wall_w / 2.0 + (wall_w - OVERLAP)
     outers = _rings(material.buffer(-outer_inset))
-    inners = _rings(material.buffer(-inner_inset))
+    bond_material = _belt_bond_material(material, wall_w)
+    inners = _rings(bond_material.buffer(-inner_inset).intersection(material))
     # Largest loop first, so the layer starts and ends on the foot, not the leader.
     outers.sort(key=lambda poly: poly.area, reverse=True)
     inners.sort(key=lambda poly: poly.area, reverse=True)
@@ -1107,7 +1134,7 @@ def _plan_layer(section, *, bottom_shell: bool, density_percent: int = 26, modif
     sparse = False
     if inners:
         gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
-        region = material.buffer(-(inner_inset + gap)).intersection(material)
+        region = bond_material.buffer(-(inner_inset + gap)).intersection(material)
         bond_region = region
         if not region.is_empty and region.area > 1.0:
             if bottom_shell:
