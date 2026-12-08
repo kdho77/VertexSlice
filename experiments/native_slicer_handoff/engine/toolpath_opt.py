@@ -11,7 +11,10 @@ Flags (environment, or the matching ``build_gcode`` argument):
   0.01, 0.025, and 0.05 were measured. 0.025 is the default because it clears
   the command-count goal with margin under the 0.05 mm deviation cap.
 - ``VERTEXSLICE_RETRACT_OPTIMIZE=1`` skips the 1.5 mm retract on travels that
-  stay inside the part, and reorders disconnected open paths.
+  stay inside the outer-wall comb boundary, reroutes a travel that would leave
+  it, and reorders disconnected open paths.
+- ``VERTEXSLICE_COMB_MAX_FACTOR`` is how much longer that inside route may be
+  than the straight hop before the travel retracts instead. Default 3.
 - ``VERTEXSLICE_MOTION_OPTIMIZE=1`` drops moves that quantize to the same
   millimetre. It does not cut a new chord across a travel, and it does not
   rewrite M201 or M204.
@@ -25,16 +28,22 @@ seam and the first belt segment stay on the points the planner already chose.
 
 from __future__ import annotations
 
+import heapq
 import math
 import os
 
 from extrusion import extrusion_length
+from shapely.geometry import LineString, Point
 
 # A vertex this far from straight is a corner (engraving, trimline, heel).
 # It is an anchor, so Douglas-Peucker cannot cut it off.
 CORNER_DEG = 35.0
 # Validator ``e_sanity`` rejects a single extrusion word above 20 mm of filament.
 E_COMMAND_MAX = 18.0
+# Travel stays this far inside the inner face of the outer bead.
+COMB_INSET_EXTRA_MM = 0.05
+# An inside detour longer than this times the straight hop retracts instead.
+COMB_MAX_FACTOR = 3.0
 
 
 def resolve_wall_simplify_mm(override) -> float:
@@ -57,6 +66,16 @@ def resolve_flag(override, env_name: str) -> bool:
 
 def retract_log_enabled() -> bool:
     return os.environ.get("VERTEXSLICE_RETRACT_LOG", "").strip() == "1"
+
+
+def resolve_comb_max_factor(override=None) -> float:
+    """Longest inside route, as a multiple of the straight hop. Default 3."""
+    if override is not None:
+        return max(1.0, float(override))
+    raw = os.environ.get("VERTEXSLICE_COMB_MAX_FACTOR", "").strip()
+    if not raw:
+        return COMB_MAX_FACTOR
+    return max(1.0, float(raw))
 
 
 class FlowPath(list):
@@ -340,24 +359,352 @@ def _nearest(items, inside_fn, *, lock_first: bool, allow_flip: bool, start):
     return ordered
 
 
-def retract_decision(*, length: float, kind: str, retract_mm: float, exposed_mm: float, travel_limit: float):
+def _parts(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom]
+    if geom.geom_type == "MultiPolygon":
+        return [part for part in geom.geoms if not part.is_empty]
+    return []
+
+
+def _clean_ring(coords):
+    pts = []
+    for x, y in coords:
+        point = (float(x), float(y))
+        if pts and _hypot(pts[-1], point) < 1e-6:
+            continue
+        pts.append(point)
+    if len(pts) >= 2 and _hypot(pts[0], pts[-1]) < 1e-6:
+        pts.pop()
+    return pts
+
+
+def _ring_area(pts) -> float:
+    total = 0.0
+    count = len(pts)
+    for index, point in enumerate(pts):
+        nxt = pts[(index + 1) % count]
+        total += point[0] * nxt[1] - nxt[0] * point[1]
+    return total / 2.0
+
+
+def _orient_ring(coords, *, ccw: bool):
+    pts = _clean_ring(coords)
+    if len(pts) < 3:
+        return pts
+    if (_ring_area(pts) > 0) != ccw:
+        pts.reverse()
+    return pts
+
+
+def _turn_sin(prev, point, nxt) -> float:
+    ax, ay = point[0] - prev[0], point[1] - prev[1]
+    bx, by = nxt[0] - point[0], nxt[1] - point[1]
+    la = math.hypot(ax, ay)
+    lb = math.hypot(bx, by)
+    if la < 1e-9 or lb < 1e-9:
+        return 0.0
+    return (ax * by - ay * bx) / (la * lb)
+
+
+def _segment_inside(a, b, poly) -> bool:
+    if _hypot(a, b) < 1e-9:
+        return True
+    return poly.covers(LineString([a, b]))
+
+
+def _line_of(points):
+    if len(points) < 2:
+        return None
+    return LineString(points)
+
+
+class _InsetGraph:
+    """Shortest path inside one polygon. Nodes are the concave corners."""
+
+    def __init__(self, poly):
+        # Collinear mesh vertices are not corners. 0.05 mm keeps a real notch
+        # and drops the arch down to the bends a shortest path can turn on.
+        simplified = poly.simplify(0.05, preserve_topology=True)
+        if simplified.is_empty or simplified.geom_type != "Polygon":
+            simplified = poly
+        self.poly = simplified
+        self.rings = [_orient_ring(simplified.exterior.coords, ccw=True)]
+        self.rings.extend(_orient_ring(hole.coords, ccw=False) for hole in simplified.interiors)
+        self.rings = [ring for ring in self.rings if len(ring) >= 3]
+        # One grown copy so a point that lands on the inset boundary still counts.
+        self.room = poly.buffer(1e-4)
+        self.nodes = []
+        self.locate = []
+        for ring_index, ring in enumerate(self.rings):
+            count = len(ring)
+            for index in range(count):
+                # Both the outer ring and a hole use a negative turn for a
+                # corner the free space has to go around.
+                if _turn_sin(ring[index - 1], ring[index], ring[(index + 1) % count]) < -0.02:
+                    self.nodes.append(ring[index])
+                    self.locate.append((ring_index, index))
+        self.edges = [[] for _ in self.nodes]
+        self._built = False
+
+    def _build(self):
+        if self._built:
+            return
+        self._built = True
+        by_ring = {}
+        for node_index, (ring_index, vert_index) in enumerate(self.locate):
+            by_ring.setdefault(ring_index, []).append((vert_index, node_index))
+        for ring_index, found in by_ring.items():
+            found.sort()
+            ring = self.rings[ring_index]
+            count = len(found)
+            for pos, (vert_index, node_index) in enumerate(found):
+                next_vert, next_node = found[(pos + 1) % count]
+                self._link_boundary(node_index, next_node, ring, vert_index, next_vert)
+        count = len(self.nodes)
+        for i in range(count):
+            for j in range(i + 1, count):
+                if any(other == j for other, _length, _via in self.edges[i]):
+                    continue
+                if _segment_inside(self.nodes[i], self.nodes[j], self.room):
+                    length = _hypot(self.nodes[i], self.nodes[j])
+                    self.edges[i].append((j, length, None))
+                    self.edges[j].append((i, length, None))
+
+    def _link_boundary(self, left, right, ring, start, end):
+        if _segment_inside(ring[start], ring[end], self.room):
+            length = _hypot(ring[start], ring[end])
+            self.edges[left].append((right, length, None))
+            self.edges[right].append((left, length, None))
+            return
+        length, mids = self._chain(ring, start, end)
+        # The other direction is this same arc reversed. Walking forward from
+        # the far vertex goes the long way around the ring.
+        self.edges[left].append((right, length, mids))
+        self.edges[right].append((left, length, list(reversed(mids))))
+
+    def _chain(self, ring, start, end):
+        count = len(ring)
+        mids = []
+        index = start
+        length = 0.0
+        prev = ring[start]
+        while index != end:
+            index = (index + 1) % count
+            point = ring[index]
+            length += _hypot(prev, point)
+            if index != end:
+                mids.append(point)
+            prev = point
+        return length, mids
+
+    def shortest(self, start, end):
+        start = (float(start[0]), float(start[1]))
+        end = (float(end[0]), float(end[1]))
+        if _segment_inside(start, end, self.room):
+            return [start, end]
+        self._build()
+        if not self.nodes:
+            return None
+        base = len(self.nodes)
+        nodes = self.nodes + [start, end]
+        adj = [list(row) for row in self.edges]
+        adj.append([])
+        adj.append([])
+        source, target = base, base + 1
+        for index, point in enumerate(self.nodes):
+            if _segment_inside(start, point, self.room):
+                length = _hypot(start, point)
+                adj[source].append((index, length, None))
+                adj[index].append((source, length, None))
+            if _segment_inside(end, point, self.room):
+                length = _hypot(end, point)
+                adj[target].append((index, length, None))
+                adj[index].append((target, length, None))
+        dist = [math.inf] * len(nodes)
+        prev = [None] * len(nodes)
+        dist[source] = 0.0
+        heap = [(0.0, source)]
+        while heap:
+            so_far, node = heapq.heappop(heap)
+            if so_far != dist[node]:
+                continue
+            if node == target:
+                break
+            for other, length, via in adj[node]:
+                nxt = so_far + length
+                if nxt < dist[other]:
+                    dist[other] = nxt
+                    prev[other] = (node, via)
+                    heapq.heappush(heap, (nxt, other))
+        if dist[target] == math.inf:
+            return None
+        path = [end]
+        node = target
+        while node != source:
+            came, via = prev[node]
+            if via:
+                path.extend(reversed(via))
+            path.append(nodes[came])
+            node = came
+        path.reverse()
+        kept = [path[0]]
+        for point in path[1:]:
+            if _hypot(kept[-1], point) >= 1e-6:
+                kept.append(point)
+        return kept
+
+
+class _CombIsland:
+    def __init__(self, center, inset):
+        self.center = center
+        self.inset = inset
+        self._graphs = {}
+
+    def _graph(self, component):
+        graph = self._graphs.get(id(component))
+        if graph is None:
+            graph = _InsetGraph(component)
+            self._graphs[id(component)] = graph
+        return graph
+
+    def covers_path(self, points, slack: float) -> bool:
+        line = _line_of(points)
+        if line is None or self.inset is None:
+            return False
+        return self.inset.buffer(max(slack, 0.0)).covers(line)
+
+    def covers_center(self, points, tol: float) -> bool:
+        line = _line_of(points)
+        if line is None:
+            return True
+        return self.center.buffer(tol).covers(line)
+
+    def route(self, start, end):
+        best = None
+        best_len = None
+        for component in _parts(self.inset):
+            entry = _enter(start, self.center, component)
+            leave = _enter(end, self.center, component)
+            if entry is None or leave is None:
+                continue
+            middle = self._graph(component).shortest(entry, leave)
+            if middle is None:
+                continue
+            path = [start]
+            if _hypot(start, entry) > 1e-6:
+                path.append(entry)
+            path.extend(middle[1:])
+            if _hypot(path[-1], end) > 1e-6:
+                path.append(end)
+            length = path_length(path)
+            if best_len is None or length < best_len:
+                best, best_len = path, length
+        return best
+
+
+def _enter(point, center, component):
+    """Where a wall point joins the inset, or None if that stub leaves the part."""
+    start = (float(point[0]), float(point[1]))
+    spot = Point(start)
+    if not center.buffer(0.05).covers(spot):
+        return None
+    if component.covers(spot):
+        return start
+    boundary = component.boundary
+    nearest = boundary.interpolate(boundary.project(spot))
+    landed = (float(nearest.x), float(nearest.y))
+    if _segment_inside(start, landed, center.buffer(0.05)):
+        return landed
+    anchor = component.representative_point()
+    ray = LineString([start, (float(anchor.x), float(anchor.y))])
+    hit = ray.intersection(boundary)
+    candidates = []
+    if hit.is_empty:
+        return None
+    if hit.geom_type == "Point":
+        candidates = [hit]
+    elif hit.geom_type == "MultiPoint":
+        candidates = list(hit.geoms)
+    else:
+        candidates = [geom for geom in getattr(hit, "geoms", []) if geom.geom_type == "Point"]
+    if not candidates:
+        return None
+    chosen = min(candidates, key=lambda geom: geom.distance(spot))
+    landed = (float(chosen.x), float(chosen.y))
+    if _segment_inside(start, landed, center.buffer(0.05)):
+        return landed
+    return None
+
+
+def build_comb_zones(polygons, width: float):
+    """Inset each outer-wall loop by half the bead plus 0.05 mm.
+
+    ``polygons`` are the outer centerlines, holes included. A negative buffer
+    shrinks the exterior and opens the holes, so a travel cannot cross either.
+    """
+    inset_mm = float(width) / 2.0 + COMB_INSET_EXTRA_MM
+    zones = []
+    for poly in polygons or []:
+        for part in _parts(poly):
+            inset = part.buffer(-inset_mm, join_style=2, mitre_limit=2.0)
+            zones.append(_CombIsland(part, None if inset.is_empty else inset))
+    return zones
+
+
+def _path_in_some(points, zones, slack: float) -> bool:
+    return any(zone.covers_path(points, slack) for zone in zones)
+
+
+def confine_travel(points, kind, zones, *, max_factor=COMB_MAX_FACTOR):
+    """Keep a travel inside the comb boundary, or say that it must retract.
+
+    The returned path is what should be emitted. ``inside`` is true only when
+    that path stays in the inset (a direct join from a wall point onto the
+    inset is allowed when the join itself stays inside the outer centerline).
+    """
+    pts = [(float(p[0]), float(p[1])) for p in points] if points else []
+    if kind == "same" or len(pts) < 2:
+        return pts, kind, True
+    if not zones:
+        return pts, kind, True
+    if _path_in_some(pts, zones, 0.02):
+        return pts, kind, True
+    straight = _hypot(pts[0], pts[-1])
+    best = None
+    best_len = None
+    for zone in zones:
+        route = zone.route(pts[0], pts[-1])
+        if route is None or not zone.covers_center(route, 0.05):
+            continue
+        length = path_length(route)
+        if best_len is None or length < best_len:
+            best, best_len = route, length
+    if best is None or best_len > float(max_factor) * max(straight, 1e-9):
+        return pts, kind, False
+    return best, "comb", True
+
+
+def retract_decision(*, length: float, kind: str, retract_mm: float, inside: bool, travel_limit: float):
     """Whether this travel retracts, and the reason name.
 
     Distance and speed are not decided here. The caller still emits 1.5 mm at
-    30 mm/s when this returns true. A path that stays inside the printed region
-    does not retract, however long it is. A path that leaves the region does,
-    once it is longer than the 2 mm minimum.
+    30 mm/s when this returns true. A path that stays inside the comb boundary
+    does not retract. A path that leaves it retracts even when it is shorter
+    than the 2 mm minimum. There is no short-travel exemption for an outside move.
     """
     if retract_mm <= 0:
         return False, "retract_disabled"
     if kind == "same" or length <= 1e-4:
         return False, "connected"
-    if length <= travel_limit:
-        if exposed_mm <= 0.20:
+    if inside:
+        if length <= travel_limit:
             return False, "short_inside"
-        return False, "short_travel"
-    if exposed_mm <= 0.20:
         return False, "combing_inside"
+    if length <= travel_limit:
+        return True, "short_outside"
     if kind == "island":
         return True, "island_gap"
     if kind == "unrouted":

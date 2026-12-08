@@ -43,11 +43,14 @@ from meshio import read_stl
 from toolpath_opt import (
     FlowPath,
     baseline_retract_reason,
-    marlin_motion_report,
+    build_comb_zones,
+    confine_travel,
     drop_quantized_duplicates,
+    marlin_motion_report,
     order_disconnected,
     path_length,
     quant_same_xy,
+    resolve_comb_max_factor,
     resolve_flag,
     resolve_wall_simplify_mm,
     retract_decision,
@@ -2130,8 +2133,19 @@ def _emit_paths(section, plan, infill_mm_s: float | None = None, *, retract_opti
         outer = max(_rings(outer), key=lambda g: g.area)
     cache = _plan_cache(plan)
     # Reorder only when the retract flag is on. The first wall stays the seam.
+    # A hop is "inside" when its straight line stays in the outer-wall loop.
     if retract_optimize:
-        items = order_disconnected(items, lambda start, end: _straight_inside(cache, start, end))
+        grown = [poly.buffer(0.05) for poly in _comb_source_polygons(plan)]
+
+        def _hop_inside(start, end, grown=grown):
+            if math.hypot(float(end[0]) - float(start[0]), float(end[1]) - float(start[1])) < 1e-4:
+                return True
+            if not grown:
+                return _straight_inside(cache, start, end)
+            line = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+            return any(region.covers(line) for region in grown)
+
+        items = order_disconnected(items, _hop_inside)
     moves = []
     cursor = None
     for feature, pts, width, speed in items:
@@ -2143,20 +2157,30 @@ def _emit_paths(section, plan, infill_mm_s: float | None = None, *, retract_opti
     return moves
 
 
-def _exposed_mm(pts, zone) -> float:
-    """Length of a travel that is outside the printed region, holes included.
+def _comb_source_polygons(plan):
+    """Outer-wall centerlines as emitted, holes kept, belt edge pinned.
 
-    A 0.05 mm buffer absorbs a vertex that sits on the outline. Anything past
-    that is open air, where a retract still matters.
+    The planner polygon still has the belt row at half a bead width. The
+    G-code drops that row to Y 0.090. The comb boundary has to use the same
+    row, or a travel along the belt is measured against the wrong edge.
     """
-    if not pts or len(pts) < 2:
-        return 0.0
-    if zone is None or zone.is_empty:
-        return _length(pts)
-    leaked = LineString(pts).difference(zone.buffer(0.05))
-    if leaked.is_empty:
-        return 0.0
-    return float(leaked.length)
+    touching = _on_belt(plan.get("material"))
+    polygons = []
+    for poly in plan.get("outers") or []:
+        if poly is None or poly.is_empty or poly.geom_type != "Polygon":
+            continue
+        pinned = _pin_belt_edge(list(poly.exterior.coords), touching)
+        holes = [list(ring.coords) for ring in poly.interiors]
+        geom = Polygon(pinned, holes)
+        if not geom.is_valid:
+            geom = geom.buffer(0)
+        if geom.is_empty:
+            continue
+        if geom.geom_type == "Polygon":
+            polygons.append(geom)
+        elif geom.geom_type == "MultiPolygon":
+            polygons.extend(part for part in geom.geoms if not part.is_empty)
+    return polygons
 
 
 class _Out:
@@ -2173,7 +2197,8 @@ class _Out:
         # below then keep the historical tests, so the file bytes do not change.
         self.retract_optimize = False
         self.motion_optimize = False
-        self.zone = None
+        self.comb_zones = None
+        self.comb_max_factor = 3.0
         self.retract_log = None
         self.motion_dropped = 0
 
@@ -2194,18 +2219,27 @@ class _Out:
 
     def travel(self, pts, kind):
         add = self.lines.append
-        length = _length(pts)
         if self.retract_optimize:
-            exposed = _exposed_mm(pts, self.zone)
+            # The path _connect already chose can still leave the outer wall.
+            # Test that polyline, and replace it when a shorter-enough route
+            # stays inside the comb boundary.
+            pts, kind, inside = confine_travel(
+                pts,
+                kind,
+                self.comb_zones,
+                max_factor=self.comb_max_factor,
+            )
+            length = _length(pts)
             do_retract, reason = retract_decision(
                 length=length,
                 kind=kind,
                 retract_mm=self.retract_mm,
-                exposed_mm=exposed,
+                inside=inside,
                 travel_limit=TRAVEL_LIMIT_MM,
             )
             self._note_retract(length, kind, do_retract, reason)
         else:
+            length = _length(pts)
             do_retract = self.retract_mm > 0 and length > TRAVEL_LIMIT_MM and kind != "same"
             if self.retract_log is not None:
                 _logged, reason = baseline_retract_reason(
@@ -3029,6 +3063,7 @@ def build_gcode(
         out.cap_sparse = profile.cap_sparse
     out.retract_optimize = retract_on
     out.motion_optimize = motion_on
+    out.comb_max_factor = resolve_comb_max_factor()
     if retract_on or retract_log_enabled():
         out.retract_log = []
     region_percents = sorted({int(region["percent"]) for region in (regions or [])})
@@ -3073,7 +3108,7 @@ def build_gcode(
         if profile is not None and index != first_printed_index:
             belt_mm_s = profile.belt_mm_s
         if out.retract_optimize:
-            out.zone = plan.get("material")
+            out.comb_zones = build_comb_zones(_comb_source_polygons(plan), plan["wall_w"])
         for kind, pts, width, speed, tag in moves:
             if kind == "travel":
                 out.travel(pts, tag)
