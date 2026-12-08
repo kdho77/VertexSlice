@@ -41,6 +41,20 @@ from constants import (
 from extrusion import bead_area, extrusion_length
 from gyroid import gyroid_chains
 from meshio import read_stl
+from toolpath_opt import (
+    FlowPath,
+    baseline_retract_reason,
+    marlin_motion_report,
+    drop_quantized_duplicates,
+    order_disconnected,
+    path_length,
+    quant_same_xy,
+    resolve_flag,
+    resolve_wall_simplify_mm,
+    retract_decision,
+    retract_log_enabled,
+    simplify_wall_path,
+)
 
 ENGINE = Path(__file__).resolve().parent
 REPO = ENGINE.parents[2]
@@ -2073,7 +2087,16 @@ def _is_belt_bead(pts) -> bool:
     return max(point[1] for point in pts) <= BELT_Y + 0.02 and min(point[1] for point in pts) >= BELT_Y - 0.02
 
 
-def _emit_paths(section, plan, infill_mm_s: float | None = None):
+def _straight_inside(cache, start, end) -> bool:
+    """The chord used by the reorder step. Same test as an interior travel."""
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-4:
+        return True
+    line = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+    walls = None if cache is None else cache.get("walls")
+    return _inside(line, cache) and not _blocked_by_wall(line, walls)
+
+
+def _emit_paths(section, plan, infill_mm_s: float | None = None, *, retract_optimize: bool = False):
     """One sequence: walls as closed loops, then infill, travels between them."""
     items = []
     for feature, pts, width, speed in plan["walls"]:
@@ -2092,6 +2115,9 @@ def _emit_paths(section, plan, infill_mm_s: float | None = None):
     if outer.geom_type != "Polygon":
         outer = max(_rings(outer), key=lambda g: g.area)
     cache = _plan_cache(plan)
+    # Reorder only when the retract flag is on. The first wall stays the seam.
+    if retract_optimize:
+        items = order_disconnected(items, lambda start, end: _straight_inside(cache, start, end))
     moves = []
     cursor = None
     for feature, pts, width, speed in items:
@@ -2101,6 +2127,22 @@ def _emit_paths(section, plan, infill_mm_s: float | None = None):
         moves.append((feature, pts, width, speed, "extrude"))
         cursor = pts[-1]
     return moves
+
+
+def _exposed_mm(pts, zone) -> float:
+    """Length of a travel that is outside the printed region, holes included.
+
+    A 0.05 mm buffer absorbs a vertex that sits on the outline. Anything past
+    that is open air, where a retract still matters.
+    """
+    if not pts or len(pts) < 2:
+        return 0.0
+    if zone is None or zone.is_empty:
+        return _length(pts)
+    leaked = LineString(pts).difference(zone.buffer(0.05))
+    if leaked.is_empty:
+        return 0.0
+    return float(leaked.length)
 
 
 class _Out:
@@ -2113,17 +2155,67 @@ class _Out:
         self.retract_mm = RETRACT_MM
         self.filament_flow = 1.0
         self.cap_sparse = True
+        # Off unless build_gcode turns a flag on. The travel/extrude branches
+        # below then keep the historical tests, so the file bytes do not change.
+        self.retract_optimize = False
+        self.motion_optimize = False
+        self.zone = None
+        self.retract_log = None
+        self.motion_dropped = 0
 
     def add(self, text):
         self.lines.append(text)
 
+    def _note_retract(self, length, kind, do_retract, reason):
+        if self.retract_log is None:
+            return
+        self.retract_log.append(
+            {
+                "reason": reason,
+                "kind": kind,
+                "length_mm": round(float(length), 3),
+                "retract": bool(do_retract),
+            }
+        )
+
     def travel(self, pts, kind):
         length = _length(pts)
-        do_retract = self.retract_mm > 0 and length > TRAVEL_LIMIT_MM and kind != "same"
+        if self.retract_optimize:
+            exposed = _exposed_mm(pts, self.zone)
+            do_retract, reason = retract_decision(
+                length=length,
+                kind=kind,
+                retract_mm=self.retract_mm,
+                exposed_mm=exposed,
+                travel_limit=TRAVEL_LIMIT_MM,
+            )
+            self._note_retract(length, kind, do_retract, reason)
+        else:
+            do_retract = self.retract_mm > 0 and length > TRAVEL_LIMIT_MM and kind != "same"
+            if self.retract_log is not None:
+                _logged, reason = baseline_retract_reason(
+                    length=length,
+                    kind=kind,
+                    retract_mm=self.retract_mm,
+                    travel_limit=TRAVEL_LIMIT_MM,
+                )
+                self._note_retract(length, kind, do_retract, reason)
         if do_retract:
             self.add(f"G1 E-{self.retract_mm:.1f} F{RETRACT_F}")
-        for x, y in pts:
-            if self.x is not None and abs(x - self.x) < 5e-4 and abs(y - self.y) < 5e-4:
+        seq = pts
+        if self.motion_optimize and pts:
+            # Drop vertices that emit the same millimetre. A new chord across a
+            # notch would be a different path, and the travel check would fail it.
+            origin = None if self.x is None else (self.x, self.y)
+            before = len(seq)
+            seq = drop_quantized_duplicates(seq, origin)
+            self.motion_dropped += before - len(seq)
+        for x, y in seq:
+            if self.motion_optimize:
+                if self.x is not None and quant_same_xy(x, y, self.x, self.y):
+                    self.motion_dropped += 1
+                    continue
+            elif self.x is not None and abs(x - self.x) < 5e-4 and abs(y - self.y) < 5e-4:
                 continue
             self.add(f"G1 X{x:.3f} Y{y:.3f} F{feed(PROD_TRAVEL)}")
             self.x, self.y = x, y
@@ -2137,7 +2229,8 @@ class _Out:
         self.add(f";WIDTH:{width:.5f}")
         # The nominal width stays 1.00 mm. ``flow`` scales filament length.
         # A sparse segment whose multiplier would exceed 35 mm^3/s is slowed.
-        # Walls, solids, and travels do not read ``flow``.
+        # A simplified wall sets ``flow`` so the shorter path keeps the same volume.
+        # Solids and travels leave it unset.
         flow = getattr(pts, "flow", None)
         for index, (x, y) in enumerate(pts):
             if self.x is None:
@@ -2145,7 +2238,13 @@ class _Out:
                 self.x, self.y = x, y
                 continue
             dist = math.hypot(x - self.x, y - self.y)
-            if dist < 5e-4:
+            if self.motion_optimize and quant_same_xy(x, y, self.x, self.y):
+                self.motion_dropped += 1
+                continue
+            if not self.motion_optimize and dist < 5e-4:
+                continue
+            if self.motion_optimize and dist < 5e-4:
+                self.motion_dropped += 1
                 continue
             e = extrusion_length(width, dist)
             if self.filament_flow != 1.0:
@@ -2322,6 +2421,9 @@ def _production_start(
             "",
             "; EXECUTABLE_BLOCK_START",
             time_line,
+            # M201 is the Marlin axis ceiling. M204 P/R/T is print, retract, and
+            # travel acceleration. XY is then min(M204, M201) = 5000. The motion
+            # flag does not rewrite these; see toolpath_opt.marlin_motion_report.
             "M201 X5000 Y5000 Z100 E5000",
             "M203 X500 Y500 Z20 E60",
             "M204 P10000 R1000 T10000",
@@ -2720,6 +2822,56 @@ def _modifier_layers(sections, regions, x_offset: float):
     return by_c
 
 
+def _apply_wall_simplify(moves, tol_mm: float, filament_flow: float):
+    """Replace wall polylines with a deviation-limited path. Endpoints stay.
+
+    Runs after feeds are chosen, so a shorter centerline does not trip the
+    minimum-layer slowdown and does not change a print speed. Infill is left
+    on the gyroid the planner built. The scale on each wall puts the same
+    filament volume back onto the shorter path.
+    """
+    stats = {
+        "walls": 0,
+        "points_before": 0,
+        "points_after": 0,
+        "max_deviation_mm": 0.0,
+        "max_volume_deviation_pct": 0.0,
+    }
+    if tol_mm <= 0:
+        return moves, stats
+    simplified_moves = []
+    for kind, pts, width, speed, tag in moves:
+        if kind not in ("outer", "inner") or not pts or len(pts) < 3 or not width:
+            simplified_moves.append((kind, pts, width, speed, tag))
+            continue
+        simplified, scale, deviation = simplify_wall_path(
+            pts, tol_mm, width=float(width), filament_flow=filament_flow
+        )
+        old_len = path_length(pts)
+        new_len = path_length(simplified)
+        if old_len > 1e-9:
+            volume_pct = abs(scale * new_len - old_len) / old_len * 100.0
+            stats["max_volume_deviation_pct"] = max(stats["max_volume_deviation_pct"], volume_pct)
+        stats["walls"] += 1
+        stats["points_before"] += len(pts)
+        stats["points_after"] += len(simplified)
+        stats["max_deviation_mm"] = max(stats["max_deviation_mm"], float(deviation))
+        if abs(scale - 1.0) > 1e-9 and len(simplified) >= 2:
+            simplified = FlowPath(simplified, [scale] * (len(simplified) - 1))
+        simplified_moves.append((kind, simplified, width, speed, tag))
+    return simplified_moves, stats
+
+
+def _retract_summary(entries) -> dict:
+    counts = {}
+    emitted = 0
+    for entry in entries or []:
+        counts[entry["reason"]] = counts.get(entry["reason"], 0) + 1
+        if entry["retract"]:
+            emitted += 1
+    return {"emitted": emitted, "travels": len(entries or []), "by_reason": counts}
+
+
 def build_gcode(
     triangles: np.ndarray,
     *,
@@ -2727,6 +2879,9 @@ def build_gcode(
     density_percent: int = 26,
     regions: list | None = None,
     material: str = "apex_core",
+    wall_simplify_mm=None,
+    retract_optimize=None,
+    motion_optimize=None,
 ) -> tuple[str, dict]:
     profile = None
     if material == "apex_light":
@@ -2780,12 +2935,23 @@ def build_gcode(
     use_fixed = fixed_gyroid_enabled() if profile is None else profile.fixed_gyroid
     match_spacing = profile is None or profile.match_spacing_slowdown
     infill_mm_s = None if profile is None else profile.infill_mm_s
+    wall_tol = resolve_wall_simplify_mm(wall_simplify_mm)
+    retract_on = resolve_flag(retract_optimize, "VERTEXSLICE_RETRACT_OPTIMIZE")
+    motion_on = resolve_flag(motion_optimize, "VERTEXSLICE_MOTION_OPTIMIZE")
+    filament_flow = 1.0 if profile is None else float(profile.filament_flow)
+    wall_stats = {
+        "walls": 0,
+        "points_before": 0,
+        "points_after": 0,
+        "max_deviation_mm": 0.0,
+        "max_volume_deviation_pct": 0.0,
+    }
     for section, plan, mods in zip(sections, plans, modifiers):
         # The first emitted ApexLight layer starts on the belt point of its
         # own outer wall. The seam moves there. The wall is not extended.
         if profile is not None and not first_printed:
             _seat_first_wall_on_belt(plan)
-        moves = _emit_paths(section, plan, infill_mm_s)
+        moves = _emit_paths(section, plan, infill_mm_s, retract_optimize=retract_on)
         has_gyroid = any(kind == "gyroid" for kind, _pts, _w, _s, _tag in moves)
         if (
             use_fixed
@@ -2830,6 +2996,13 @@ def build_gcode(
             outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else plan["material"]
             path, kind = _connect(end, seam, cache, outer)
             moves.append(("travel", path, None, PROD_TRAVEL, kind))
+        if wall_tol > 0:
+            moves, layer_stats = _apply_wall_simplify(moves, wall_tol, filament_flow)
+            for key in wall_stats:
+                if key.startswith("max_"):
+                    wall_stats[key] = max(wall_stats[key], layer_stats[key])
+                else:
+                    wall_stats[key] += layer_stats[key]
         moves_by_layer.append(moves)
         prev = _end_point(moves) or prev
     out = _Out()
@@ -2837,6 +3010,10 @@ def build_gcode(
         out.retract_mm = profile.retract_mm
         out.filament_flow = profile.filament_flow
         out.cap_sparse = profile.cap_sparse
+    out.retract_optimize = retract_on
+    out.motion_optimize = motion_on
+    if retract_on or retract_log_enabled():
+        out.retract_log = []
     region_percents = sorted({int(region["percent"]) for region in (regions or [])})
     minutes = _print_minutes(moves_by_layer, sections) if profile is not None else None
     for line in _production_start(int(density_percent), region_percents, profile, minutes):
@@ -2868,11 +3045,18 @@ def build_gcode(
                     out.add(f"G1 X{seam[0]:.3f} Y{seam[1]:.3f} F{feed(PROD_TRAVEL)}")
                     out.x, out.y = seam
         # Bare belt advance at the current nozzle X Y. The seam move is a later travel.
-        out.add(f"G1 Z{section['c']:.3f} F{feed(PROD_TRAVEL)}")
-        out.z = section["c"]
+        # The motion flag drops a Z word only when it would not move the belt.
+        z_text = f"G1 Z{section['c']:.3f} F{feed(PROD_TRAVEL)}"
+        if out.motion_optimize and out.z is not None and f"{section['c']:.3f}" == f"{out.z:.3f}":
+            out.motion_dropped += 1
+        else:
+            out.add(z_text)
+            out.z = section["c"]
         belt_mm_s = None
         if profile is not None and index != first_printed_index:
             belt_mm_s = profile.belt_mm_s
+        if out.retract_optimize:
+            out.zone = plan.get("material")
         for kind, pts, width, speed, tag in moves:
             if kind == "travel":
                 out.travel(pts, tag)
@@ -2902,6 +3086,16 @@ def build_gcode(
     report["layers_with_holes"] = sum(
         1 for section in sections if any(len(poly.interiors) for poly in section["polys"])
     )
+    if wall_tol > 0 or retract_on or motion_on or out.retract_log is not None:
+        report["toolpath_opt"] = {
+            "wall_simplify_mm": wall_tol,
+            "retract_optimize": retract_on,
+            "motion_optimize": motion_on,
+            "wall": wall_stats,
+            "retractions": _retract_summary(out.retract_log),
+            "motion_dropped": out.motion_dropped,
+            "marlin": marlin_motion_report() if motion_on else None,
+        }
     return text, report
 
 
@@ -2912,6 +3106,9 @@ def slice_stl(
     density_percent: int = 26,
     regions: list | None = None,
     material: str = "apex_core",
+    wall_simplify_mm=None,
+    retract_optimize=None,
+    motion_optimize=None,
 ) -> tuple[str, dict]:
     try:
         triangles = read_stl(Path(path))
@@ -2923,4 +3120,7 @@ def slice_stl(
         density_percent=density_percent,
         regions=regions,
         material=material,
+        wall_simplify_mm=wall_simplify_mm,
+        retract_optimize=retract_optimize,
+        motion_optimize=motion_optimize,
     )
