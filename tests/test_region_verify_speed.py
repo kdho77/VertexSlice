@@ -136,8 +136,23 @@ class RegionSpeedIdentityTest(unittest.TestCase):
             self.assertEqual(grouped.get(height, []), _segments_on(segments, height))
 
     def test_matrix_matches_the_pre_speedup_bytes_and_verdicts(self):
+        old_core = os.environ.get("VS_APEX_CORE_NATIVE")
+        old_light = os.environ.get("VERTEXSLICE_APEXLIGHT_NATIVE")
         os.environ["VS_APEX_CORE_NATIVE"] = "1"
         os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = "1"
+        try:
+            self._matrix_matches_the_pre_speedup_bytes_and_verdicts()
+        finally:
+            if old_core is None:
+                os.environ.pop("VS_APEX_CORE_NATIVE", None)
+            else:
+                os.environ["VS_APEX_CORE_NATIVE"] = old_core
+            if old_light is None:
+                os.environ.pop("VERTEXSLICE_APEXLIGHT_NATIVE", None)
+            else:
+                os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = old_light
+
+    def _matrix_matches_the_pre_speedup_bytes_and_verdicts(self):
         base = _curved_forefoot_tris()
         xs = [point[0] for tri in base for point in tri]
         ys = [point[1] for tri in base for point in tri]
