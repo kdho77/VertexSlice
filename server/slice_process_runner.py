@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib
 import os
+import time
+from pathlib import Path
 
 from server.jobs import PreparedSlice
 
@@ -73,7 +75,30 @@ def reraise_slice_process_error(exc: SliceProcessError) -> None:
     raise cls(*exc.exc_args) from None
 
 
+def _isolation_probe(blob: dict) -> tuple[str, dict[str, str]]:
+    """Test hook. VERTEXSLICE_ISOLATION_PROBE=1 makes the child wait, then return fixed bytes.
+
+    The parent records the pid, kills one child, and checks the other child's
+    bytes. Production does not set the variable. No model is read.
+    """
+    pid_dir = os.environ.get("VERTEXSLICE_ISOLATION_PID_DIR", "")
+    name = str(blob.get("filename") or "slice")
+    if pid_dir:
+        Path(pid_dir, f"{name}.pid").write_text(str(os.getpid()), encoding="ascii")
+    release = os.environ.get("VERTEXSLICE_ISOLATION_RELEASE", "")
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        if release and os.path.exists(release):
+            break
+        time.sleep(0.05)
+    else:
+        raise RuntimeError("isolation probe was not released")
+    return f"; probe {name}\n", {"X-Slice-Seconds": "0.010"}
+
+
 def run_prepared_blob(blob: dict) -> tuple[str, dict[str, str]]:
+    if os.environ.get("VERTEXSLICE_ISOLATION_PROBE") == "1":
+        return _isolation_probe(blob)
     from server.app import run_prepared_slice
     from server.profile_registry import get_profile
 
