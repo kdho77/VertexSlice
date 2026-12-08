@@ -507,15 +507,14 @@ def _clipped_length(segments: list[dict], poly) -> float:
     return length
 
 
-def _clipped_deposit(segments: list[dict], poly, *, min_area: float = _MIN_REGION_AREA) -> tuple[float, float]:
-    """Machine path length and filament length (E) clipped to ``poly``.
+def _layer_lines(segments):
+    """One linestring array for every later clip of this layer.
 
-    E is the deposited volume divided by the 1.75 mm filament area, so a
-    ratio of E per area is a ratio of volume per area. A segment that crosses
-    the polygon contributes the fraction of its E that lies inside.
+    The coordinates, span, and E match the arrays ``_clipped_deposit`` used
+    to build on every polygon of the same segments.
     """
-    if not segments or poly is None or poly.is_empty or poly.area < min_area:
-        return 0.0, 0.0
+    if not segments:
+        return None
     coords = np.empty((len(segments), 2, 2), dtype=np.float64)
     spans = np.empty(len(segments), dtype=np.float64)
     extrusions = np.empty(len(segments), dtype=np.float64)
@@ -536,13 +535,65 @@ def _clipped_deposit(segments: list[dict], poly, *, min_area: float = _MIN_REGIO
         extrusions[count] = float(seg["e"])
         count += 1
     if count == 0:
+        return None
+    return shapely.linestrings(coords[:count]), spans[:count], extrusions[:count]
+
+
+def _clipped_deposit(segments, poly, *, min_area: float = _MIN_REGION_AREA, lines=None) -> tuple[float, float]:
+    """Machine path length and filament length (E) clipped to ``poly``.
+
+    E is the deposited volume divided by the 1.75 mm filament area, so a
+    ratio of E per area is a ratio of volume per area. A segment that crosses
+    the polygon contributes the fraction of its E that lies inside.
+    ``lines`` is the ``_layer_lines`` value for these segments.
+    """
+    if poly is None or poly.is_empty or poly.area < min_area:
         return 0.0, 0.0
-    clipped = shapely.intersection(shapely.linestrings(coords[:count]), poly)
+    prepared = lines if lines is not None else _layer_lines(segments)
+    if prepared is None:
+        return 0.0, 0.0
+    geom, spans, extrusions = prepared
+    count = int(spans.shape[0])
+    clipped = shapely.intersection(geom, poly)
     clipped_len = np.asarray(shapely.length(clipped), dtype=np.float64)
     frac = np.zeros(count, dtype=np.float64)
-    np.divide(clipped_len, spans[:count], out=frac, where=spans[:count] > 1e-12)
+    np.divide(clipped_len, spans, out=frac, where=spans > 1e-12)
     np.clip(frac, 0.0, 1.0, out=frac)
-    return float(clipped_len.sum()), float(np.dot(extrusions[:count], frac))
+    return float(clipped_len.sum()), float(np.dot(extrusions, frac))
+
+
+def _baseline_pack(outside_geom, lines, bond) -> dict:
+    """Deposits on the sparse interior outside every modifier.
+
+    That polygon does not depend on which modifier is being scored, so each
+    layer builds it once and every region adds the same numbers.
+    """
+    out_len, out_vol = _clipped_deposit(None, outside_geom, lines=lines)
+    if not bond.is_empty:
+        out_core = _polygonal(outside_geom.difference(bond))
+        out_band = _polygonal(outside_geom.intersection(bond))
+    else:
+        out_core = outside_geom
+        out_band = Polygon()
+    core_area = float(out_core.area)
+    if core_area >= _MIN_REGION_AREA:
+        core_len, core_vol = _clipped_deposit(None, out_core, lines=lines)
+    else:
+        core_len = core_vol = 0.0
+    if out_band.area >= 0.05:
+        band_len, band_vol = _clipped_deposit(None, out_band, lines=lines, min_area=0.05)
+    else:
+        band_len = band_vol = 0.0
+    return {
+        "area": float(outside_geom.area),
+        "len": out_len,
+        "vol": out_vol,
+        "core_area": core_area,
+        "core_len": core_len,
+        "core_vol": core_vol,
+        "band_len": band_len,
+        "band_vol": band_vol,
+    }
 
 
 def _wall_bond(sparse):
@@ -636,6 +687,34 @@ def _measure_region(
             )
         return mod_cache[key]
 
+    prepared_layers = []
+    for height in heights:
+        if height in shells:
+            continue
+        sparse = part_at(height)
+        if sparse.is_empty:
+            continue
+        mod_sections = [mod_at(other, height) for other in range(len(regions))]
+        outside_geom = sparse
+        for section in mod_sections:
+            if section is None or section.is_empty:
+                continue
+            outside_geom = _polygonal(outside_geom.difference(section))
+        layer_segments = by_height.get(height, [])
+        prepared_layers.append(
+            (
+                height,
+                sparse,
+                mod_sections,
+                outside_geom,
+                layer_segments,
+                _layer_lines(layer_segments),
+                bond_at(height),
+            )
+        )
+    # Outside every modifier is the same polygon on a layer. Score it once.
+    baseline_cache: dict[float, dict] = {}
+
     measured = []
     for index, region in enumerate(regions):
         area_in = 0.0
@@ -658,20 +737,8 @@ def _measure_region(
         full_cover = 0
         z_vals: list[float] = []
         segment_count = 0
-        for height in heights:
-            if height in shells:
-                continue
-            sparse = part_at(height)
-            if sparse.is_empty:
-                continue
-            mod_sections = [mod_at(other, height) for other in range(len(regions))]
+        for height, sparse, mod_sections, outside_geom, layer_segments, lines, bond in prepared_layers:
             inside = _polygonal(sparse.intersection(mod_sections[index]))
-            outside_geom = sparse
-            for section in mod_sections:
-                if section is None or section.is_empty:
-                    continue
-                outside_geom = _polygonal(outside_geom.difference(section))
-            layer_segments = by_height.get(height, [])
             inside_ok = inside.area >= _MIN_REGION_AREA
             outside_ok = outside_geom.area >= _MIN_REGION_AREA
             if inside_ok and not outside_ok:
@@ -687,14 +754,16 @@ def _measure_region(
                 continue
             layers += 1
             area_in += float(inside.area)
-            clipped, deposited = _clipped_deposit(layer_segments, inside)
+            clipped, deposited = _clipped_deposit(layer_segments, inside, lines=lines)
             len_in += clipped
             vol_in += deposited
-            area_out += float(outside_geom.area)
-            out_len, out_vol = _clipped_deposit(layer_segments, outside_geom)
-            len_out += out_len
-            vol_out += out_vol
-            bond = bond_at(height)
+            base = baseline_cache.get(height)
+            if base is None:
+                base = _baseline_pack(outside_geom, lines, bond)
+                baseline_cache[height] = base
+            area_out += base["area"]
+            len_out += base["len"]
+            vol_out += base["vol"]
             if not bond.is_empty:
                 core = _polygonal(inside.difference(bond))
                 band = _polygonal(inside.intersection(bond))
@@ -703,28 +772,19 @@ def _measure_region(
                 band = Polygon()
             if core.area >= _MIN_REGION_AREA:
                 area_core += float(core.area)
-                core_len, core_vol = _clipped_deposit(layer_segments, core)
+                core_len, core_vol = _clipped_deposit(layer_segments, core, lines=lines)
                 len_core += core_len
                 vol_core += core_vol
             if band.area >= 0.05:
-                band_len, band_vol = _clipped_deposit(layer_segments, band, min_area=0.05)
+                band_len, band_vol = _clipped_deposit(layer_segments, band, lines=lines, min_area=0.05)
                 len_bond += band_len
                 vol_bond += band_vol
-            if not bond.is_empty:
-                out_core = _polygonal(outside_geom.difference(bond))
-                out_band = _polygonal(outside_geom.intersection(bond))
-            else:
-                out_core = outside_geom
-                out_band = Polygon()
-            if out_core.area >= _MIN_REGION_AREA:
-                area_out_core += float(out_core.area)
-                out_core_len, out_core_vol = _clipped_deposit(layer_segments, out_core)
-                len_out_core += out_core_len
-                vol_out_core += out_core_vol
-            if out_band.area >= 0.05:
-                out_band_len, out_band_vol = _clipped_deposit(layer_segments, out_band, min_area=0.05)
-                len_out_bond += out_band_len
-                vol_out_bond += out_band_vol
+            if base["core_area"] >= _MIN_REGION_AREA:
+                area_out_core += base["core_area"]
+                len_out_core += base["core_len"]
+                vol_out_core += base["core_vol"]
+            len_out_bond += base["band_len"]
+            vol_out_bond += base["band_vol"]
             if clipped > 0:
                 minx, miny, maxx, maxy = inside.bounds
                 segment_count += sum(
