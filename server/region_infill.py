@@ -981,6 +981,34 @@ def format_region_failure(report: dict) -> str:
     return " ".join(lines)
 
 
+def attach_region_placement(stats: dict, prep_meta: dict) -> None:
+    """Remember a belt placement so verification can skip a second prepare.
+
+    The measurement still reads the placed solid and the modifier meshes.
+    It does not read the slicer's density estimate. Callers that omit this
+    leave verification to prepare the 3MF itself.
+    """
+    stl = prep_meta.get("placed_main_stl")
+    if not stl or prep_meta.get("placed_modifiers") is None or not prep_meta.get("placed_main_bounds"):
+        return
+    stats["_region_placement"] = {
+        "placed_main_stl": stl,
+        "placed_main_bounds": prep_meta.get("placed_main_bounds"),
+        "placed_modifiers": prep_meta.get("placed_modifiers"),
+    }
+
+
+def _load_placement(meta: dict):
+    """Copy placed triangles out of a prepare result."""
+    part_tris = np.array(load_stl_triangles(meta["placed_main_stl"]), dtype=np.float64, copy=True)
+    regions = []
+    for mod in meta.get("placed_modifiers") or []:
+        copied = dict(mod)
+        copied["triangles"] = [tuple(tuple(float(v) for v in point) for point in tri) for tri in mod.get("triangles") or []]
+        regions.append(copied)
+    return part_tris, regions, meta["placed_main_bounds"]
+
+
 def verify_sliced_regions(
     model_path: Path,
     gcode: str,
@@ -991,27 +1019,38 @@ def verify_sliced_regions(
     belt_insole_place: bool = True,
     y_offset_fallback: float | None = None,
     engine: str | None = None,
+    placement: dict | None = None,
 ) -> dict:
-    """Place the 3MF the same way the slice did, then measure each modifier."""
+    """Place the 3MF the same way the slice did, then measure each modifier.
+
+    ``placement`` is the meta from the prepare that already fed the slicer.
+    When it is missing, this prepares again. Either way the G-code is scored
+    against the placed meshes, not against the toolpath's own report.
+    """
     from server.threemf_modifiers import prepare_belt_3mf
 
-    direction = "toe_first" if material == "apex_core" else print_direction
-    with tempfile.TemporaryDirectory(prefix="region_infill_") as tmp:
-        _dest, meta = prepare_belt_3mf(
-            Path(model_path),
-            dest_dir=Path(tmp),
-            print_direction=direction,
-            place=belt_insole_place,
-        )
-        # Read the placed solid before this directory is removed. Modifier
-        # triangles are already in memory on the meta dict; copy them so the
-        # verdict does not keep a path into the temp dir.
-        part_tris = np.array(load_stl_triangles(meta["placed_main_stl"]), dtype=np.float64, copy=True)
-        regions = []
-        for mod in meta.get("placed_modifiers") or []:
-            copied = dict(mod)
-            copied["triangles"] = [tuple(tuple(float(v) for v in p) for p in tri) for tri in mod.get("triangles") or []]
-            regions.append(copied)
+    ready = (
+        placement is not None
+        and placement.get("placed_main_stl")
+        and Path(placement["placed_main_stl"]).is_file()
+        and placement.get("placed_modifiers") is not None
+        and placement.get("placed_main_bounds")
+    )
+    if ready:
+        part_tris, regions, part_bounds = _load_placement(placement)
+    else:
+        direction = "toe_first" if material == "apex_core" else print_direction
+        with tempfile.TemporaryDirectory(prefix="region_infill_") as tmp:
+            _dest, meta = prepare_belt_3mf(
+                Path(model_path),
+                dest_dir=Path(tmp),
+                print_direction=direction,
+                place=belt_insole_place,
+            )
+            # Read the placed solid before this directory is removed. Modifier
+            # triangles are already in memory on the meta dict; copy them so the
+            # verdict does not keep a path into the temp dir.
+            part_tris, regions, part_bounds = _load_placement(meta)
     if not regions:
         return {
             "prepared": 0,
@@ -1023,7 +1062,7 @@ def verify_sliced_regions(
     return analyze_regions(
         gcode,
         regions=regions,
-        part_bounds=meta["placed_main_bounds"],
+        part_bounds=part_bounds,
         global_density_pct=global_density_pct,
         y_off=resolve_y_offset(material, y_offset_fallback, engine, gcode),
         part_tris=part_tris,
