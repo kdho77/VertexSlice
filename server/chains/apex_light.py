@@ -201,6 +201,15 @@ def run_apex_light(
     density = (process_overrides or {}).get("sparse_infill_density")
     if density is not None and str(density).strip() != "":
         env["VS_SPARSE_INFILL_DENSITY"] = str(density)
+    else:
+        env.pop("VS_SPARSE_INFILL_DENSITY", None)
+    # h_curaE writes density after VS_EXTRA_PO. Line width has to ride with it
+    # or the medium thick-gyroid width never reaches the slicer.
+    width = (process_overrides or {}).get("sparse_infill_line_width")
+    if width is not None and str(width).strip() != "":
+        env["VS_SPARSE_INFILL_LINE_WIDTH"] = str(width)
+    else:
+        env.pop("VS_SPARSE_INFILL_LINE_WIDTH", None)
     t0 = time.perf_counter()
     try:
         proc = subprocess.run(
