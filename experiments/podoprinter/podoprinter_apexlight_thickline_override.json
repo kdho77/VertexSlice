@@ -1,0 +1,10 @@
+{
+  "name": "podoprinter-apexlight-thickline-test",
+  "base": "PodoPrinter ApexLight v2match",
+  "base_material": "apex_light",
+  "note": "Test-only. Do not load this as a production profile. Same PodoPrinter ApexLight v2match slice (walls 1.2 mm, layer 0.552 mm, gyroid replaced only for sparse infill) of orthocad_sample_top_insole. Apex V2 thick-line infill is 1.2168 mm on a 1.0 mm wall. 1.2168 x 1.2 = 1.46016 mm keeps that infill-to-wall ratio on the 1.2 mm nozzle. Density stays 26%, speed stays 26 mm/s, and the pattern is Orca straight lines that alternate direction each layer. Passed as VS_EXTRA_PO on the production ApexLight chain. The slicer does not add a leader.",
+  "process_overrides": {
+    "sparse_infill_pattern": "line",
+    "sparse_infill_line_width": "1.46016"
+  }
+}

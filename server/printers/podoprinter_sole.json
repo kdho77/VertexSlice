@@ -1,0 +1,100 @@
+{
+  "id": "podoprinter-sole",
+  "display_name": "PodoPrinter SOLE",
+  "visibility": "internal",
+  "firmware": "reprapfirmware",
+  "firmware_version": "3.4.5",
+  "board": "Duet 3 MB6HC v1.01a",
+  "dsf_version": "3.4.5",
+  "tool": 0,
+  "extrusion": "relative",
+  "part_fan": 0,
+  "axes": {
+    "x": {"min": 0, "max": 150, "center": 75, "steps_per_mm": 160, "role": "across_belt"},
+    "y": {"min": -2, "max": 100, "steps_per_mm": 160, "role": "gantry"},
+    "z": {"continuous": true, "steps_per_mm": 234.3, "role": "belt"},
+    "e": {"steps_per_mm": 670, "max_speed_mm_s": 10, "role": "extruder"}
+  },
+  "limits": {
+    "max_nozzle_c": 300,
+    "max_belt_c": 100,
+    "emit_motion_overrides": false,
+    "emit_pressure_advance": false,
+    "factory_pressure_advance_s": 0.02,
+    "position_tolerance_mm": 0.05
+  },
+  "confirmed": {
+    "belt_angle_deg": {
+      "value": 45,
+      "verified": true,
+      "note": "Kendon 2026-12-03. Matches the engine belt angle, so the file does not apply a second transform."
+    },
+    "nozzle_diameter_mm": {
+      "value": 1.2,
+      "verified": true,
+      "note": "Kendon 2026-12-03. Apex profiles were validated on a 1.0 mm nozzle."
+    },
+    "filament_diameter_mm": {
+      "value": 1.75,
+      "verified": true,
+      "note": "Kendon 2026-12-03."
+    },
+    "belt_width_mm": {
+      "value": 150,
+      "verified": true,
+      "note": "Kendon 2026-12-03. Print center is X75."
+    }
+  },
+  "materials": ["apex_core", "apex_light"],
+  "infill_line_width": {
+    "independently_configurable": true,
+    "baseline_mm": null,
+    "applied": false,
+    "note": "The 2.0 mm factory infill guess stays unapplied. PodoPrinter process profiles set every line width, including infill, to 1.2 mm. The slicer computes extrusion. Apex V2 profiles stay at 1.0 mm."
+  },
+  "start_gcode": {
+    "call": "G32",
+    "emit_g28": false,
+    "origin_after_g32": "G92 Z0",
+    "lights_fan": 3,
+    "note": "bed.g runs G28, probes, sets Y to axis min, then G1 Y10 and G1 Z10. This file does not emit G28 or a second belt hop."
+  },
+  "end_gcode": {
+    "retract_mm": 1.0,
+    "park_y_mm": 20,
+    "park_clearance_mm": 5,
+    "park_feed_mm_min": 3000,
+    "belt_margin_mm": 20,
+    "belt_feed_mm_min": 10000
+  },
+  "must_inspect_macros": [
+    "homeall.g",
+    "bed.g",
+    "config.g",
+    "trigger2.g",
+    "trigger3.g",
+    "trigger4.g",
+    "trigger5.g",
+    "trigger6.g",
+    "trigger7.g",
+    "pause.g",
+    "resume.g",
+    "filament-error.g",
+    "filaments/Left/load.g",
+    "filaments/Left/unload.g",
+    "filaments/Left/config.g",
+    "filaments/Right/load.g",
+    "filaments/Right/unload.g",
+    "filaments/Right/config.g"
+  ],
+  "filament_system": {
+    "emit_mixing": false,
+    "drives": {
+      "E0": "0.3 printhead",
+      "E1": "0.5 left feeder",
+      "E2": "0.4 right feeder"
+    },
+    "mix_ratios_not_emitted": ["1:1:0", "1:0:1", "0:1:0", "0:0:1"],
+    "note": "Plain single-E moves on T0. The slicer does not emit M567 or a tool remap."
+  }
+}

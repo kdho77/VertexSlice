@@ -92,6 +92,7 @@ class PreparedSlice:
     overrides: dict
     belt_insole_place: bool
     timeout_s: int
+    printer_id: str = "vertex-apex-v2"
 
 
 @dataclass(eq=False)
