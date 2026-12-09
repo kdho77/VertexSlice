@@ -1,0 +1,27 @@
+{
+  "material": "apex_light",
+  "display_name": "PodoPrinter ApexLight",
+  "derived_from": "Production ApexLight chain. Speeds, gyroid, density, walls, temperatures, fan, retraction, and filament flow stay on that chain.",
+  "nozzle_diameter": "1.2",
+  "v2_nozzle_diameter": "1.0",
+  "v2_line_width_mm": "1.0",
+  "v2_layer_height_mm": "0.46",
+  "layer_height_mm": {
+    "layer_height": "0.552",
+    "first_layer_height": "0.552",
+    "initial_layer_print_height": "0.552"
+  },
+  "line_widths_mm": {
+    "line_width": "1.2",
+    "initial_layer_line_width": "1.2",
+    "outer_wall_line_width": "1.2",
+    "inner_wall_line_width": "1.2",
+    "sparse_infill_line_width": "1.2",
+    "internal_solid_infill_line_width": "1.2",
+    "top_surface_line_width": "1.2"
+  },
+  "foaming": true,
+  "filament_flow_ratio_kept": "0.72",
+  "leader": false,
+  "note": "Nozzle 1.2 mm versus the V2 1.0 mm nozzle. Line widths scale 1.0 to 1.2. V2 layer height is 0.46 mm, so height/width is 0.46. The same ratio at 1.2 mm width is 0.552 mm, and the belt step is that height times sqrt(2). A 1.0 mm Cura layer would make height/width 0.83, which is not the V2 bead. Extrusion is the slicer's width times height times the V2 ApexLight filament flow 0.72. No extra multiplier. Speeds, infill, walls, temperatures, fan, and retraction are the V2 chain's. The input STL is sliced as-is; no leader block is added."
+}
