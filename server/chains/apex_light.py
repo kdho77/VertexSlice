@@ -71,6 +71,109 @@ def golden_env(
     return env
 
 
+# Native path only. Unset, empty, or anything other than 1 stays on the Orca chain.
+APEXLIGHT_NATIVE_LIMIT_S = 120.0
+# X-Chain on the native path. The Orca path keeps CHAIN_APEX_LIGHT.
+APEXLIGHT_NATIVE_CHAIN = "native ApexLight"
+
+
+def apexlight_native_enabled() -> bool:
+    return os.environ.get("VERTEXSLICE_APEXLIGHT_NATIVE", "").strip() == "1"
+
+
+def _run_apex_light_native(
+    stl_path: Path,
+    work_dir: Path | None,
+    timeout_s: int,
+    process_overrides: dict | None,
+    print_direction: str | None,
+) -> tuple[Path, dict]:
+    """Fixed 26% gyroid, ApexLight flow and feeds. The Orca chain does not run.
+
+    Placement is the ApexCore belt prep (toe-first, X center 140). The engine
+    pins the belt centerline at Y 0.090. A leading slice whose CAD section
+    never meets that belt is not emitted. A leader is whatever the CAD mesh
+    already contains. This function does not build, union, or repair one.
+    """
+    from server.chains.apex_core import (
+        NativeSliceFailed,
+        _native_percent,
+        _native_regions,
+        prepare_belt_stl,
+    )
+    from server.threemf_modifiers import is_3mf_file, prepare_belt_3mf
+
+    stl_path = Path(stl_path)
+    owned = work_dir is None
+    work = Path(work_dir) if work_dir is not None else Path(tempfile.mkdtemp(prefix="apex_light_native_"))
+    work.mkdir(parents=True, exist_ok=True)
+    overrides = dict(process_overrides or {})
+    if print_direction and not overrides.get("print_direction"):
+        overrides["print_direction"] = print_direction
+    if is_3mf_file(stl_path):
+        prepped, prep_meta = prepare_belt_3mf(
+            stl_path,
+            dest_dir=work,
+            x_center_mm=140,
+            print_direction="toe_first",
+        )
+    else:
+        prepped, prep_meta = prepare_belt_stl(stl_path)
+    engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
+    if str(engine) not in sys.path:
+        sys.path.insert(0, str(engine))
+    from native_orthotic import NativeUnsupported, NativeValidationError, slice_stl
+
+    t0 = time.perf_counter()
+    try:
+        percent = _native_percent(overrides)
+        regions = _native_regions(prep_meta, percent, fixed_gyroid=True)
+        mesh = prep_meta.get("placed_main_stl") or prepped
+        text, native_report = slice_stl(
+            mesh,
+            x_offset=0.0,
+            density_percent=percent,
+            regions=regions,
+            material="apex_light",
+        )
+    except (NativeUnsupported, NativeValidationError, ValueError, OSError) as exc:
+        raise NativeSliceFailed(f"native slice failed: {exc}") from exc
+    if "\nM562" in "\n" + text or "\nM567" in "\n" + text:
+        raise NativeSliceFailed("native slice failed: executable M562/M567")
+    elapsed = time.perf_counter() - t0
+    limit = min(float(timeout_s), APEXLIGHT_NATIVE_LIMIT_S)
+    if elapsed > limit:
+        raise NativeSliceFailed(f"native slice {elapsed:.2f}s exceeded {limit:.0f}s")
+    final = work / "apex_light.gcode"
+    final.write_text(text, encoding="utf-8")
+    stats = {
+        "chain": APEXLIGHT_NATIVE_CHAIN,
+        "elapsed_s": round(elapsed, 3),
+        "native": "1",
+        "belt_y_mach_offset_mm": 0,
+        "native_validation": "pass",
+        "native_layers": native_report.get("layers"),
+        "native_foot": native_report.get("foot"),
+        "native_leaders": native_report.get("leaders"),
+        "native_density": f"{native_report.get('density_percent')}%",
+        "native_regions": len(native_report.get("regions") or []),
+        "filament_mm": native_report.get("filament_mm"),
+        "filament_g": native_report.get("filament_g"),
+        "preprocessed_stl": prep_meta.get("preprocessed_stl"),
+        "rotation_z_deg": prep_meta.get("rotation_z_deg"),
+        "x_center_mm": prep_meta.get("x_center_mm"),
+        "binary": "",
+    }
+    if prep_meta.get("regions_applied") is not None:
+        stats["regions_applied"] = prep_meta["regions_applied"]
+    if owned:
+        stats["work_dir"] = str(work)
+    from server.region_infill import attach_region_placement
+
+    attach_region_placement(stats, prep_meta)
+    return final, stats
+
+
 def run_apex_light(
     stl_path: Path,
     work_dir: Path | None = None,
@@ -78,6 +181,14 @@ def run_apex_light(
     process_overrides: dict | None = None,
     print_direction: str | None = None,
 ) -> tuple[Path, dict]:
+    if apexlight_native_enabled():
+        return _run_apex_light_native(
+            stl_path,
+            work_dir,
+            timeout_s,
+            process_overrides,
+            print_direction,
+        )
     stl_path = Path(stl_path)
     owned = work_dir is None
     work = Path(work_dir) if work_dir is not None else Path(tempfile.mkdtemp(prefix="apex_light_chain_"))

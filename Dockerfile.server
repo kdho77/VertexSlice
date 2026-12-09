@@ -92,6 +92,8 @@ RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/exp
 ENV PATH="/app/venv/bin:${PATH}"
 ENV PYTHONPATH="/app"
 ENV VERTEXSLICE_PROOF_GCODE_DIR=/app/proof_gcode
+ENV VERTEXSLICE_SLICE_WORKERS=2
+ENV VERTEXSLICE_SLICE_EXECUTOR=process
 
 RUN if [ "$SKIP_DOCKER_SLICE_PROOF" = "0" ]; then \
       mkdir -p /app/proof_gcode \

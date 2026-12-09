@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import struct
+
+os.environ.setdefault("VERTEXSLICE_SLICE_WORKERS", "1")
+os.environ.setdefault("VERTEXSLICE_SLICE_EXECUTOR", "thread")
 import sys
 import unittest
 import zipfile

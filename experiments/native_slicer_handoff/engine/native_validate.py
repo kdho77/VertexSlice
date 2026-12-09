@@ -56,7 +56,7 @@ def _run_rules(gate, path: Path):
     return detected, validator.results
 
 
-def belt_start_defects(text: str, sections) -> dict:
+def belt_start_defects(text: str, sections, scan=None) -> dict:
     """Fail a slice whose early belt-facing layers do not touch the belt.
 
     A section touches the belt when its outline reaches machine Y 0.02. On
@@ -64,26 +64,9 @@ def belt_start_defects(text: str, sections) -> dict:
     Y 0.2 or lower. When the first section faces the belt, the first
     extrusion is on that layer, not the belt step after it.
     """
-    layers = []
-    current_z = None
-    current_ys = []
-    for line in text.splitlines():
-        if line.startswith(";Z:"):
-            if current_z is not None:
-                layers.append((current_z, current_ys))
-            current_z = round(float(line.split(":", 1)[1]), 3)
-            current_ys = []
-            continue
-        if current_z is None:
-            continue
-        code = line.split(";", 1)[0].strip()
-        if not code.startswith("G0") and not code.startswith("G1"):
-            continue
-        words = _words(code)
-        if "E" in words and "Y" in words:
-            current_ys.append(words["Y"])
-    if current_z is not None:
-        layers.append((current_z, current_ys))
+    if scan is None:
+        scan = _scan_gcode(text, hand=False)
+    layers = scan["belt_layers"]
     by_z = {layer_z: ys for layer_z, ys in layers}
 
     def on_belt(section) -> bool:
@@ -114,15 +97,154 @@ def belt_start_defects(text: str, sections) -> dict:
     }
 
 
+_WS = " \t\r\n\v\f"
+
+
 def _words(code: str) -> dict:
+    """XYZEF words. Same floats as splitting on whitespace and calling float."""
     out = {}
-    for word in code.split():
-        if word and word[0] in "XYZEF" and len(word) > 1:
+    n = len(code)
+    i = 0
+    while i < n:
+        while i < n and code[i] in _WS:
+            i += 1
+        if i >= n:
+            break
+        j = i + 1
+        while j < n and code[j] not in _WS:
+            j += 1
+        c = code[i]
+        if c in "XYZEF" and j > i + 1:
             try:
-                out[word[0]] = float(word[1:])
+                out[c] = float(code[i + 1 : j])
             except ValueError:
-                continue
+                pass
+        i = j
     return out
+
+
+def _axis_numbers(code: str):
+    """Pairs from the frozen handedness regex `([XYZEF])(-?\\d*\\.?\\d+)`."""
+    i = 0
+    n = len(code)
+    while i < n:
+        c = code[i]
+        if c not in "XYZEF":
+            i += 1
+            continue
+        j = i + 1
+        if j < n and code[j] == "-":
+            j += 1
+        k = j
+        digits = 0
+        while k < n and code[k].isdigit():
+            k += 1
+            digits += 1
+        if k < n and code[k] == ".":
+            nxt = k + 1
+            if nxt < n and code[nxt].isdigit():
+                k = nxt
+                while k < n and code[k].isdigit():
+                    k += 1
+                    digits += 1
+        if digits == 0:
+            i += 1
+            continue
+        yield c, code[i + 1 : k]
+        i = k
+
+
+def _scan_gcode(text: str, *, hand: bool = True) -> dict:
+    """One walk of the text for motion, belt start, extrusion bounds, and handedness.
+
+    Motion moves are the segments `motion_defects` used to parse back out of
+    the file. Belt Y values and the E bounds use the same word rules as before.
+    Hand points follow the frozen classifier's number regex.
+    """
+    motion_layers = []
+    current = []
+    seen_layer = False
+    pos = None
+    pending_z = False
+    belt_layers = []
+    current_z = None
+    current_ys = []
+    bad_e = 0
+    hx = hy = hz = 0.0
+    hand_points = []
+    for line in text.splitlines():
+        if line.startswith(";LAYER_CHANGE"):
+            if seen_layer:
+                motion_layers.append(current)
+            seen_layer = True
+            current = []
+            pending_z = False
+            continue
+        if line.startswith(";Z:"):
+            if current_z is not None:
+                belt_layers.append((current_z, current_ys))
+            current_z = round(float(line.split(":", 1)[1]), 3)
+            current_ys = []
+        code_raw = line.split(";", 1)[0]
+        if code_raw.startswith("G1") and "E" in code_raw and ("X" in code_raw or "Y" in code_raw):
+            for word in code_raw.split():
+                if word.startswith("E"):
+                    value = float(word[1:])
+                    if value <= 0 or value > 20:
+                        bad_e += 1
+        if hand and (line.startswith("G1") or line.startswith("G0")):
+            ev = None
+            for key, token in _axis_numbers(code_raw):
+                value = float(token)
+                if key == "X":
+                    hx = value
+                elif key == "Y":
+                    hy = value
+                elif key == "Z":
+                    hz = value
+                elif key == "E":
+                    ev = value
+            if ev is not None and ev > 0:
+                hand_points.append((hx, hy, hz))
+        code = code_raw.strip()
+        is_move = code.startswith("G0") or code.startswith("G1")
+        words = _words(code) if is_move else None
+        if words is not None and current_z is not None and "E" in words and "Y" in words:
+            current_ys.append(words["Y"])
+        if not seen_layer or words is None:
+            continue
+        has_xy = "X" in words or "Y" in words
+        if "Z" in words and not has_xy:
+            pending_z = True
+            continue
+        if not has_xy or pos is None and "X" in words and "Y" in words:
+            if "X" in words and "Y" in words:
+                if pos is None:
+                    pos = (words["X"], words["Y"])
+                    pending_z = False
+                    continue
+            if not has_xy:
+                continue
+        x = words.get("X", pos[0] if pos else None)
+        y = words.get("Y", pos[1] if pos else None)
+        if pos is None or x is None or y is None:
+            if x is not None and y is not None:
+                pos = (x, y)
+            continue
+        nxt = (x, y)
+        current.append((pos[0], pos[1], nxt[0], nxt[1], "E" in words, pending_z))
+        pos = nxt
+        pending_z = False
+    if seen_layer:
+        motion_layers.append(current)
+    if current_z is not None:
+        belt_layers.append((current_z, current_ys))
+    return {
+        "motion_layers": motion_layers,
+        "belt_layers": belt_layers,
+        "bad_e": bad_e,
+        "hand_points": hand_points,
+    }
 
 
 def _components(geom):
@@ -153,7 +275,9 @@ def _layer_parts(raw):
                 holes.append(hole)
         # Half a bead. An offset corner and the next layer's outline sit a few
         # tenths of a millimetre outside this layer's section.
-        parts.append((poly.buffer(0.55), holes))
+        cover = poly.buffer(0.55)
+        shapely.prepare(cover)
+        parts.append((cover, holes))
     packed = (parts, raw.buffer(0.6))
     _HOP_CACHE[key] = packed
     return packed
@@ -257,7 +381,7 @@ def _raw_same_island_notch(seg: LineString, raw) -> bool:
     return _shares_loop(raw, start, end)
 
 
-def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False) -> dict:
+def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, scan=None) -> dict:
     """Check every XY move against that layer's outline.
 
     `zones` and `toolpaths` line up with `;LAYER_CHANGE` blocks. A zone is
@@ -266,16 +390,9 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False) ->
     it extrudes. The first extruding move after a bare Z advance is a
     lead-in, and it fails unless it already lies on the wall or infill path.
     """
-    blocks = []
-    current = []
-    for line in text.splitlines():
-        if line.startswith(";LAYER_CHANGE"):
-            blocks.append(current)
-            current = []
-            continue
-        current.append(line)
-    blocks.append(current)
-    layers = blocks[1:]
+    if scan is None:
+        scan = _scan_gcode(text, hand=False)
+    layers = scan["motion_layers"]
     outside = 0
     outside_mm = 0.0
     lead_ins = 0
@@ -294,40 +411,12 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False) ->
         if zone is None or zone.is_empty:
             grown_zones.append(None)
         else:
-            grown_zones.append(zone.buffer(0.6))
-    pos = None
-    for layer_i, (lines, zone, paths) in enumerate(zip(layers, grown_zones, toolpaths)):
-        pending_z = False
+            grown = zone.buffer(0.6)
+            # Index the outline. covers and difference stay the same predicate.
+            shapely.prepare(grown)
+            grown_zones.append(grown)
+    for layer_i, (moves, zone, paths) in enumerate(zip(layers, grown_zones, toolpaths)):
         raw_zone = zones[layer_i]
-        moves = []
-        for line in lines:
-            code = line.split(";", 1)[0].strip()
-            if not code.startswith("G0") and not code.startswith("G1"):
-                continue
-            words = _words(code)
-            has_xy = "X" in words or "Y" in words
-            if "Z" in words and not has_xy:
-                pending_z = True
-                continue
-            if not has_xy or pos is None and "X" in words and "Y" in words:
-                if "X" in words and "Y" in words:
-                    # First positioning move has no previous point to test.
-                    if pos is None:
-                        pos = (words["X"], words["Y"])
-                        pending_z = False
-                        continue
-                if not has_xy:
-                    continue
-            x = words.get("X", pos[0] if pos else None)
-            y = words.get("Y", pos[1] if pos else None)
-            if pos is None or x is None or y is None:
-                if x is not None and y is not None:
-                    pos = (x, y)
-                continue
-            nxt = (x, y)
-            moves.append((pos[0], pos[1], nxt[0], nxt[1], "E" in words, pending_z))
-            pos = nxt
-            pending_z = False
         if not moves:
             continue
         coords = np.asarray(moves, dtype=np.float64)[:, :4].reshape(-1, 2, 2)

@@ -119,6 +119,9 @@ def run_apex_core(
             stats["regions_applied"] = prep_meta["regions_applied"]
         if owned:
             stats["work_dir"] = str(work)
+        from server.region_infill import attach_region_placement
+
+        attach_region_placement(stats, prep_meta)
         return final, stats
     # The slicer is the long stage. Later stages are pure Python.
     # Caller timeout is honored (the HTTP handler stays under the 270s proxy cutoff).
@@ -175,6 +178,9 @@ def run_apex_core(
     }
     if prep_meta.get("regions_applied") is not None:
         stats["regions_applied"] = prep_meta["regions_applied"]
+    from server.region_infill import attach_region_placement
+
+    attach_region_placement(stats, prep_meta)
     if rework is not None:
         stats["rework"] = "t3038"
         stats["rework_elapsed_s"] = rework_elapsed
@@ -290,7 +296,7 @@ def _native_percent(process_overrides: dict | None) -> int:
     return percent
 
 
-def _native_regions(prep_meta: dict, global_percent: int = 26) -> list[dict]:
+def _native_regions(prep_meta: dict, global_percent: int = 26, *, fixed_gyroid: bool = False) -> list[dict]:
     from native_orthotic import NativeUnsupported
 
     subtypes = set(prep_meta.get("volume_subtypes") or [])
@@ -312,9 +318,12 @@ def _native_regions(prep_meta: dict, global_percent: int = 26) -> list[dict]:
             "percent": int(density),
             "pattern": "gyroid",
         }
-        scale = regional_infill_scale(global_percent, int(density))
-        if scale is not None:
-            entry["scale"] = scale
+        # fixed_gyroid skips the spacing period. The default argument is the
+        # live ApexCore path and still reads regional_infill_scale.
+        if not fixed_gyroid:
+            scale = regional_infill_scale(global_percent, int(density))
+            if scale is not None:
+                entry["scale"] = scale
         regions.append(entry)
     declared = prep_meta.get("regions_applied")
     if declared and len(regions) != int(declared):
