@@ -142,8 +142,6 @@ def _gapped_modifier():
         _box(150.0, 40.0, 0.8, 166.0, 48.0, 3.0),
         _box(150.0, 70.0, 0.8, 166.0, 90.0, 3.0),
     ])
-
-
 def _region(triangles, percent=20):
     return {"triangles": triangles, "percent": percent, "pattern": "gyroid"}
 
@@ -290,6 +288,23 @@ class ModifierEndpointTest(unittest.TestCase):
         self.assertIn("not dropped", message)
         self.assertNotIn("slice_reaches_end", message)
 
+    def test_modifier_outside_the_insole_is_refused(self):
+        insole = _insole()
+        sections = native_orthotic.sections_of(insole, 0.0)
+        # Clear of the foot in machine X. Same belt range, so the planes align
+        # and the refusal is containment rather than a missed layer.
+        poking = _box(220.0, 40.0, 0.8, 260.0, 60.0, 3.2)
+
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._modifier_layers(sections, [_region(poking)], 0.0)
+        message = str(caught.exception)
+        self.assertIn("outside the physical insole", message)
+        self.assertNotIn("slice_reaches_end", message)
+
+        # The insole's own endpoint is untouched by the refused modifier.
+        again = native_orthotic.sections_of(insole, 0.0)
+        self.assertEqual(again[-1]["c"], sections[-1]["c"])
+        self.assertEqual(len(again), len(sections))
     def test_three_trailing_slivers_summing_past_the_minimum_refuse(self):
         modifier = _three_sliver_modifier()
         rows = _plane_areas(modifier)
