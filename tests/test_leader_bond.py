@@ -29,7 +29,7 @@ import test_apexcore_native as helpers  # noqa: E402
 import native_orthotic  # noqa: E402
 from meshio import read_stl  # noqa: E402
 
-BASE = "372ceee0dffd5346af9242071f040ec2053939fd"
+BASE = "7c1249dec322a696c213f37b374631efeb7b438c"
 SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
 # Same pad the ApexCore regional tests use. Symmetric in raw Y, so a mirror
 # of the shell does not need a mirrored pad.
