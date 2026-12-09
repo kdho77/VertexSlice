@@ -1,0 +1,17 @@
+{
+    "type": "filament",
+    "name": "ApexComfort",
+    "inherits": "VERTEX_APEX_CORE_95A",
+    "from": "system",
+    "setting_id": "OGAPXCMF",
+    "instantiation": "true",
+    "compatible_printers": [
+        "Vertex Apex V2 1.0 nozzle"
+    ],
+    "filament_notes": [
+        "ApexComfort \u2014 same nozzle 225 C and bed off as VERTEX_APEX_CORE_95A. Native ApexCore toolpath; infill follows the hardness preset."
+    ],
+    "filament_settings_id": [
+        "ApexComfort"
+    ]
+}

@@ -48,11 +48,23 @@ def prepare_belt_stl(stl_path: Path) -> tuple[Path, dict]:
     return prepare_orthocad_insole_stl(Path(stl_path), x_center_mm=140, print_direction="toe_first")
 
 
+# These three always use the native ApexCore toolpath. ApexCore itself stays
+# behind VS_APEX_CORE_NATIVE, which is how the live image runs it.
+_NATIVE_CORE_MATERIALS = ("apex_comfort", "apex_forge", "apex_bounce")
+
+
+def _use_native_apex_core(material: str) -> bool:
+    if material in _NATIVE_CORE_MATERIALS:
+        return True
+    return os.environ.get("VS_APEX_CORE_NATIVE", "").strip() == "1"
+
+
 def run_apex_core(
     stl_path: Path,
     work_dir: Path | None = None,
     timeout_s: int = 2400,
     process_overrides: dict | None = None,
+    material: str = "apex_core",
 ) -> tuple[Path, dict]:
     stl_path = Path(stl_path)
     owned = work_dir is None
@@ -80,14 +92,14 @@ def run_apex_core(
         # One key. slice_apexcore_g2b applies it after the locked-profile check.
         env["VS_SPARSE_INFILL_DENSITY"] = str(density)
     t0 = time.perf_counter()
-    if os.environ.get("VS_APEX_CORE_NATIVE", "").strip() == "1":
+    if _use_native_apex_core(material):
         engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
         if str(engine) not in sys.path:
             sys.path.insert(0, str(engine))
         from native_orthotic import NativeUnsupported, NativeValidationError
 
         try:
-            text, native_report = _slice_native(prepped, prep_meta, process_overrides)
+            text, native_report = _slice_native(prepped, prep_meta, process_overrides, material)
         except (NativeUnsupported, NativeValidationError, ValueError, OSError) as exc:
             raise NativeSliceFailed(str(exc)) from exc
         elapsed = time.perf_counter() - t0
@@ -254,7 +266,31 @@ def regional_infill_scale(global_percent: int, region_percent: int) -> float | N
     return scale_for_percent(global_percent) * (global_percent / float(region_percent))
 
 
-def _slice_native(prepped: Path, prep_meta: dict, process_overrides: dict | None):
+def _core_emit(material: str) -> dict | None:
+    """Nozzle, bed, and feed scale from the material registry.
+
+    ApexCore returns None so the engine keeps its constants. Comfort's
+    registry values match those constants and normalize away. Forge and
+    Bounce pass the approved differences only.
+    """
+    if material in ("", "apex_core"):
+        return None
+    from server.profile_registry import resolve_material
+
+    spec = resolve_material(material)
+    return {
+        "temp_c": spec.nozzle_c,
+        "bed_c": spec.bed_c,
+        "feed_scale": spec.native_feed_scale,
+    }
+
+
+def _slice_native(
+    prepped: Path,
+    prep_meta: dict,
+    process_overrides: dict | None,
+    material: str = "apex_core",
+):
     engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
     if str(engine) not in sys.path:
         sys.path.insert(0, str(engine))
@@ -264,7 +300,14 @@ def _slice_native(prepped: Path, prep_meta: dict, process_overrides: dict | None
     regions = _native_regions(prep_meta, percent)
     # STL placement is already centered. A 3MF uses the placed main solid.
     mesh = prep_meta.get("placed_main_stl") or prepped
-    return slice_stl(mesh, x_offset=0.0, density_percent=percent, regions=regions)
+    return slice_stl(
+        mesh,
+        x_offset=0.0,
+        density_percent=percent,
+        regions=regions,
+        material=material,
+        emit=_core_emit(material),
+    )
 
 
 def _native_percent(process_overrides: dict | None) -> int:

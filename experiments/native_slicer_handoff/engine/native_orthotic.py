@@ -2342,6 +2342,20 @@ class _Out:
         self.comb_max_factor = 3.0
         self.retract_log = None
         self.motion_dropped = 0
+        # 1.0 keeps every F word on the ApexCore path. Bounce sets 0.8.
+        self.feed_scale = 1.0
+        # First printed layer extrusions stay F600. Travels on that layer do not.
+        self.protect_first_extrude = False
+
+    def _retract_feed(self) -> int:
+        if self.feed_scale == 1.0:
+            return RETRACT_F
+        return int(round(RETRACT_F * self.feed_scale))
+
+    def _travel_feed(self) -> str:
+        if self.feed_scale == 1.0:
+            return _TRAVEL_FEED
+        return str(feed(PROD_TRAVEL * self.feed_scale))
 
     def add(self, text):
         self.lines.append(text)
@@ -2391,7 +2405,7 @@ class _Out:
                 )
                 self._note_retract(length, kind, do_retract, reason)
         if do_retract:
-            add("G1 E-%.1f F%d" % (self.retract_mm, RETRACT_F))
+            add("G1 E-%.1f F%d" % (self.retract_mm, self._retract_feed()))
         seq = pts
         if self.motion_optimize and pts:
             # Drop vertices that emit the same millimetre. A new chord across a
@@ -2409,11 +2423,11 @@ class _Out:
                     continue
             elif x0 is not None and abs(x - x0) < 5e-4 and abs(y - y0) < 5e-4:
                 continue
-            add("G1 X%.3f Y%.3f F%s" % (x, y, _TRAVEL_FEED))
+            add("G1 X%.3f Y%.3f F%s" % (x, y, self._travel_feed()))
             x0, y0 = x, y
         self.x, self.y = x0, y0
         if do_retract:
-            add("G1 E%.2f F%d" % (self.retract_mm, RETRACT_F))
+            add("G1 E%.2f F%d" % (self.retract_mm, self._retract_feed()))
 
     def extrude(self, pts, width, speed, feature, belt_mm_s: float | None = None):
         add = self.lines.append
@@ -2437,7 +2451,7 @@ class _Out:
         feeds = {}
         for index, (x, y) in enumerate(pts):
             if x0 is None:
-                add("G1 X%.3f Y%.3f F%s" % (x, y, _TRAVEL_FEED))
+                add("G1 X%.3f Y%.3f F%s" % (x, y, self._travel_feed()))
                 x0, y0 = x, y
                 continue
             dist = math.hypot(x - x0, y - y0)
@@ -2461,6 +2475,9 @@ class _Out:
                 segment_speed = capped_sparse_speed(mult, speed)
             elif belt and y0 is not None and max(y0, y) <= 0.1:
                 segment_speed = belt_mm_s
+            # After ApexCore's own cap and belt slowdown, so the file is 0.8× those feeds.
+            if self.feed_scale != 1.0 and not self.protect_first_extrude:
+                segment_speed *= self.feed_scale
             feed_text = feeds.get(segment_speed)
             if feed_text is None:
                 feed_text = str(feed(segment_speed))
@@ -2571,16 +2588,37 @@ def _print_minutes(moves_by_layer, sections) -> int:
     return max(1, int(round(seconds / 60.0)))
 
 
+def _normalize_core_emit(emit):
+    """ApexCore temperatures and feeds unless the material differs.
+
+    None, or the ApexCore nozzle with the bed off and scale 1, keeps the
+    ApexCore text. Forge passes a hotter nozzle. Bounce passes nozzle, bed,
+    and a feed scale. The toolpath is unchanged.
+    """
+    if not emit:
+        return None
+    temp = int(emit["temp_c"])
+    bed = int(emit.get("bed_c") or 0)
+    scale = float(emit.get("feed_scale") or 1.0)
+    if temp == TEMP_C and bed == 0 and abs(scale - 1.0) <= 1e-12:
+        return None
+    if scale <= 0:
+        raise NativeUnsupported(f"unsupported feed scale {scale}")
+    return {"temp_c": temp, "bed_c": bed, "feed_scale": scale}
+
+
 def _production_start(
     density_percent: int = 26,
     region_percents: list[int] | None = None,
     profile=None,
     minutes: int | None = None,
+    emit=None,
 ):
     """Executable start of an Orca ApexCore file. Temps, fans, and pressure advance are resolved.
 
     ``profile`` is the ApexLight override. None keeps the ApexCore lines, including
-    ``M73 P0 R0`` and the preset gyroid percent.
+    ``M73 P0 R0`` and the preset gyroid percent. ``emit`` changes nozzle, bed, and
+    nothing else. Bed heat is M140/M190 after the nozzle wait. PRINT_START stays bare.
     """
     region_note = ""
     if region_percents:
@@ -2592,7 +2630,13 @@ def _production_start(
             )
         region_note = f" regions {shown}."
     temp = TEMP_C if profile is None else profile.temp_c
+    bed = 0
+    if profile is None and emit is not None:
+        temp = int(emit["temp_c"])
+        bed = int(emit["bed_c"])
     title = "native ApexCore" if profile is None else profile.title
+    # bed 0 keeps the ApexCore sentence "225 C." A heated bed names itself after that.
+    temp_phrase = f"{temp} C" if bed <= 0 else f"{temp} C. bed {bed} C"
     if profile is None:
         infill = f"sparse infill {int(density_percent)}% gyroid."
         time_line = "M73 P0 R0"
@@ -2607,7 +2651,7 @@ def _production_start(
     lines = [
         "; HEADER_BLOCK_START",
         f"; {title}. No Orca slice. No post-slice rewrite.",
-        f"; layer height {H:.2f} mm. {temp} C. {infill}{region_note} bottom shells {BOTTOM_SHELL_LAYERS}.",
+        f"; layer height {H:.2f} mm. {temp_phrase}. {infill}{region_note} bottom shells {BOTTOM_SHELL_LAYERS}.",
     ]
     if profile is not None:
         lines.append(
@@ -2645,6 +2689,9 @@ def _production_start(
     )
     if profile is None or profile.opening_fans:
         lines.extend(["M106 S127", "M106 P1 S63"])
+    if bed > 0:
+        at = lines.index(f"M109 S{temp}")
+        lines[at + 1 : at + 1] = [f"M140 S{bed}", f"M190 S{bed}"]
     return lines
 
 
@@ -3069,6 +3116,10 @@ def _retract_summary(entries) -> dict:
     return {"emitted": emitted, "travels": len(entries or []), "by_reason": counts}
 
 
+# ApexCore toolpath. Comfort matches it. Forge and Bounce only change emit settings.
+_CORE_TOOLPATH_MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce")
+
+
 def build_gcode(
     triangles: np.ndarray,
     *,
@@ -3079,11 +3130,16 @@ def build_gcode(
     wall_simplify_mm=None,
     retract_optimize=None,
     motion_optimize=None,
+    emit=None,
 ) -> tuple[str, dict]:
     profile = None
+    core_emit = None
     if material == "apex_light":
         profile = _LightProfile()
-    elif material != "apex_core":
+    elif material in _CORE_TOOLPATH_MATERIALS:
+        # Same planner as ApexCore. emit is nozzle, bed, and feed scale only.
+        core_emit = _normalize_core_emit(emit)
+    else:
         raise NativeUnsupported(f"unsupported native material {material}")
     scale_for_percent(int(density_percent))
     sections = sections_of(triangles, x_offset)
@@ -3207,6 +3263,8 @@ def build_gcode(
         out.retract_mm = profile.retract_mm
         out.filament_flow = profile.filament_flow
         out.cap_sparse = profile.cap_sparse
+    elif core_emit is not None:
+        out.feed_scale = core_emit["feed_scale"]
     out.retract_optimize = retract_on
     out.motion_optimize = motion_on
     out.comb_max_factor = resolve_comb_max_factor()
@@ -3214,7 +3272,7 @@ def build_gcode(
         out.retract_log = []
     region_percents = sorted({int(region["percent"]) for region in (regions or [])})
     minutes = _print_minutes(moves_by_layer, sections) if profile is not None else None
-    for line in _production_start(int(density_percent), region_percents, profile, minutes):
+    for line in _production_start(int(density_percent), region_percents, profile, minutes, core_emit):
         out.add(line)
     printed_fan = 0
     for index, (section, plan, moves) in enumerate(zip(sections, plans, moves_by_layer)):
@@ -3225,6 +3283,7 @@ def build_gcode(
                 out.add(line)
             printed_fan += 1
         out.add(f";Z:{section['c']:.3f}")
+        travel_f = feed(PROD_TRAVEL) if out.feed_scale == 1.0 else feed(PROD_TRAVEL * out.feed_scale)
         if out.x is None:
             # ApexCore parks on the seam at travel speed. ApexLight's first
             # printed layer parks at F600, on the belt point the wall starts at.
@@ -3240,11 +3299,11 @@ def build_gcode(
             else:
                 seam = _seam_point(plan)
                 if seam is not None:
-                    out.add(f"G1 X{seam[0]:.3f} Y{seam[1]:.3f} F{feed(PROD_TRAVEL)}")
+                    out.add(f"G1 X{seam[0]:.3f} Y{seam[1]:.3f} F{travel_f}")
                     out.x, out.y = seam
         # Bare belt advance at the current nozzle X Y. The seam move is a later travel.
         # The motion flag drops a Z word only when it would not move the belt.
-        z_text = f"G1 Z{section['c']:.3f} F{feed(PROD_TRAVEL)}"
+        z_text = f"G1 Z{section['c']:.3f} F{travel_f}"
         if out.motion_optimize and out.z is not None and f"{section['c']:.3f}" == f"{out.z:.3f}":
             out.motion_dropped += 1
         else:
@@ -3255,10 +3314,12 @@ def build_gcode(
             belt_mm_s = profile.belt_mm_s
         if out.retract_optimize:
             out.comb_zones = build_comb_zones(_comb_source_polygons(plan), plan["wall_w"])
+        first_layer = index == first_printed_index
         for kind, pts, width, speed, tag in moves:
             if kind == "travel":
                 out.travel(pts, tag)
             else:
+                out.protect_first_extrude = first_layer
                 type_name = {
                     "outer": "Outer wall",
                     "inner": "Inner wall",
@@ -3266,6 +3327,7 @@ def build_gcode(
                     "solid": "Internal solid infill",
                 }.get(kind, kind)
                 out.extrude(pts, width, speed, type_name, belt_mm_s=belt_mm_s)
+                out.protect_first_extrude = False
     grams = None if profile is None else _filament_grams(out.filament, profile.density)
     for line in _production_end(out.filament, len(sections), grams):
         out.add(line)
@@ -3307,6 +3369,7 @@ def slice_stl(
     wall_simplify_mm=None,
     retract_optimize=None,
     motion_optimize=None,
+    emit=None,
 ) -> tuple[str, dict]:
     try:
         triangles = read_stl(Path(path))
@@ -3321,4 +3384,5 @@ def slice_stl(
         wall_simplify_mm=wall_simplify_mm,
         retract_optimize=retract_optimize,
         motion_optimize=motion_optimize,
+        emit=emit,
     )

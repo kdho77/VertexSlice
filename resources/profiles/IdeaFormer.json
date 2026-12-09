@@ -119,6 +119,10 @@
             "sub_path": "filament/ApexCore.json"
         },
         {
+            "name": "ApexComfort",
+            "sub_path": "filament/ApexComfort.json"
+        },
+        {
             "name": "ApexForge",
             "sub_path": "filament/ApexForge.json"
         },

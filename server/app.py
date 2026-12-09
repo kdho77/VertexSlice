@@ -413,7 +413,7 @@ async def slice_endpoint(
     ),
     material: str | None = Form(
         default=None,
-        description="Filament: apex_core (default), apex_forge, apex_bounce, apex_light",
+        description="Filament: apex_core (default), apex_comfort, apex_forge, apex_bounce, apex_light",
     ),
     _: None = Depends(require_api_key),
 ):
@@ -458,7 +458,7 @@ async def slice_job_endpoint(
     ),
     material: str | None = Form(
         default=None,
-        description="Filament: apex_core (default), apex_forge, apex_bounce, apex_light",
+        description="Filament: apex_core (default), apex_comfort, apex_forge, apex_bounce, apex_light",
     ),
     _: None = Depends(require_api_key),
 ):
