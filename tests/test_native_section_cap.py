@@ -131,6 +131,44 @@ class NativeSectionCapTest(unittest.TestCase):
         self.assertIn("below part end", message)
         self.assertTrue(message.startswith("native ApexCore validation failed:"))
 
+    def test_second_perimeter_follows_section_thickness(self):
+        """A thin band has no second perimeter. A thick one keeps the 0.77 mm inset."""
+        import math
+
+        from shapely.geometry import LineString
+
+        light = native_orthotic._LightProfile()
+
+        def plan(height, profile, ceiling):
+            tris = _prism((100.0, 160.0), (100.0, 160.0), 0.0, 40.0, 0.0, height)
+            sections = native_orthotic.sections_of(tris, 0.0)
+            section = sections[len(sections) // 2]
+            return native_orthotic._plan_layer(
+                section,
+                bottom_shell=False,
+                material_profile=profile,
+                forefoot_single_wall=ceiling,
+            )
+
+        def height_for(thickness):
+            return thickness / math.sqrt(2.0)
+
+        def inners(layer):
+            return [pts for feature, pts, _w, _s in layer["walls"] if feature == "inner"]
+
+        thin = plan(height_for(3.2), light, False)
+        mid = plan(height_for(5.5), light, False)
+        mid_core = plan(height_for(5.5), None, True)
+        thick = plan(height_for(9.0), None, True)
+        self.assertEqual(inners(thin), [])
+        self.assertTrue(any(feature == "outer" for feature, *_rest in thin["walls"]))
+        self.assertGreater(len(inners(mid)), 0)
+        self.assertEqual(inners(mid_core), [])
+        self.assertGreater(len(inners(thick)), 0)
+        outer = next(pts for feature, pts, _w, _s in thick["walls"] if feature == "outer")
+        gap = LineString(inners(thick)[0]).distance(LineString(outer))
+        self.assertAlmostEqual(gap, 0.77, delta=0.02)
+
     def test_short_prism_still_stops_on_the_mesh_end(self):
         tris = _prism((100.0, 160.0), (110.0, 150.0), 0.0, 40.0, 0.0, 4.0)
         zmax = float((tris[:, :, 1] + tris[:, :, 2]).max())
