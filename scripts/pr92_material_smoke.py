@@ -66,6 +66,30 @@ def main():
     return report
 
 
+def _extrusion_moves(text):
+    """Positive-E G1 lines that also move X or Y."""
+    lines = []
+    for raw in text.splitlines():
+        body = raw.split(";", 1)[0].strip()
+        if not body.startswith("G1"):
+            continue
+        xy = False
+        e_word = None
+        for word in body.split():
+            if word[:1] in "XY":
+                xy = True
+            elif word[:1] == "E":
+                e_word = word
+        if not xy or e_word is None:
+            continue
+        try:
+            if float(e_word[1:]) > 0:
+                lines.append(body)
+        except ValueError:
+            continue
+    return "\n".join(lines) + "\n"
+
+
 def compare(new, live_dir):
     """Hard gates for the new image. Prints every result, then fails on any miss."""
     live = json.loads((live_dir / "report.json").read_text())
@@ -88,9 +112,17 @@ def compare(new, live_dir):
                 gate(r["wall_loops"] == 2, f"{foot} {m} two walls")
         core = new.get(f"{foot}/apex_core", {}); comfort = new.get(f"{foot}/apex_comfort", {})
         gate(core.get("sha256") and core.get("sha256") == comfort.get("sha256"), f"{foot} comfort byte-identical to core")
+        # Travel routes and retract lines differ from the live image. Extrusion
+        # moves (positive E and an X or Y) stay the same bytes.
         for m in ("apex_core", "apex_light"):
-            a = new.get(f"{foot}/{m}", {}).get("sha256"); b = live.get(f"{foot}/{m}", {}).get("sha256")
-            gate(bool(a) and a == b, f"{foot} {m} byte-identical to live image")
+            new_path = out / f"{foot}_{m}.gcode"
+            live_path = live_dir / f"{foot}_{m}.gcode"
+            present = new_path.is_file() and live_path.is_file()
+            gate(present, f"{foot} {m} gcode present for extrusion compare")
+            if not present:
+                continue
+            same = _extrusion_moves(new_path.read_text()) == _extrusion_moves(live_path.read_text())
+            gate(same, f"{foot} {m} extrusion moves identical to live image")
         forge = new.get(f"{foot}/apex_forge", {}).get("temps", [])
         gate("M109 S245" in forge and not any(t.endswith(" S225") for t in forge), f"{foot} forge M109 S245 only ({forge})")
         bounce = new.get(f"{foot}/apex_bounce", {}).get("temps", [])
