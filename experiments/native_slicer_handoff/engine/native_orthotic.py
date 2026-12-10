@@ -44,7 +44,6 @@ from toolpath_opt import (
     FlowPath,
     baseline_retract_reason,
     build_comb_zones,
-    confine_travel,
     drop_quantized_duplicates,
     marlin_motion_report,
     order_disconnected,
@@ -53,7 +52,6 @@ from toolpath_opt import (
     resolve_comb_max_factor,
     resolve_flag,
     resolve_wall_simplify_mm,
-    retract_decision,
     retract_log_enabled,
     simplify_wall_path,
 )
@@ -139,8 +137,15 @@ def _piece_scale(percent: int, scale) -> float:
 
 
 def fixed_gyroid_enabled() -> bool:
-    """One 26% gyroid, hardness by extrusion. Default off, so presets stay put."""
-    return os.environ.get("VERTEXSLICE_APEXCORE_FIXED_GYROID", "").strip() == "1"
+    """One 26% gyroid, hardness by extrusion. Default off, so presets stay put.
+
+    Production sets ``VERTEXSLICE_APEXCORE_FIXED_GYROID``. The shorter
+    ``VERTEXSLICE_FIXED_GYROID`` name is the same switch.
+    """
+    for name in ("VERTEXSLICE_APEXCORE_FIXED_GYROID", "VERTEXSLICE_FIXED_GYROID"):
+        if os.environ.get(name, "").strip() == "1":
+            return True
+    return False
 
 
 def hardness_multiplier(percent: int) -> float:
@@ -2368,49 +2373,58 @@ _NORMAL_STUB_MM = 2.0
 _INNER_DEPTHS = (0.55, 0.40, 0.25, 0.12, 0.05)
 
 
-def _vertex_door(point, loop, limit=_NORMAL_STUB_MM):
-    """A printed inner-wall vertex just inside the seam, along the normal.
+def _vertex_door(point, loop, _limit=_NORMAL_STUB_MM):
+    """Where a point outside the inner wall meets that wall.
 
     None: `point` is already inside the wall, so the walk can start there.
-    False: the nearest vertex is too far, and the straight join would run
-    in the gap. The vertex is one the wall extrusion already emits, so the
-    door meets the wall at a segment endpoint rather than in its middle.
+    False: the only join would run along the gap. A vertex within 1 mm of
+    the normal is preferred, because that is a point the wall extrusion
+    already emits. The normal point itself is used when the nearest vertex
+    is farther than that, so a long straight bottom edge still has a door.
+    A sharp bottom tip can sit more than 2 mm outside the inset. That exit
+    stays, as long as it leaves along the normal instead of lapping the gap.
     """
     pt = Point(float(point[0]), float(point[1]))
     if loop.covers(pt) or float(pt.distance(loop)) <= 1e-4:
         return None
     boundary = loop.boundary
     ideal = boundary.interpolate(boundary.project(pt))
-    if float(pt.distance(ideal)) > limit:
-        return False
+    ix, iy = float(ideal.x), float(ideal.y)
+    target = (float(pt.x), float(pt.y))
     best = None
     best_d = None
-    ix, iy = float(ideal.x), float(ideal.y)
-    coords = list(loop.exterior.coords)
-    for x, y in coords:
+    for x, y in loop.exterior.coords:
         dist = math.hypot(float(x) - ix, float(y) - iy)
         if best_d is None or dist < best_d:
             best_d = dist
             best = (float(x), float(y))
-    if best is None or best_d > 1.0:
-        return False
-    if math.hypot(best[0] - pt.x, best[1] - pt.y) > limit:
-        return False
-    return best
+    ideal_pt = (ix, iy)
+    if best is not None and best_d is not None and best_d <= 1.0 and _stub_stays_radial(best, target, loop):
+        return best
+    if _stub_stays_radial(ideal_pt, target, loop):
+        return ideal_pt
+    return False
 
 
 def _stub_stays_radial(door, point, loop) -> bool:
-    """The seam stub is the short normal, and it does not re-enter the wall."""
+    """The seam stub leaves along the normal and does not run the gap.
+
+    A stub of one bead is the ordinary seam door. A longer one is the
+    straight exit to a bottom-edge tip that the inset cut off. It is not a
+    lap of the inter-wall gap: that lap stays beside the wall for most of
+    its length.
+    """
     end = (float(point[0]), float(point[1]))
     line = LineString([door, end])
     if line.length <= 1e-6:
         return True
-    if line.length > _NORMAL_STUB_MM + 1e-6:
-        return False
     mid = line.interpolate(0.5, normalized=True)
     if loop.covers(mid) and float(mid.distance(loop.boundary)) > 0.02:
         return False
-    return True
+    if line.length <= _NORMAL_STUB_MM + 1e-6:
+        return True
+    near = line.intersection(loop.boundary.buffer(0.35))
+    return float(getattr(near, "length", 0.0)) <= 0.45 * line.length
 
 
 def _snap_path_vertices(path, cache, tol=0.05):
@@ -2525,8 +2539,12 @@ def _doors_only_outside(points, loop, cache) -> bool:
         if index != 0 and index != last:
             return False
         leaked = segment.difference(grown)
-        if not leaked.is_empty and float(leaked.length) > _NORMAL_STUB_MM:
-            return False
+        leaked_len = 0.0 if leaked.is_empty else float(leaked.length)
+        if leaked_len > _NORMAL_STUB_MM:
+            # A long exit to a bottom tip is radial. A gap lap stays beside the wall.
+            near = leaked.intersection(loop.boundary.buffer(0.35))
+            if float(getattr(near, "length", 0.0)) > 0.45 * leaked_len:
+                return False
     return True
 
 
@@ -2659,6 +2677,23 @@ def _connect(start, end, cache, outer_poly=None):
     return path, kind
 
 
+def _unrouted_fallback(start, end, cache):
+    """The straight chord left when no comb exists.
+
+    A chord that stays on the part and still meets a wall is a touch: it
+    retracts, and it is not an unrouted leak. A chord that leaves the part
+    stays unrouted so the slice fails closed.
+    """
+    path = [start, end]
+    if not _stays_inside(path, cache):
+        return path, "unrouted"
+    walls = None if cache is None else cache.get("walls")
+    crosses = _blocked_by_wall(LineString(path), walls) or _printed_path_blocked(
+        path, None if cache is None else cache.get("inner_walls")
+    )
+    return path, "touch" if crosses else "interior"
+
+
 def _connect_raw(start, end, cache, outer_poly=None):
     """Straight move inside one loop, else comb that loop, else a retracted hop.
 
@@ -2688,7 +2723,7 @@ def _connect_raw(start, end, cache, outer_poly=None):
         combed = _comb(start, end, home, cache)
         if combed is not None:
             return combed
-        return [start, end], "unrouted"
+        return _unrouted_fallback(start, end, cache)
     if home is not None and dest is not None and home is not dest:
         if _island_clips_letter(line, home, dest, cache):
             routed = _door_route(start, end, home, dest, cache)
@@ -2698,7 +2733,7 @@ def _connect_raw(start, end, cache, outer_poly=None):
                 combed = _comb(start, end, target, cache)
                 if combed is not None:
                     return combed
-            return [start, end], "unrouted"
+            return _unrouted_fallback(start, end, cache)
         return [start, end], "island"
     # One end is off the part. Keep the old single-loop comb when we still
     # have one outer, so a seam move that starts just outside can come in.
@@ -2707,7 +2742,7 @@ def _connect_raw(start, end, cache, outer_poly=None):
         combed = _comb(start, end, target, cache)
         if combed is not None:
             return combed
-    return [start, end], "unrouted"
+    return _unrouted_fallback(start, end, cache)
 
 
 def _is_belt_bead(pts) -> bool:
@@ -2796,6 +2831,38 @@ def _comb_source_polygons(plan):
     return polygons
 
 
+def _path_in_zones(points, zones) -> bool:
+    """True when every point of the travel sits in one comb inset."""
+    if not points or len(points) < 2 or not zones:
+        return False
+    return any(zone.covers_path(points, 0.02) for zone in zones)
+
+
+def _retract_when_optimized(*, length, kind, retract_mm, inside) -> tuple[bool, str]:
+    """Retract rule used when VERTEXSLICE_RETRACT_OPTIMIZE=1.
+
+    The 1.5 mm pair is skipped only when the travel stays inside the
+    inner-wall comb and is 2 mm or shorter. A longer travel retracts.
+    A travel that meets a wall retracts at any length. An island hop
+    retracts and is left as the straight exit.
+    """
+    if retract_mm <= 0:
+        return False, "retract_disabled"
+    if kind == "same" or length <= 1e-4:
+        return False, "connected"
+    if kind == "island":
+        return True, "island_gap"
+    if kind == "unrouted":
+        return True, "unrouted_exposed"
+    if kind != "touch" and inside and length <= TRAVEL_LIMIT_MM:
+        return False, "short_inside"
+    if kind == "touch":
+        return True, "wall_touch"
+    if length <= TRAVEL_LIMIT_MM:
+        return True, "short_outside"
+    return True, f"long_{kind}"
+
+
 class _Out:
     def __init__(self):
         self.lines = []
@@ -2811,6 +2878,10 @@ class _Out:
         self.retract_optimize = False
         self.motion_optimize = False
         self.comb_zones = None
+        # Inset of the inner wall when this layer has one. Short travels
+        # may skip a retract only while they stay in here. None means this
+        # layer has no inner wall, and the outer comb is that region.
+        self.inner_comb_zones = None
         self.comb_max_factor = 3.0
         self.retract_log = None
         self.motion_dropped = 0
@@ -2847,22 +2918,20 @@ class _Out:
     def travel(self, pts, kind):
         add = self.lines.append
         if self.retract_optimize:
-            # The path _connect already chose can still leave the outer wall.
-            # Test that polyline, and replace it when a shorter-enough route
-            # stays inside the comb boundary.
-            pts, kind, inside = confine_travel(
-                pts,
-                kind,
-                self.comb_zones,
-                max_factor=self.comb_max_factor,
-            )
+            # _connect already walked the inner-wall inset. The old comb is
+            # the 0.55 mm inset of the outer wall, and that ring is the gap
+            # between the centerlines. Do not replace the path with it.
+            # A retract is skipped only for a travel that stays in the
+            # inner-wall comb and is 2 mm or shorter. Everything longer
+            # retracts, and so does any travel that meets a wall.
             length = _length(pts)
-            do_retract, reason = retract_decision(
+            zones = self.inner_comb_zones if self.inner_comb_zones is not None else self.comb_zones
+            inside = _path_in_zones(pts, zones)
+            do_retract, reason = _retract_when_optimized(
                 length=length,
                 kind=kind,
                 retract_mm=self.retract_mm,
                 inside=inside,
-                travel_limit=TRAVEL_LIMIT_MM,
             )
             self._note_retract(length, kind, do_retract, reason)
         else:
@@ -3587,6 +3656,143 @@ def _apply_wall_simplify(moves, tol_mm: float, filament_flow: float):
     return simplified_moves, stats
 
 
+def _orient_xy(ax, ay, bx, by, cx, cy) -> float:
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+
+
+def _segment_crosses_printed(ax, ay, bx, by, cx, cy, dx, dy, eps: float = 1e-7) -> bool:
+    """True when travel AB crosses wall CD strictly inside AB.
+
+    Same predicate the crossing grader uses. A door that merely starts or
+    ends on the wall is not a crossing.
+    """
+    o1 = _orient_xy(ax, ay, bx, by, cx, cy)
+    o2 = _orient_xy(ax, ay, bx, by, dx, dy)
+    o3 = _orient_xy(cx, cy, dx, dy, ax, ay)
+    o4 = _orient_xy(cx, cy, dx, dy, bx, by)
+    if abs(o1) <= eps and abs(o2) <= eps:
+        def proj(px, py) -> float:
+            return (px - ax) * (bx - ax) + (py - ay) * (by - ay)
+
+        span = proj(bx, by)
+        if abs(span) <= eps:
+            return False
+        lo, hi = sorted((proj(cx, cy), proj(dx, dy)))
+        a, b = (0.0, span) if span > 0 else (span, 0.0)
+        return min(hi, b) - max(lo, a) > eps * max(1.0, abs(span))
+    if o1 * o2 < -eps and o3 * o4 < -eps:
+        return True
+
+    def interior_hit(px, py) -> bool:
+        if math.hypot(px - ax, py - ay) <= 1e-6 or math.hypot(px - bx, py - by) <= 1e-6:
+            return False
+        abx, aby = bx - ax, by - ay
+        ab2 = abx * abx + aby * aby
+        if ab2 <= eps:
+            return False
+        t = ((px - ax) * abx + (py - ay) * aby) / ab2
+        if t <= eps or t >= 1.0 - eps:
+            return False
+        return math.hypot(px - (ax + t * abx), py - (ay + t * aby)) <= 1e-5
+
+    if abs(o1) <= eps and interior_hit(cx, cy):
+        return True
+    if abs(o2) <= eps and interior_hit(dx, dy):
+        return True
+    return False
+
+
+def _crosses_printed(start, end, edges) -> bool:
+    ax, ay = float(start[0]), float(start[1])
+    bx, by = float(end[0]), float(end[1])
+    for ex0, ey0, ex1, ey1 in edges:
+        if _segment_crosses_printed(ax, ay, bx, by, ex0, ey0, ex1, ey1):
+            return True
+    return False
+
+
+def _printed_wall_edges(moves, kind: str):
+    """Edges and vertices of one wall feature, at the millimetre the G-code prints."""
+    edges = []
+    vertices = []
+    for feature, pts, _width, _speed, _tag in moves:
+        if feature != kind or not pts or len(pts) < 2:
+            continue
+        prev = None
+        for point in pts:
+            printed = _printed_point(point)
+            if prev is not None and prev != printed:
+                edges.append((prev[0], prev[1], printed[0], printed[1]))
+                vertices.append(prev)
+                vertices.append(printed)
+            prev = printed
+    return edges, vertices
+
+
+def _seat_travel_doors(moves):
+    """Put a comb door back on the inner wall after that wall is simplified.
+
+    The comb is built on the planner polyline. Simplify then replaces the
+    wall with a chord up to the deviation tolerance, and a door that was a
+    vertex of the old wall now sits a few hundredths off the chord. The stub
+    from that door to the outer-wall start clips the chord. The nozzle still
+    leaves along the normal: the door moves to the nearest printed vertex
+    the stub can leave from without crossing the wall.
+    """
+    inner_edges, inner_vertices = _printed_wall_edges(moves, "inner")
+    if not inner_edges:
+        return moves
+    outer_edges, _outer_vertices = _printed_wall_edges(moves, "outer")
+    walls = inner_edges + outer_edges
+    grid = {}
+    for vertex in inner_vertices:
+        grid.setdefault((int(math.floor(vertex[0])), int(math.floor(vertex[1]))), []).append(vertex)
+    seated = []
+    for kind, pts, width, speed, tag in moves:
+        if kind != "travel" or not pts or len(pts) < 3:
+            seated.append((kind, pts, width, speed, tag))
+            continue
+        # Keep full precision on every point we do not move. Rounding the
+        # travel's last point changes the first extrusion segment's E.
+        points = [(float(point[0]), float(point[1])) for point in pts]
+        for _pass in range(3):
+            changed = False
+            last = len(points) - 1
+            for index in range(1, last):
+                left = _printed_point(points[index - 1])
+                door = _printed_point(points[index])
+                right = _printed_point(points[index + 1])
+                if not (
+                    _crosses_printed(left, door, inner_edges)
+                    or _crosses_printed(door, right, inner_edges)
+                ):
+                    continue
+                cx, cy = int(math.floor(door[0])), int(math.floor(door[1]))
+                best = None
+                for ix in range(cx - 2, cx + 3):
+                    for iy in range(cy - 2, cy + 3):
+                        for vertex in grid.get((ix, iy), ()):
+                            dist = math.hypot(vertex[0] - door[0], vertex[1] - door[1])
+                            if dist <= 1e-9 or dist > 1.0:
+                                continue
+                            if vertex == left or vertex == right:
+                                continue
+                            if _crosses_printed(left, vertex, walls) or _crosses_printed(vertex, right, walls):
+                                continue
+                            if best is None or dist < best[0]:
+                                best = (dist, vertex)
+                if best is not None and best[1] != door:
+                    points[index] = best[1]
+                    changed = True
+            if not changed:
+                break
+        # The first and last points are extrusion ends. Keep them verbatim so
+        # the next bead's length, and its E, do not move.
+        middle = _dedupe_path(points[1:-1]) if len(points) > 2 else []
+        seated.append((kind, [points[0], *middle, points[-1]], width, speed, tag))
+    return seated
+
+
 def _retract_summary(entries) -> dict:
     counts = {}
     emitted = 0
@@ -3732,6 +3938,9 @@ def build_gcode(
             moves.append(("travel", path, None, PROD_TRAVEL, kind))
         if wall_tol > 0:
             moves, layer_stats = _apply_wall_simplify(moves, wall_tol, filament_flow)
+            # Simplify moves the inner wall after the comb was built. Seat the
+            # door on the printed vertex so the stub does not clip the chord.
+            moves = _seat_travel_doors(moves)
             for key in wall_stats:
                 if key.startswith("max_"):
                     wall_stats[key] = max(wall_stats[key], layer_stats[key])
@@ -3805,6 +4014,8 @@ def build_gcode(
             belt_mm_s = profile.belt_mm_s
         if out.retract_optimize:
             out.comb_zones = build_comb_zones(_comb_source_polygons(plan), plan["wall_w"])
+            inners = _polygon_parts(plan.get("inners"))
+            out.inner_comb_zones = build_comb_zones(inners, plan["wall_w"]) if inners else None
         first_layer = index == first_printed_index
         for kind, pts, width, speed, tag in moves:
             if kind == "travel":
