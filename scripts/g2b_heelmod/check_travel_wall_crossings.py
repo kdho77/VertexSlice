@@ -254,6 +254,8 @@ def _empty_bucket() -> dict[str, int]:
     return {
         "perimeter_crossings": 0,
         "outer_only_crossings": 0,
+        "inner_crossings": 0,
+        "inner_seam_approaches": 0,
         "seam_approaches": 0,
         "surface_crossings": 0,
         "skin_interior_travels": 0,
@@ -299,6 +301,7 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
                 "z": None,
                 "outer": [],
                 "overhang": [],
+                "inner": [],
                 "surface": [],
                 "travels": [],
                 "gap_mm": 0.0,
@@ -390,6 +393,8 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
                 layer["outer"].append(edge)
             elif typ == OVERHANG:
                 layer["overhang"].append(edge)
+            elif typ == "Inner wall":
+                layer["inner"].append(edge)
             elif typ in SURFACE_TYPES:
                 layer["surface"].append(edge)
             arm_hop = False
@@ -425,8 +430,10 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
         z_layer = layer["z"] if layer["z"] is not None else 0.0
         outer_edges = layer["outer"]
         peri_edges = outer_edges + layer["overhang"]
+        inner_edges = layer["inner"]
         outer_grid = _Grid(outer_edges)
         peri_grid = _Grid(peri_edges)
+        inner_grid = _Grid(inner_edges) if inner_edges else None
         surf_grid = _Grid(layer["surface"])
         closed, open_n, rings = _chain_polygons(outer_edges)
         if closed:
@@ -467,8 +474,14 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
                     bucket["gap_exit_crossings"] += 1
                 if tr["seam_block"]:
                     bucket["seam_block_crossings"] += 1
-                if len(samples) < sample_limit:
-                    samples.append({
+            if inner_grid is not None and inner_grid.hits(x0, y0, x1, y1):
+                on_inner = inner_grid.near_endpoint(x0, y0, seam_mm) or inner_grid.near_endpoint(x1, y1, seam_mm)
+                if on_inner:
+                    bucket["inner_seam_approaches"] += 1
+                else:
+                    bucket["inner_crossings"] += 1
+            if hit_peri and not on_wall and len(samples) < sample_limit:
+                samples.append({
                         "layer": index,
                         "z": round(z_layer, 3),
                         "feature": feat,

@@ -209,7 +209,11 @@ class _LightProfile:
         self.cap_sparse = False
         self.per_layer_fan = True
         self.match_spacing_slowdown = False
-        self.retract_mm = 0.0
+        # The Orca filament profile leaves retraction at 0 and a later pass
+        # inserts the t3038 1.5 mm travel retract. Native never ran that pass,
+        # so the whole file had only the end-gcode `G1 E-1`. Emit the same
+        # 1.5 mm here. Extrusion length is unchanged.
+        self.retract_mm = RETRACT_MM
         self.opening_fans = False
         self.title = "native ApexLight"
         self.density = APEXLIGHT_FILAMENT_DENSITY_G_PER_CM3
@@ -1480,6 +1484,7 @@ def _plan_layer(
         "material": material,
         "bond_region": bond_region,
         "outers": outers,
+        "inners": inners,
         "density_percent": density_percent,
     }
 
@@ -1576,11 +1581,31 @@ def _wall_lines(plan):
     return plan["_walls"]
 
 
+def _polygon_parts(polys):
+    parts = []
+    for poly in polys or []:
+        if poly is None or poly.is_empty:
+            continue
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        if poly.is_empty:
+            continue
+        if poly.geom_type == "Polygon":
+            parts.append(poly)
+        elif poly.geom_type == "MultiPolygon":
+            parts.extend(part for part in poly.geoms if not part.is_empty and part.geom_type == "Polygon")
+    return parts
+
+
 def _plan_cache(plan):
     """One travel cache per layer. The seam move and the layer entry were rebuilding it."""
     cached = plan.get("_travel")
     if cached is None:
         cached = _travel_cache(plan.get("material"), _wall_lines(plan))
+        # Pinned outer centerlines, so a belt seam at Y 0.090 is on the wall
+        # the G-code prints. The raw inset still sits at Y 0.5.
+        cached["wall_outers"] = _comb_source_polygons(plan)
+        cached["wall_inners"] = _polygon_parts(plan.get("inners"))
         plan["_travel"] = cached
     return cached
 
@@ -2156,9 +2181,200 @@ def _finish_travel(path, kind, cache):
     return path, kind
 
 
+def _path_blocked(path, walls) -> bool:
+    """True when any segment meets a wall away from its own endpoints."""
+    if not path or len(path) < 2:
+        return False
+    for start, end in zip(path, path[1:]):
+        if _blocked_by_wall(LineString([start, end]), walls):
+            return True
+    return False
+
+
+def _owns_loop(host, poly) -> bool:
+    if host is None or host.is_empty or poly is None or poly.is_empty:
+        return False
+    point = poly.representative_point()
+    return bool(host.covers(point) or host.distance(point) <= 0.8)
+
+
+def _wall_pair(cache, home):
+    """Pinned outer centerline and the inner wall inside that same loop."""
+    outers = [] if cache is None else (cache.get("wall_outers") or [])
+    inners = [] if cache is None else (cache.get("wall_inners") or [])
+    outer = None
+    for poly in outers:
+        if home is None or _owns_loop(home, poly) or _owns_loop(poly, home):
+            if outer is None or poly.area > outer.area:
+                outer = poly
+    if outer is None and len(outers) == 1:
+        outer = outers[0]
+    inner = None
+    host = outer if outer is not None else home
+    for poly in inners:
+        if _owns_loop(host, poly):
+            if inner is None or poly.area > inner.area:
+                inner = poly
+    return outer, inner
+
+
+def _layer_geom(cache, poly):
+    from comb_travel import _LayerGeom
+
+    store = cache.setdefault("inside_geoms", {})
+    key = id(poly) if poly is not None else 0
+    if key in store:
+        return store[key]
+    outer, inner = _wall_pair(cache, poly)
+    boundary = outer if outer is not None else poly
+    geom = None if boundary is None else _LayerGeom(boundary, inner)
+    store[key] = geom
+    return geom
+
+
+def _near_wall(point, walls, tol=0.55) -> bool:
+    if walls is None or walls.is_empty:
+        return False
+    return float(Point(float(point[0]), float(point[1])).distance(walls)) <= tol
+
+
+def _cached_inset(cache, geom, source, depth: float):
+    """One inset polygon per loop. ``source`` is ``inner`` or ``outer``."""
+    store = cache.setdefault("inset_perimeters", {})
+    key = (id(geom), source, round(depth, 3))
+    if key in store:
+        return store[key]
+    base = None if geom is None else (geom.perimeter if source == "inner" else geom.outer)
+    ring = None
+    if base is not None and not base.is_empty:
+        inset = base.buffer(-float(depth), join_style=2, mitre_limit=2.0)
+        parts = _polygon_parts([inset])
+        if parts:
+            ring = max(parts, key=lambda poly: poly.area)
+    store[key] = ring
+    return ring
+
+
+def _doors_blocked(path, walls) -> bool:
+    """The end connectors are the only places a walk may meet a wall."""
+    if not path or len(path) < 2:
+        return True
+    pairs = [(path[0], path[1])]
+    if len(path) > 2:
+        pairs.append((path[-2], path[-1]))
+    for start, end in pairs:
+        if _blocked_by_wall(LineString([start, end]), walls):
+            return True
+    return False
+
+
+def _accept_inside(path, walls, cache):
+    """Keep a route that stays in the part. Only the end doors are wall-tested.
+
+    The middle is an inset walk, so it is not intersected once per vertex.
+    A short door is split onto the wall. A long chord that still crosses is refused.
+    """
+    if not path or len(path) < 2:
+        return None
+    seated = _seat_end_doors(path, walls)
+    if _doors_blocked(seated, walls) or not _stays_inside(seated, cache):
+        return None
+    return seated
+
+
+def _seat_end_doors(path, walls, limit=4.0):
+    """Split only the first and last segment where a short door crosses a wall."""
+    if not path or len(path) < 2 or walls is None or walls.is_empty:
+        return [(float(point[0]), float(point[1])) for point in path]
+    points = [(float(point[0]), float(point[1])) for point in path]
+    slots = [0]
+    if len(points) > 2:
+        slots.append(len(points) - 2)
+
+    def split(start, end):
+        line = LineString([start, end])
+        if line.length < 1e-6 or line.length >= limit or not _blocked_by_wall(line, walls):
+            return [end]
+        extras = []
+        for point in _geom_points(line.intersection(walls)):
+            dist = float(line.project(point))
+            if 0.05 < dist < line.length - 0.05:
+                extras.append((dist, (float(point.x), float(point.y))))
+        extras.sort()
+        out = []
+        prev = start
+        for _dist, point in extras:
+            if math.hypot(point[0] - prev[0], point[1] - prev[1]) > 1e-4:
+                out.append(point)
+                prev = point
+        if math.hypot(end[0] - prev[0], end[1] - prev[1]) > 1e-4:
+            out.append(end)
+        return out
+
+    # Apply the last door first so the first door's indexes stay put.
+    for index in sorted(slots, reverse=True):
+        start = points[index]
+        end = points[index + 1]
+        mid = split(start, end)
+        if mid != [end]:
+            points[index + 1 : index + 2] = mid
+    return points
+
+
+def _route_inside_walls(start, end, poly, cache):
+    """Orca reduce-crossing-wall, then the 0.5 mm heel walk.
+
+    The comb boundary is the inner wall when this loop has one, else the
+    outer wall. A straight chord across either wall is not returned.
+    The 0.55 mm inset is the half-bead clearance Orca uses. The heavier
+    inset search runs only when that walk still crosses a wall.
+    """
+    from comb_travel import plan_travel, route_in_polygon
+
+    if cache is None:
+        return None
+    geom = _layer_geom(cache, poly)
+    if geom is None:
+        return None
+    walls = cache.get("walls")
+    # 0.55 mm inside the inner wall is Orca's half-bead clearance. 0.50 mm
+    # inside the outer wall is the heel route, used when the inner inset
+    # does not reach the belt seam. Both rings are cached per layer.
+    for source, depth, kind in (("inner", 0.55, "orca"), ("outer", 0.50, "heel")):
+        ring = _cached_inset(cache, geom, source, depth)
+        if ring is None:
+            continue
+        seated = _accept_inside(route_in_polygon(start, end, ring), walls, cache)
+        if seated is not None:
+            return seated, kind if geom.inner is not None or source == "outer" else "comb"
+    # A thin neck has no 0.55 mm inset. One search, not once per vertex.
+    path, kind = plan_travel(
+        start,
+        end,
+        geom,
+        _near_wall(start, walls),
+        _near_wall(end, walls),
+    )
+    seated = _accept_inside(path, walls, cache)
+    if seated is not None:
+        label = kind if kind in ("clean", "orca", "heel") else "comb"
+        return seated, label
+    return None
+
+
 def _comb(start, end, poly, cache):
     """A path that stays inside one loop, or None when every candidate leaks."""
     from comb_travel import _LayerGeom, heel_route, plan_travel, route_in_polygon
+
+    walls = None if cache is None else cache.get("walls")
+    straight = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+    # A chord inside the outline still crosses the inner wall on the way to
+    # the belt seam. Route that inside the innermost perimeter first. The
+    # outline walk below keeps a notch, and it used to return this chord.
+    if _blocked_by_wall(straight, walls):
+        routed = _route_inside_walls(start, end, poly, cache)
+        if routed is not None:
+            return routed
 
     grown, _ready = _notch_zone(cache)
     # A notch-free route is the straight chord when that chord stays in the
@@ -2167,7 +2383,8 @@ def _comb(start, end, poly, cache):
     if poly is not None and grown is not None:
         routed = _route_segment(start, end, poly, grown)
         if routed is not None and not _notch_leak(routed, cache.get("material"), grown):
-            return routed, "comb"
+            if not _path_blocked(routed, walls):
+                return routed, "comb"
     geoms = None if cache is None else cache.setdefault("geoms", {})
     geom = None if geoms is None else geoms.get(id(poly))
     if geom is None:
@@ -2175,13 +2392,13 @@ def _comb(start, end, poly, cache):
         if geoms is not None:
             geoms[id(poly)] = geom
     path, _kind = plan_travel(start, end, geom, False, False)
-    if path is not None and _stays_inside(path, cache):
+    if path is not None and _stays_inside(path, cache) and not _path_blocked(path, walls):
         return path, _kind
     routed = route_in_polygon(start, end, poly)
-    if routed and _stays_inside(routed, cache):
+    if routed and _stays_inside(routed, cache) and not _path_blocked(routed, walls):
         return routed, "comb"
     heel = heel_route(start, end, poly)
-    if heel and _stays_inside(heel, cache):
+    if heel and _stays_inside(heel, cache) and not _path_blocked(heel, walls):
         return heel, "heel"
     return None
 
@@ -3303,12 +3520,22 @@ def build_gcode(
                     out.x, out.y = seam
         # Bare belt advance at the current nozzle X Y. The seam move is a later travel.
         # The motion flag drops a Z word only when it would not move the belt.
+        # Every later layer change retracts 0.5 mm around that Z, the t3038
+        # layer-change pair. The first layer has not printed yet, so it does not.
+        # In-layer travels longer than 2 mm still take their own 1.5 mm pair.
         z_text = f"G1 Z{section['c']:.3f} F{travel_f}"
+        layer_change = out.z is not None
+        emit_z = True
         if out.motion_optimize and out.z is not None and f"{section['c']:.3f}" == f"{out.z:.3f}":
             out.motion_dropped += 1
-        else:
+            emit_z = False
+        if layer_change and emit_z:
+            out.add("G1 E-0.5 F%d" % out._retract_feed())
+        if emit_z:
             out.add(z_text)
             out.z = section["c"]
+        if layer_change and emit_z:
+            out.add("G1 E0.50 F%d" % out._retract_feed())
         belt_mm_s = None
         if profile is not None and index != first_printed_index:
             belt_mm_s = profile.belt_mm_s
