@@ -40,6 +40,7 @@ from constants import (
 from extrusion import bead_area, extrusion_length
 from gyroid import gyroid_chains
 from meshio import read_stl
+import native_profile as _native_profile
 from toolpath_opt import (
     FlowPath,
     baseline_retract_reason,
@@ -3391,6 +3392,7 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
                 unrouted += 1
     from native_validate import _scan_gcode, belt_start_defects, motion_defects
 
+    _native_profile.push("validation_geometry")
     zones = []
     toolpaths = []
     for index, plan in enumerate(plans):
@@ -3404,6 +3406,7 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
                 lines.append(LineString(pts))
         zones.append(zone)
         toolpaths.append(unary_union(lines) if lines else None)
+    _native_profile.pop()
     scan = _scan_gcode(text)
     motion = motion_defects(text, zones, toolpaths, island_hops=True, scan=scan)
     belt = belt_start_defects(text, sections, scan=scan)
@@ -3948,6 +3951,7 @@ def build_gcode(
                     wall_stats[key] += layer_stats[key]
         moves_by_layer.append(moves)
         prev = _end_point(moves) or prev
+    _native_profile.push("gcode_emission")
     out = _Out()
     if profile is not None:
         out.retract_mm = profile.retract_mm
@@ -4034,6 +4038,7 @@ def build_gcode(
     for line in _production_end(out.filament, len(sections), grams):
         out.add(line)
     text = "\n".join(out.lines) + "\n"
+    _native_profile.pop()
     report = _validate(sections, plans, moves_by_layer, text)
     report["filament_mm"] = round(out.filament, 2)
     if grams is not None:
@@ -4073,18 +4078,29 @@ def slice_stl(
     motion_optimize=None,
     emit=None,
 ) -> tuple[str, dict]:
+    _native_profile.start()
     try:
         triangles = read_stl(Path(path))
     except (OSError, ValueError, struct.error) as exc:
+        _native_profile.finish()
         raise NativeUnsupported(f"unreadable mesh: {exc}") from exc
-    return build_gcode(
-        triangles,
-        x_offset=x_offset,
-        density_percent=density_percent,
-        regions=regions,
-        material=material,
-        wall_simplify_mm=wall_simplify_mm,
-        retract_optimize=retract_optimize,
-        motion_optimize=motion_optimize,
-        emit=emit,
-    )
+    try:
+        text, report = build_gcode(
+            triangles,
+            x_offset=x_offset,
+            density_percent=density_percent,
+            regions=regions,
+            material=material,
+            wall_simplify_mm=wall_simplify_mm,
+            retract_optimize=retract_optimize,
+            motion_optimize=motion_optimize,
+            emit=emit,
+        )
+    finally:
+        profile = _native_profile.finish()
+    if profile is not None:
+        report["profile"] = profile
+    return text, report
+
+
+_native_profile.install(sys.modules[__name__])
