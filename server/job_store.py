@@ -607,7 +607,7 @@ class PostgresJobStore(JobStore):
                     INSERT INTO vertexslice_slice_jobs (
                         job_id, status, queued_at, profile_id, material_id, suffix, filename,
                         overrides_json, belt_insole_place, timeout_s, model_bytes, gcode, headers_json
-                    ) VALUES (%s, 'queued', %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL)
+                    ) VALUES (%s, 'queued', %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, %s)
                     """,
                     (
                         job.job_id,
@@ -620,6 +620,9 @@ class PostgresJobStore(JobStore):
                         job.belt_insole_place,
                         int(job.timeout_s),
                         job.model_bytes,
+                        None
+                        if not job.headers
+                        else json.dumps(job.headers, separators=(",", ":"), sort_keys=True),
                     ),
                 )
                 row = self._conn.execute(

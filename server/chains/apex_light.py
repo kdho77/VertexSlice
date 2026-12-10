@@ -166,6 +166,8 @@ def _run_apex_light_native(
     }
     if prep_meta.get("regions_applied") is not None:
         stats["regions_applied"] = prep_meta["regions_applied"]
+    if isinstance(native_report.get("profile"), dict):
+        stats["native_profile"] = native_report["profile"]
     if owned:
         stats["work_dir"] = str(work)
     from server.region_infill import attach_region_placement

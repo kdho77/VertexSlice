@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -23,7 +25,9 @@ from server.jobs import (
     DEFAULT_RETENTION_S,
     PreparedSlice,
     SliceJobQueue,
+    accept_correlation_id,
     configure_slice_logger,
+    correlation_headers,
     slice_executor_from_env,
     slice_workers_from_env,
 )
@@ -190,6 +194,49 @@ def _phase_headers(stats: dict, prep_s: float, region_s: float) -> dict[str, str
     }
 
 
+_PROFILE_OP = re.compile(r"^[a-z0-9_]{1,64}$")
+_PROFILE_HEADER_MAX = 2048
+
+
+def compact_native_profile(profile: object) -> str | None:
+    """Op name to seconds and call count. No paths. Absent unless profiling ran."""
+    if not isinstance(profile, dict):
+        return None
+    rows: list[tuple[str, float, int]] = []
+    for item in profile.get("ops") or []:
+        if not isinstance(item, dict):
+            continue
+        op = item.get("op")
+        if not isinstance(op, str) or not _PROFILE_OP.fullmatch(op):
+            continue
+        try:
+            seconds = round(float(item.get("s")), 4)
+        except (TypeError, ValueError):
+            seconds = 0.0
+        try:
+            calls = int(item.get("entries"))
+        except (TypeError, ValueError):
+            calls = 0
+        rows.append((op, seconds, calls))
+    rows.sort(key=lambda row: (-row[1], row[0]))
+
+    def encode(items: list[tuple[str, float, int]]) -> str:
+        payload = {op: {"s": seconds, "calls": calls} for op, seconds, calls in items}
+        return json.dumps(payload, separators=(",", ":"), sort_keys=True)
+
+    text = encode(rows)
+    while rows and len(text.encode("utf-8")) >= _PROFILE_HEADER_MAX:
+        rows.pop()
+        text = encode(rows)
+    return text
+
+
+def _native_profile_header(stats: dict) -> str | None:
+    if "native_profile" not in stats:
+        return None
+    return compact_native_profile(stats.get("native_profile"))
+
+
 def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
     """Run one slice. Raises the same exceptions the sync handler turns into HTTP errors.
 
@@ -244,15 +291,19 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
             region_s = time.perf_counter() - t_region
             if region_report["prepared"] and region_report["verified"] < region_report["prepared"]:
                 phase = _phase_headers(stats, prep_s, region_s)
+                fail_headers = {
+                    "X-VertexSlice-Regions": str(region_report["verified"]),
+                    "X-VertexSlice-Regions-Verified": str(region_report["verified"]),
+                    "X-VertexSlice-Regions-Prepared": str(region_report["prepared"]),
+                    **phase,
+                }
+                profile_header = _native_profile_header(stats)
+                if profile_header is not None:
+                    fail_headers["X-Native-Profile"] = profile_header
                 raise HTTPException(
                     status_code=422,
                     detail=format_region_failure(region_report),
-                    headers={
-                        "X-VertexSlice-Regions": str(region_report["verified"]),
-                        "X-VertexSlice-Regions-Verified": str(region_report["verified"]),
-                        "X-VertexSlice-Regions-Prepared": str(region_report["prepared"]),
-                        **phase,
-                    },
+                    headers=fail_headers,
                 )
         phase = _phase_headers(stats, prep_s, region_s)
         headers = {
@@ -273,6 +324,9 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
             headers["X-VertexSlice-Regions"] = str(region_report["verified"])
             headers["X-VertexSlice-Regions-Verified"] = str(region_report["verified"])
             headers["X-VertexSlice-Regions-Prepared"] = str(region_report["prepared"])
+        profile_header = _native_profile_header(stats)
+        if profile_header is not None:
+            headers["X-Native-Profile"] = profile_header
         return gcode_text, headers
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -289,6 +343,7 @@ def build_prepared_slice(stored: StoredJob) -> PreparedSlice:
         raise RuntimeError(f"Unknown profile_id: {stored.profile_id}")
     if stored.model_bytes is None:
         raise RuntimeError("slice job has no model")
+    stored_headers = stored.headers or {}
     return PreparedSlice(
         model_bytes=stored.model_bytes,
         suffix=stored.suffix,
@@ -299,6 +354,8 @@ def build_prepared_slice(stored: StoredJob) -> PreparedSlice:
         overrides=dict(stored.overrides),
         belt_insole_place=stored.belt_insole_place,
         timeout_s=stored.timeout_s,
+        export_id=accept_correlation_id(stored_headers.get("X-Export-Id")),
+        foot_id=accept_correlation_id(stored_headers.get("X-Foot-Id")),
     )
 
 
@@ -390,6 +447,19 @@ def _slice_response(item):
     return PlainTextResponse(content=item.text, media_type="text/plain", headers=item.headers)
 
 
+def _bind_correlation(prepared: PreparedSlice, export_header: str | None, foot_header: str | None) -> tuple[str, str]:
+    export_id = accept_correlation_id(export_header)
+    foot_id = accept_correlation_id(foot_header)
+    prepared.export_id = export_id
+    prepared.foot_id = foot_id
+    return export_id, foot_id
+
+
+def _raise_slice_http(status: int, detail: str, export_id: str, foot_id: str, exc: BaseException) -> None:
+    echoed = correlation_headers(export_id, foot_id)
+    raise HTTPException(status_code=status, detail=detail, headers=echoed or None) from exc
+
+
 @app.post("/v1/slice", response_class=PlainTextResponse)
 async def slice_endpoint(
     request: Request,
@@ -415,25 +485,28 @@ async def slice_endpoint(
         default=None,
         description="Filament: apex_core (default), apex_comfort, apex_forge, apex_bounce, apex_light",
     ),
+    x_export_id: str | None = Header(default=None, alias="X-Export-Id"),
+    x_foot_id: str | None = Header(default=None, alias="X-Foot-Id"),
     _: None = Depends(require_api_key),
 ):
     prepared = await _validated_slice(
         profile_id, model, wall_loops, infill_density, print_direction, belt_insole_place, material
     )
+    export_id, foot_id = _bind_correlation(prepared, x_export_id, x_foot_id)
     item = slice_queue.submit_sync(prepared)
     outcome = await _await_slice(item, request)
     if outcome == "cancelled":
-        return Response(status_code=499)
+        return Response(status_code=499, headers=correlation_headers(export_id, foot_id) or None)
     try:
         return _slice_response(item)
     except ModifierRegionsNotApplied as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _raise_slice_http(422, str(exc), export_id, foot_id, exc)
     except ThreemfError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        _raise_slice_http(400, str(exc), export_id, foot_id, exc)
     except SliceTimeoutError as exc:
-        raise HTTPException(status_code=504, detail=str(exc)) from exc
+        _raise_slice_http(504, str(exc), export_id, foot_id, exc)
     except NativeSliceFailed as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _raise_slice_http(422, str(exc), export_id, foot_id, exc)
 
 
 @app.post("/v1/slice/jobs")
@@ -460,14 +533,21 @@ async def slice_job_endpoint(
         default=None,
         description="Filament: apex_core (default), apex_comfort, apex_forge, apex_bounce, apex_light",
     ),
+    x_export_id: str | None = Header(default=None, alias="X-Export-Id"),
+    x_foot_id: str | None = Header(default=None, alias="X-Foot-Id"),
     _: None = Depends(require_api_key),
 ):
     # Same multipart fields and the same 4xx as POST /v1/slice. Keep the two signatures together.
     prepared = await _validated_slice(
         profile_id, model, wall_loops, infill_density, print_direction, belt_insole_place, material
     )
+    export_id, foot_id = _bind_correlation(prepared, x_export_id, x_foot_id)
     job_id, position = slice_queue.enqueue(prepared, uuid.uuid4().hex)
-    return JSONResponse({"job_id": job_id, "status": "queued", "position": position}, status_code=202)
+    return JSONResponse(
+        {"job_id": job_id, "status": "queued", "position": position},
+        status_code=202,
+        headers=correlation_headers(export_id, foot_id) or None,
+    )
 
 
 @app.get("/v1/slice/jobs/{job_id}")

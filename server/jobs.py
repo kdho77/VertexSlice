@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import os
+import re
 import signal
 import threading
 import time
@@ -92,6 +93,8 @@ class PreparedSlice:
     overrides: dict
     belt_insole_place: bool
     timeout_s: int
+    export_id: str = ""
+    foot_id: str = ""
 
 
 @dataclass(eq=False)
@@ -136,6 +139,41 @@ def configure_slice_logger() -> logging.Logger:
         logger.setLevel(logging.INFO)
         logger.propagate = False
     return logger
+
+
+_CORRELATION_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def accept_correlation_id(value: str | None) -> str:
+    """Export and foot ids are optional. Anything else is ignored, not logged."""
+    if value is None or not _CORRELATION_ID.fullmatch(value):
+        return ""
+    return value
+
+
+def correlation_headers(export_id: str, foot_id: str) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    if export_id:
+        headers["X-Export-Id"] = export_id
+    if foot_id:
+        headers["X-Foot-Id"] = foot_id
+    return headers
+
+
+def append_slice_instrumentation(
+    headers: dict[str, str] | None,
+    export_id: str = "",
+    foot_id: str = "",
+) -> dict[str, str]:
+    """Keep the runner's header order. Correlation and the profile summary are appended."""
+    out = {str(key): str(value) for key, value in dict(headers or {}).items()}
+    profile = out.pop("X-Native-Profile", None)
+    out.pop("X-Export-Id", None)
+    out.pop("X-Foot-Id", None)
+    out.update(correlation_headers(export_id, foot_id))
+    if profile:
+        out["X-Native-Profile"] = profile
+    return out
 
 
 def annotate_queue_timing(
@@ -200,6 +238,8 @@ def log_slice_timing(
     suffix: str,
     queue_wait_s: float,
     arrived_at: datetime | None,
+    export_id: str = "",
+    foot_id: str = "",
 ) -> None:
     headers: dict[str, str] = dict(item.headers or {})
     if not headers and isinstance(item.error, HTTPException) and item.error.headers:
@@ -210,7 +250,7 @@ def log_slice_timing(
         total = f"{max(0.0, (_utcnow() - arrived_at).total_seconds()):.3f}"
     outcome = "ok" if item.error is None else type(item.error).__name__
     configure_slice_logger().info(
-        "slice_timing queue_wait_s=%s prep_s=%s slice_s=%s region_verify_s=%s total_s=%s profile=%s material=%s suffix=%s outcome=%s",
+        "slice_timing queue_wait_s=%s prep_s=%s slice_s=%s region_verify_s=%s total_s=%s profile=%s material=%s suffix=%s outcome=%s export_id=%s foot_id=%s",
         queue,
         headers.get("X-Prep-Seconds", ""),
         headers.get("X-Slice-Seconds", ""),
@@ -220,6 +260,8 @@ def log_slice_timing(
         material_id,
         suffix,
         outcome,
+        export_id,
+        foot_id,
     )
 
 
@@ -324,6 +366,7 @@ class _PoolGroup:
 
 
 def stored_from_prepared(prepared: PreparedSlice, job_id: str) -> StoredJob:
+    echoed = correlation_headers(prepared.export_id, prepared.foot_id)
     return StoredJob(
         job_id=job_id,
         queued_at=_utcnow(),
@@ -335,6 +378,7 @@ def stored_from_prepared(prepared: PreparedSlice, job_id: str) -> StoredJob:
         belt_insole_place=prepared.belt_insole_place,
         timeout_s=prepared.timeout_s,
         model_bytes=prepared.model_bytes,
+        headers=echoed or None,
     )
 
 
@@ -588,6 +632,14 @@ class SliceJobQueue:
         profile_id = ""
         material_id = ""
         suffix = ""
+        export_id = ""
+        foot_id = ""
+        if item.prepared is not None:
+            export_id = item.prepared.export_id
+            foot_id = item.prepared.foot_id
+        elif item.stored is not None and item.stored.headers:
+            export_id = accept_correlation_id(item.stored.headers.get("X-Export-Id"))
+            foot_id = accept_correlation_id(item.stored.headers.get("X-Foot-Id"))
         try:
             if item.cancel.is_set():
                 item.error = RequestCancelled()
@@ -598,16 +650,26 @@ class SliceJobQueue:
                     item.error = RequestCancelled()
                     return
                 prepared = self._prepare(item.stored)
+            export_id = prepared.export_id
+            foot_id = prepared.foot_id
             profile_id = prepared.profile_id
             material_id = prepared.material_id
             suffix = prepared.suffix
             text, headers = self._run_slice(item, prepared, slot)
             item.text = text
-            item.headers = annotate_queue_timing(headers, queue_wait_s, item.arrived_at)
+            item.headers = append_slice_instrumentation(
+                annotate_queue_timing(headers, queue_wait_s, item.arrived_at),
+                export_id,
+                foot_id,
+            )
         except Exception as exc:
             item.error = exc
             if isinstance(exc, HTTPException):
-                exc.headers = annotate_queue_timing(exc.headers, queue_wait_s, item.arrived_at)
+                exc.headers = append_slice_instrumentation(
+                    annotate_queue_timing(exc.headers, queue_wait_s, item.arrived_at),
+                    export_id,
+                    foot_id,
+                )
             if not isinstance(exc, RequestCancelled):
                 log_slice_error(exc)
         finally:
@@ -618,7 +680,16 @@ class SliceJobQueue:
             item.prepared = None
             if item.error is None and item.text is None and not item.cancel.is_set():
                 item.error = RuntimeError("slice produced no gcode")
-            log_slice_timing(item, profile_id, material_id, suffix, queue_wait_s, item.arrived_at)
+            log_slice_timing(
+                item,
+                profile_id,
+                material_id,
+                suffix,
+                queue_wait_s,
+                item.arrived_at,
+                export_id,
+                foot_id,
+            )
             self._finish_stored(item)
             with self._cv:
                 self._active.pop(item, None)
