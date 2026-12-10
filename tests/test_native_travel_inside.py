@@ -59,10 +59,10 @@ FIRST_EXTRUSION = {
 # In-layer 1.5 mm retracts after the inside route. Routing lengthens a few
 # chords past 2 mm, so the count is higher than the pre-fix file.
 RETRACT_15 = {
-    ("left", "core"): 4923,
-    ("left", "light"): 4924,
-    ("right", "core"): 5078,
-    ("right", "light"): 5079,
+    ("left", "core"): 5052,
+    ("left", "light"): 5053,
+    ("right", "core"): 5175,
+    ("right", "light"): 5176,
 }
 
 

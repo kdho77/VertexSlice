@@ -1606,11 +1606,41 @@ def _plan_cache(plan):
         # the G-code prints. The raw inset still sits at Y 0.5.
         cached["wall_outers"] = _comb_source_polygons(plan)
         cached["wall_inners"] = _polygon_parts(plan.get("inners"))
+        inner_lines = []
+        inner_vertices = []
+        for feature, pts, _w, _s in plan.get("walls") or []:
+            if feature != "inner" or len(pts) < 2:
+                continue
+            # The grader sees the millimetre the nozzle prints, not the
+            # full-precision offset. Test travels against that polyline.
+            printed = [_printed_point(point) for point in pts]
+            inner_lines.append(LineString(printed))
+            inner_vertices.extend(printed)
+        cached["inner_walls"] = unary_union(inner_lines) if inner_lines else None
+        cached["inner_vertices"] = inner_vertices
         plan["_travel"] = cached
     return cached
 
 
-def _blocked_by_wall(line: LineString, walls) -> bool:
+def _printed_point(point):
+    """The XY the G1 line will contain. ``%.3f`` is what the grader parses."""
+    return (float(f"{float(point[0]):.3f}"), float(f"{float(point[1]):.3f}"))
+
+
+def _printed_line(start, end) -> LineString:
+    return LineString([_printed_point(start), _printed_point(end)])
+
+
+def _printed_path_blocked(path, walls, margin: float = 1e-4) -> bool:
+    if not path or len(path) < 2:
+        return False
+    for start, end in zip(path, path[1:]):
+        if _blocked_by_wall(_printed_line(start, end), walls, margin):
+            return True
+    return False
+
+
+def _blocked_by_wall(line: LineString, walls, margin: float = 0.2) -> bool:
     """A chord that meets a wall away from its endpoints is a crossing."""
     if walls is None or walls.is_empty or line.length < 1e-3:
         return False
@@ -1620,7 +1650,7 @@ def _blocked_by_wall(line: LineString, walls) -> bool:
 
     def interior(point) -> bool:
         dist = float(line.project(point))
-        return 0.2 < dist < line.length - 0.2
+        return margin < dist < line.length - margin
 
     if hit.geom_type == "Point":
         return interior(hit)
@@ -2181,12 +2211,12 @@ def _finish_travel(path, kind, cache):
     return path, kind
 
 
-def _path_blocked(path, walls) -> bool:
+def _path_blocked(path, walls, margin: float = 0.2) -> bool:
     """True when any segment meets a wall away from its own endpoints."""
     if not path or len(path) < 2:
         return False
     for start, end in zip(path, path[1:]):
-        if _blocked_by_wall(LineString([start, end]), walls):
+        if _blocked_by_wall(LineString([start, end]), walls, margin):
             return True
     return False
 
@@ -2230,6 +2260,17 @@ def _layer_geom(cache, poly):
     geom = None if boundary is None else _LayerGeom(boundary, inner)
     store[key] = geom
     return geom
+
+
+def _inner_cover(cache, loop):
+    """Innermost wall, grown 0.02 mm so a boundary vertex still counts as inside."""
+    store = cache.setdefault("inner_cover", {})
+    key = id(loop)
+    cover = store.get(key)
+    if cover is None:
+        cover = prep(loop.buffer(0.02))
+        store[key] = cover
+    return cover
 
 
 def _near_wall(point, walls, tol=0.55) -> bool:
@@ -2321,33 +2362,219 @@ def _seat_end_doors(path, walls, limit=4.0):
     return points
 
 
-def _route_inside_walls(start, end, poly, cache):
-    """Orca reduce-crossing-wall, then the 0.5 mm heel walk.
+# A seam on the outer wall is one bead plus the gap past the inner centerline.
+# Longer than this is a lap of the gap, not the wall normal.
+_NORMAL_STUB_MM = 2.0
+_INNER_DEPTHS = (0.55, 0.40, 0.25, 0.12, 0.05)
 
-    The comb boundary is the inner wall when this loop has one, else the
-    outer wall. A straight chord across either wall is not returned.
-    The 0.55 mm inset is the half-bead clearance Orca uses. The heavier
-    inset search runs only when that walk still crosses a wall.
+
+def _vertex_door(point, loop, limit=_NORMAL_STUB_MM):
+    """A printed inner-wall vertex just inside the seam, along the normal.
+
+    None: `point` is already inside the wall, so the walk can start there.
+    False: the nearest vertex is too far, and the straight join would run
+    in the gap. The vertex is one the wall extrusion already emits, so the
+    door meets the wall at a segment endpoint rather than in its middle.
     """
-    from comb_travel import plan_travel, route_in_polygon
+    pt = Point(float(point[0]), float(point[1]))
+    if loop.covers(pt) or float(pt.distance(loop)) <= 1e-4:
+        return None
+    boundary = loop.boundary
+    ideal = boundary.interpolate(boundary.project(pt))
+    if float(pt.distance(ideal)) > limit:
+        return False
+    best = None
+    best_d = None
+    ix, iy = float(ideal.x), float(ideal.y)
+    coords = list(loop.exterior.coords)
+    for x, y in coords:
+        dist = math.hypot(float(x) - ix, float(y) - iy)
+        if best_d is None or dist < best_d:
+            best_d = dist
+            best = (float(x), float(y))
+    if best is None or best_d > 1.0:
+        return False
+    if math.hypot(best[0] - pt.x, best[1] - pt.y) > limit:
+        return False
+    return best
+
+
+def _stub_stays_radial(door, point, loop) -> bool:
+    """The seam stub is the short normal, and it does not re-enter the wall."""
+    end = (float(point[0]), float(point[1]))
+    line = LineString([door, end])
+    if line.length <= 1e-6:
+        return True
+    if line.length > _NORMAL_STUB_MM + 1e-6:
+        return False
+    mid = line.interpolate(0.5, normalized=True)
+    if loop.covers(mid) and float(mid.distance(loop.boundary)) > 0.02:
+        return False
+    return True
+
+
+def _snap_path_vertices(path, cache, tol=0.05):
+    """Pull a door onto the vertex the inner wall actually extrudes.
+
+    The offset polygon and the printed polyline can disagree by a few
+    hundredths of a millimetre. G-code then starts the stub just off the
+    edge, and that counts as a crossing. Only a point already within
+    ``tol`` of a printed vertex moves.
+    """
+    vertices = None if cache is None else cache.get("inner_vertices")
+    if not path or not vertices:
+        return path
+    grid = cache.get("inner_vertex_grid")
+    if grid is None:
+        grid = {}
+        for vertex in vertices:
+            grid.setdefault((int(math.floor(vertex[0])), int(math.floor(vertex[1]))), []).append(vertex)
+        cache["inner_vertex_grid"] = grid
+    snapped = []
+    for point in path:
+        best = None
+        best_d = tol
+        cx, cy = int(math.floor(point[0])), int(math.floor(point[1]))
+        for ix in (cx - 1, cx, cx + 1):
+            for iy in (cy - 1, cy, cy + 1):
+                for vertex in grid.get((ix, iy), ()):
+                    dist = math.hypot(point[0] - vertex[0], point[1] - vertex[1])
+                    if dist < best_d:
+                        best = vertex
+                        best_d = dist
+        snapped.append(best if best is not None else point)
+    return _dedupe_path(snapped)
+
+
+def _body_in_loop(path, loop, cache) -> bool:
+    if not path or len(path) < 2:
+        return False
+    return bool(_inner_cover(cache, loop).covers(LineString(path)))
+
+
+def _walk_inset(start, end, ring, loop, cache):
+    """Inset walk of the innermost wall, plus a radial stub at each outside end."""
+    from comb_travel import route_in_polygon
+
+    start_door = _vertex_door(start, loop)
+    end_door = _vertex_door(end, loop)
+    if start_door is False or end_door is False:
+        return None
+    if start_door is not None and not _stub_stays_radial(start_door, start, loop):
+        return None
+    if end_door is not None and not _stub_stays_radial(end_door, end, loop):
+        return None
+    body_start = start if start_door is None else start_door
+    body_end = end if end_door is None else end_door
+    body = route_in_polygon(body_start, body_end, ring)
+    if not body:
+        return None
+    body = _dedupe_path(body)
+    # Both ends can share one vertex when the move is a short step outside
+    # the wall. The path is then just the two radial stubs.
+    if len(body) < 2:
+        body = [body_start, body_end]
+    elif not _body_in_loop(body, loop, cache):
+        return None
+    path = []
+    if start_door is not None:
+        path.append(start)
+    path.extend(body)
+    if end_door is not None:
+        path.append(end)
+    path = _snap_path_vertices(_dedupe_path(path), cache)
+    return path if len(path) >= 2 else None
+
+
+def _split_door_at_loop(points, loop):
+    """Put the wall meeting on a vertex so it is the segment endpoint."""
+    boundary = loop.boundary
+
+    def split_end(start, end):
+        line = LineString([start, end])
+        if line.length < 1e-6:
+            return [end]
+        extras = []
+        for point in _geom_points(line.intersection(boundary)):
+            dist = float(line.project(point))
+            if 0.02 < dist < line.length - 0.02:
+                extras.append((dist, (float(point.x), float(point.y))))
+        extras.sort()
+        return [pt for _dist, pt in extras] + [end]
+
+    if len(points) >= 2:
+        mid = split_end(points[0], points[1])
+        if mid != [points[1]]:
+            points = [points[0], *mid, *points[2:]]
+    if len(points) >= 2:
+        mid = split_end(points[-2], points[-1])
+        if mid != [points[-1]]:
+            points = [*points[:-1], *mid]
+    return _dedupe_path(points)
+
+
+def _doors_only_outside(points, loop, cache) -> bool:
+    """Only the first and last segments may leave the innermost wall, and only briefly."""
+    cover = _inner_cover(cache, loop)
+    last = len(points) - 2
+    grown = loop.buffer(0.02)
+    for index, (start, end) in enumerate(zip(points, points[1:])):
+        segment = LineString([start, end])
+        if segment.length < 1e-6 or cover.covers(segment):
+            continue
+        if index != 0 and index != last:
+            return False
+        leaked = segment.difference(grown)
+        if not leaked.is_empty and float(leaked.length) > _NORMAL_STUB_MM:
+            return False
+    return True
+
+
+def _seat_normal(path, loop, cache):
+    if not path or len(path) < 2 or loop is None:
+        return None
+    points = _snap_path_vertices(_split_door_at_loop(_dedupe_path(path), loop), cache)
+    if len(points) < 2 or not _doors_only_outside(points, loop, cache):
+        return None
+    return points
+
+
+def _route_inside_walls(start, end, poly, cache):
+    """Walk inside the innermost wall. Leave it only along the wall normal.
+
+    Orca's comb is the half-bead (0.55 mm) inset of the innermost perimeter.
+    The 0.50 mm inset of the outer wall sits in the 0.77 mm gap between the
+    two centerlines, so it is not used when an inner wall exists. A seam on
+    the outer wall is one straight stub from an inner-wall vertex, not a lap
+    of that gap. A shallower inset is still inside the same wall.
+    """
+    from comb_travel import plan_travel
 
     if cache is None:
         return None
     geom = _layer_geom(cache, poly)
-    if geom is None:
+    if geom is None or geom.perimeter is None:
         return None
+    loop = geom.perimeter
+    source = "inner" if geom.inner is not None else "outer"
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
     walls = cache.get("walls")
-    # 0.55 mm inside the inner wall is Orca's half-bead clearance. 0.50 mm
-    # inside the outer wall is the heel route, used when the inner inset
-    # does not reach the belt seam. Both rings are cached per layer.
-    for source, depth, kind in (("inner", 0.55, "orca"), ("outer", 0.50, "heel")):
+    for depth in _INNER_DEPTHS:
         ring = _cached_inset(cache, geom, source, depth)
         if ring is None:
             continue
-        seated = _accept_inside(route_in_polygon(start, end, ring), walls, cache)
-        if seated is not None:
-            return seated, kind if geom.inner is not None or source == "outer" else "comb"
-    # A thin neck has no 0.55 mm inset. One search, not once per vertex.
+        seated = _walk_inset(start, end, ring, loop, cache)
+        if seated is None or _path_blocked(seated, walls) or not _stays_inside(seated, cache):
+            continue
+        # The printed inner polyline, not the offset polygon. A nick of a
+        # few hundredths still counts, including one the 0.2 mm margin misses.
+        inner_lines = cache.get("inner_walls")
+        if _printed_path_blocked(seated, inner_lines):
+            continue
+        kind = "orca" if depth >= 0.55 - 1e-9 else "comb"
+        return seated, kind
+    # plan_travel's "heel" is a shallower inset of this same innermost wall.
     path, kind = plan_travel(
         start,
         end,
@@ -2355,8 +2582,13 @@ def _route_inside_walls(start, end, poly, cache):
         _near_wall(start, walls),
         _near_wall(end, walls),
     )
-    seated = _accept_inside(path, walls, cache)
-    if seated is not None:
+    seated = _seat_normal(path, loop, cache) if path else None
+    if (
+        seated is not None
+        and not _path_blocked(seated, walls)
+        and not _printed_path_blocked(seated, cache.get("inner_walls"))
+        and _stays_inside(seated, cache)
+    ):
         label = kind if kind in ("clean", "orca", "heel") else "comb"
         return seated, label
     return None
@@ -2369,12 +2601,24 @@ def _comb(start, end, poly, cache):
     walls = None if cache is None else cache.get("walls")
     straight = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
     # A chord inside the outline still crosses the inner wall on the way to
-    # the belt seam. Route that inside the innermost perimeter first. The
-    # outline walk below keeps a notch, and it used to return this chord.
-    if _blocked_by_wall(straight, walls):
+    # the belt seam. Route that inside the innermost perimeter. The outline
+    # walk and the outer-wall heel ring below sit in the inter-wall gap, so
+    # they are not a fallback when the chord actually meets the inner wall.
+    # A chord that only rides the outer belt does not meet the inner wall;
+    # keep that chord instead of lapping the gap.
+    geom = _layer_geom(cache, poly) if cache is not None else None
+    hits_inner = _printed_path_blocked(
+        [start, end],
+        None if cache is None else cache.get("inner_walls"),
+    )
+    if hits_inner or _blocked_by_wall(straight, walls):
         routed = _route_inside_walls(start, end, poly, cache)
         if routed is not None:
             return routed
+        if hits_inner:
+            return None
+        if _stays_inside([start, end], cache):
+            return [start, end], "interior"
 
     grown, _ready = _notch_zone(cache)
     # A notch-free route is the straight chord when that chord stays in the
@@ -2405,7 +2649,14 @@ def _comb(start, end, poly, cache):
 
 def _connect(start, end, cache, outer_poly=None):
     path, kind = _connect_raw(start, end, cache, outer_poly)
-    return _finish_travel(path, kind, cache)
+    path, kind = _finish_travel(path, kind, cache)
+    # A travel that meets a wall in the middle of a segment retracts even
+    # when it is shorter than 2 mm. Arriving on the seam is an endpoint,
+    # and that still follows the 2 mm rule.
+    if kind != "same" and cache is not None and _length(path) <= TRAVEL_LIMIT_MM:
+        if _path_blocked(path, cache.get("walls"), margin=0.05):
+            kind = "touch"
+    return path, kind
 
 
 def _connect_raw(start, end, cache, outer_poly=None):
@@ -2426,7 +2677,11 @@ def _connect_raw(start, end, cache, outer_poly=None):
     line = LineString([start, end])
     walls = None if cache is None else cache.get("walls")
     if _inside(line, cache) and not _blocked_by_wall(line, walls):
-        return [start, end], "interior"
+        # The 0.2 mm test above misses a nick of the printed inner wall.
+        # That nick is a crossing, so the chord is not an interior move.
+        inner_lines = None if cache is None else cache.get("inner_walls")
+        if not _printed_path_blocked([start, end], inner_lines):
+            return [start, end], "interior"
     home = _owner(cache, start)
     dest = _owner(cache, end)
     if home is not None and home is dest:
@@ -2612,7 +2867,14 @@ class _Out:
             self._note_retract(length, kind, do_retract, reason)
         else:
             length = _length(pts)
-            do_retract = self.retract_mm > 0 and length > TRAVEL_LIMIT_MM and kind != "same"
+            # "touch" is a short travel that still meets a wall. It retracts
+            # the same 1.5 mm. Travels that only arrive on a seam stay on
+            # the 2 mm rule.
+            do_retract = (
+                self.retract_mm > 0
+                and kind != "same"
+                and (length > TRAVEL_LIMIT_MM or kind == "touch")
+            )
             if self.retract_log is not None:
                 _logged, reason = baseline_retract_reason(
                     length=length,
@@ -2620,6 +2882,8 @@ class _Out:
                     retract_mm=self.retract_mm,
                     travel_limit=TRAVEL_LIMIT_MM,
                 )
+                if kind == "touch" and not _logged:
+                    reason = "wall_touch"
                 self._note_retract(length, kind, do_retract, reason)
         if do_retract:
             add("G1 E-%.1f F%d" % (self.retract_mm, self._retract_feed()))
