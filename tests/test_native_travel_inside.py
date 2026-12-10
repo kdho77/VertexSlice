@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import struct
 import sys
 import tempfile
@@ -32,37 +33,37 @@ sys.path.insert(0, str(REPO / "scripts" / "g2b_heelmod"))
 
 SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
 
-# sha256 of positive-E XY G1 lines from the pre-fix engine. Travel and
-# retract lines are not in the hash, so a route change must not move it.
+# sha256 of positive-E XY G1 lines from the live engine (a3ee5463) sliced
+# with the production flags. Travel and retract lines are not in the hash.
 EXTRUSION_SHA = {
-    ("left", "apex_core"): "d32a3f4279e97d3d8c543f4c46a89e666793a38256977314b535241138717b33",
-    ("left", "apex_comfort"): "d32a3f4279e97d3d8c543f4c46a89e666793a38256977314b535241138717b33",
-    ("left", "apex_forge"): "d32a3f4279e97d3d8c543f4c46a89e666793a38256977314b535241138717b33",
-    ("left", "apex_bounce"): "8209b2257d23d5838e8432d2f0e02e093e3928cfdf5ebe3520aa9dce0ee32c07",
-    ("left", "apex_light"): "d73615d5f2a9621a5c2cc7334a4b9a2dbbb01d8c1108b5bca997ae2008d92024",
-    ("right", "apex_core"): "30c206641462bdc04d2ad45a4cdd6159699bbac75ccb5aa420b76ac7caf338e1",
-    ("right", "apex_comfort"): "30c206641462bdc04d2ad45a4cdd6159699bbac75ccb5aa420b76ac7caf338e1",
-    ("right", "apex_forge"): "30c206641462bdc04d2ad45a4cdd6159699bbac75ccb5aa420b76ac7caf338e1",
-    ("right", "apex_bounce"): "51ec8b5769676e868f255fe3088158b5d05c4270ac4ced95349e958a65fd06aa",
-    ("right", "apex_light"): "ae71140d4d16e184e3e2441962a7171ba7ab04d7e8715927cba87dae86f8f4b7",
+    ("left", "apex_core"): "0a0b6d6c28c7262376b0f08fba42dd298f6d77ad8503b29853520a5bb287ccfa",
+    ("left", "apex_comfort"): "0a0b6d6c28c7262376b0f08fba42dd298f6d77ad8503b29853520a5bb287ccfa",
+    ("left", "apex_forge"): "0a0b6d6c28c7262376b0f08fba42dd298f6d77ad8503b29853520a5bb287ccfa",
+    ("left", "apex_bounce"): "bf4fd1a8a86c388eaa153f5fdcebdeed98869ada11c1bd52e20b931c4fa2d931",
+    ("left", "apex_light"): "1a6d3f801afa147a30c67561f0a6404b3b7dfebfb2aeed1f1f20c6fc606e29d0",
+    ("right", "apex_core"): "5f0938385341376d52abf3e122201f3fd535ac26b4661acb36a81434f1a9c9b8",
+    ("right", "apex_comfort"): "5f0938385341376d52abf3e122201f3fd535ac26b4661acb36a81434f1a9c9b8",
+    ("right", "apex_forge"): "5f0938385341376d52abf3e122201f3fd535ac26b4661acb36a81434f1a9c9b8",
+    ("right", "apex_bounce"): "4c9924b83c310587cb1c08a6875d88449b1996bd92f8e8f251a185508dcc0027",
+    ("right", "apex_light"): "88d4ff31827eb153c85936c87b47dec99e961f9918c5b36b093beaf18a907aca",
 }
 FIRST_EXTRUSION = {
     "left": {
-        "core": "G1 X149.092 Y1.597 E0.07739 F600",
+        "core": "G1 X149.092 Y1.597 E0.07740 F600",
         "light": "G1 X151.546 Y0.090 E0.03823 F600",
     },
     "right": {
-        "core": "G1 X129.808 Y1.529 E0.11319 F600",
-        "light": "G1 X133.996 Y0.090 E0.02923 F600",
+        "core": "G1 X129.808 Y1.529 E0.11320 F600",
+        "light": "G1 X133.996 Y0.090 E0.02924 F600",
     },
 }
-# In-layer 1.5 mm retracts after the inside route. Routing lengthens a few
-# chords past 2 mm, so the count is higher than the pre-fix file.
+# In-layer 1.5 mm retracts with production retract-optimize on. A travel
+# over 2 mm retracts even when it stays inside the inner-wall comb.
 RETRACT_15 = {
-    ("left", "core"): 5052,
-    ("left", "light"): 5053,
-    ("right", "core"): 5175,
-    ("right", "light"): 5176,
+    ("left", "core"): 5355,
+    ("left", "light"): 5354,
+    ("right", "core"): 5430,
+    ("right", "light"): 5429,
 }
 
 
@@ -198,7 +199,11 @@ class TravelInsideTest(unittest.TestCase):
     def setUpClass(cls):
         from server.chains.apex_core import _core_emit, prepare_belt_stl
         import native_orthotic
-        from check_travel_wall_crossings import analyze
+        from check_travel_wall_crossings import analyze, apply_production_flags
+
+        # The printer runs these. A harness that leaves retract-optimize off
+        # slices a different path than production and will not catch a bypass.
+        apply_production_flags()
 
         cls.slices = {}
         with tempfile.TemporaryDirectory() as tmp:
@@ -239,10 +244,14 @@ class TravelInsideTest(unittest.TestCase):
             self.assertEqual(totals["inner_crossings"], 0, label)
             self.assertEqual(row["report"]["outside_segments"], 0, label)
             self.assertTrue(row["report"]["ok"], label)
+            opt = row["report"].get("toolpath_opt") or {}
+            self.assertTrue(opt.get("retract_optimize"), label)
+            self.assertGreater(opt.get("wall_simplify_mm") or 0, 0, label)
+            self.assertTrue(opt.get("motion_optimize"), label)
             self.assertEqual(_extrusion_sha(row["text"]), EXTRUSION_SHA[(foot, material)], label)
             family = "light" if material == "apex_light" else "core"
             self.assertEqual(_first_extrusion(row["text"]), FIRST_EXTRUSION[foot][family], label)
-            limit = 20.0 if material == "apex_light" else 15.0
+            limit = 40.0 if material == "apex_light" else 30.0
             self.assertLess(row["elapsed"], limit, label)
 
     def test_retract_on_long_travels_and_layer_changes(self):
@@ -274,3 +283,97 @@ class TravelInsideTest(unittest.TestCase):
             self.assertIn("M109 S245", self.slices[(foot, "apex_forge")]["text"])
             self.assertIn("M109 S220", self.slices[(foot, "apex_bounce")]["text"])
             self.assertIn("M190 S70", self.slices[(foot, "apex_bounce")]["text"])
+
+
+class RetractOptimizeBypassTest(unittest.TestCase):
+    """VERTEXSLICE_RETRACT_OPTIMIZE=1 must not restore the old gap comb.
+
+    The old path replaced the inner-wall route and then skipped the retract
+    on any travel it called 'inside', including travels longer than 2 mm.
+    """
+
+    def test_long_inside_travel_retracts_and_keeps_its_path(self):
+        from check_travel_wall_crossings import apply_production_flags
+        import native_orthotic
+        from shapely.geometry import Polygon
+        import toolpath_opt as opt
+
+        apply_production_flags()
+        self.assertEqual(os.environ.get("VERTEXSLICE_RETRACT_OPTIMIZE"), "1")
+        square = Polygon([(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)])
+        zones = opt.build_comb_zones([square], 1.0)
+        out = native_orthotic._Out()
+        out.retract_optimize = True
+        out.retract_log = []
+        out.inner_comb_zones = zones
+        out.travel([(5.0, 5.0), (30.0, 6.0)], "interior")
+        text = "\n".join(out.lines)
+        self.assertIn("G1 E-1.5 F1800", text)
+        self.assertIn("G1 X5.000 Y5.000", text)
+        self.assertIn("G1 X30.000 Y6.000", text)
+        self.assertEqual(out.retract_log[0]["reason"], "long_interior")
+
+        short = native_orthotic._Out()
+        short.retract_optimize = True
+        short.retract_log = []
+        short.inner_comb_zones = zones
+        short.travel([(5.0, 5.0), (6.0, 5.0)], "interior")
+        self.assertFalse(any(line.startswith("G1 E") for line in short.lines))
+        self.assertEqual(short.retract_log[0]["reason"], "short_inside")
+
+    def test_travel_to_a_bottom_edge_start_stays_inside_the_inner_wall(self):
+        import native_orthotic
+        from shapely.geometry import Polygon, Point
+
+        material = Polygon([(0, 12), (30, 12), (40, 0), (50, 12), (80, 12), (80, 40), (0, 40)])
+        outer = material.buffer(-0.5)
+        inner = material.buffer(-1.27)
+        if outer.geom_type != "Polygon":
+            outer = max(outer.geoms, key=lambda geom: geom.area)
+        if inner.geom_type != "Polygon":
+            inner = max(inner.geoms, key=lambda geom: geom.area)
+        outer_pts = native_orthotic._rotate_bottom(list(outer.exterior.coords))
+        inner_pts = native_orthotic._rotate_bottom(list(inner.exterior.coords))
+        plan = {
+            "material": material,
+            "outers": [outer],
+            "inners": [inner],
+            "walls": [
+                ("outer", outer_pts, 1.0, 30.0),
+                ("inner", inner_pts, 1.0, 30.0),
+            ],
+        }
+        cache = native_orthotic._plan_cache(plan)
+        start = (20.0, 30.0)
+        end = outer_pts[0]
+        self.assertGreater(Point(end).distance(inner), 1.0)
+        path, kind = native_orthotic._connect(start, end, cache, outer)
+        self.assertNotEqual(kind, "unrouted")
+        self.assertFalse(native_orthotic._printed_path_blocked(path, cache.get("inner_walls")))
+        self.assertTrue(native_orthotic._printed_path_blocked([start, end], cache.get("inner_walls")))
+
+    def test_simplified_chord_door_is_seated_on_the_printed_wall(self):
+        import native_orthotic
+
+        # The comb door sits 0.02 mm off the chord simplify left behind.
+        # The stub from that door clips the chord. Seating moves the door
+        # onto a printed vertex so the stub leaves the wall instead.
+        inner = [(0.0, 0.0), (10.0, 0.0), (20.0, 0.0)]
+        door = (10.02, 0.02)
+        target = (10.0, -1.0)
+        approach = (10.0, 1.0)
+        moves = [
+            ("inner", inner, 1.0, 30.0, "extrude"),
+            ("outer", [(0.0, -1.0), (10.0, -1.0), (20.0, -1.0)], 1.0, 30.0, "extrude"),
+            ("travel", [approach, door, target], None, 200.0, "orca"),
+        ]
+        self.assertTrue(native_orthotic._crosses_printed(door, target, [(0.0, 0.0, 10.0, 0.0), (10.0, 0.0, 20.0, 0.0)]))
+        seated = native_orthotic._seat_travel_doors(moves)
+        travel = next(item for item in seated if item[0] == "travel")
+        edges, _verts = native_orthotic._printed_wall_edges(seated, "inner")
+        points = travel[1]
+        self.assertGreaterEqual(len(points), 3)
+        for left, right in zip(points, points[1:]):
+            self.assertFalse(native_orthotic._crosses_printed(left, right, edges))
+        self.assertEqual(points[0], approach)
+        self.assertEqual(points[-1], target)

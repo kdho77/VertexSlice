@@ -28,9 +28,28 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
+
+# Live production. A slice graded by this module uses these unless the caller
+# already set a different value. Retract-optimize is on in production, and a
+# grader that leaves it off will not see the path the printer runs.
+PRODUCTION_FLAGS = {
+    "VERTEXSLICE_RETRACT_OPTIMIZE": "1",
+    "VERTEXSLICE_FIXED_GYROID": "1",
+    "VERTEXSLICE_APEXCORE_FIXED_GYROID": "1",
+    "VERTEXSLICE_WALL_SIMPLIFY": "1",
+    "VERTEXSLICE_MOTION_OPTIMIZE": "1",
+}
+
+
+def apply_production_flags(environ=None) -> None:
+    """Turn on the live toolpath flags. Existing values are left as set."""
+    env = os.environ if environ is None else environ
+    for key, value in PRODUCTION_FLAGS.items():
+        env.setdefault(key, value)
 
 WORD = re.compile(r"([XYZEF])([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
 SETTING = re.compile(r"^;\s*reduce_crossing_wall\s*=\s*(\S+)", re.M)
@@ -634,6 +653,7 @@ def format_report(name: str, report: dict) -> str:
 
 
 def main() -> None:
+    apply_production_flags()
     parser = argparse.ArgumentParser(description="Count travels that cross an outer wall")
     parser.add_argument("gcode", type=Path)
     parser.add_argument("--json", action="store_true")

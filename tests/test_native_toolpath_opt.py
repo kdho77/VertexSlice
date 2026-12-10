@@ -252,9 +252,15 @@ class EmitRetractTest(unittest.TestCase):
         inside.retract_optimize = True
         inside.retract_log = []
         inside.comb_zones = out.comb_zones
+        inside.inner_comb_zones = out.comb_zones
         inside.travel([(1.0, 1.0), (20.0, 2.0)], "interior")
-        self.assertFalse(any(line.startswith("G1 E") for line in inside.lines))
-        self.assertEqual(inside.retract_log[0]["reason"], "combing_inside")
+        inside_text = "\n".join(inside.lines)
+        # A long travel inside the comb still retracts. The old optimizer
+        # skipped it, which is the production bypass.
+        self.assertIn("G1 E-1.5 F1800", inside_text)
+        self.assertIn("G1 X1.000 Y1.000", inside_text)
+        self.assertIn("G1 X20.000 Y2.000", inside_text)
+        self.assertEqual(inside.retract_log[0]["reason"], "long_interior")
 
 
 class FlagOffIdentityTest(unittest.TestCase):
@@ -312,7 +318,9 @@ class FlagOffIdentityTest(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertLessEqual(report["toolpath_opt"]["wall"]["max_deviation_mm"], 0.025 + 1e-6)
         self.assertLess(report["toolpath_opt"]["wall"]["max_volume_deviation_pct"], 0.5)
-        self.assertLess(text.count("\nG1 E-1.5 "), base_text.count("\nG1 E-1.5 "))
+        self.assertTrue(report["toolpath_opt"]["retract_optimize"])
+        # Retract-optimize no longer drops the 1.5 mm pair on a long inside travel.
+        self.assertGreaterEqual(text.count("\nG1 E-1.5 "), base_text.count("\nG1 E-1.5 "))
         self.assertIn("; print_direction = toe_first", text)
         self.assertNotIn("toolpath_opt", base)
 

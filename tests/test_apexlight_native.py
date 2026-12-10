@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "validation"))
 sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"))
+sys.path.insert(0, str(REPO / "scripts" / "g2b_heelmod"))
 
 SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
 # Soft-zone box used by the ApexCore native regional tests. Model frame, before belt prep.
@@ -141,6 +142,21 @@ class TableTest(unittest.TestCase):
             0.612,
             places=5,
         )
+
+
+def _near_segment(x: float, y: float, segments, tol: float) -> bool:
+    """True when (x, y) is within tol of a planner segment."""
+    for (ax, ay), (bx, by) in segments:
+        abx, aby = bx - ax, by - ay
+        ab2 = abx * abx + aby * aby
+        if ab2 <= 1e-18:
+            dist = math.hypot(x - ax, y - ay)
+        else:
+            blend = max(0.0, min(1.0, ((x - ax) * abx + (y - ay) * aby) / ab2))
+            dist = math.hypot(x - (ax + blend * abx), y - (ay + blend * aby))
+        if dist <= tol:
+            return True
+    return False
 
 
 def _sha(text: str) -> str:
@@ -462,7 +478,9 @@ class SampleSliceTest(unittest.TestCase):
 
     def test_five_hardnesses_plain_and_pad(self):
         from server.chains.apex_light import run_apex_light
+        from check_travel_wall_crossings import apply_production_flags
 
+        apply_production_flags()
         old = os.environ.get("VERTEXSLICE_APEXLIGHT_NATIVE")
         os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = "1"
         artifact = os.environ.get("APEXLIGHT_ARTIFACT_DIR", "")
@@ -507,8 +525,8 @@ class SampleSliceTest(unittest.TestCase):
                         "G1 X151.854 Y0.090 F600",
                         "G1 Z2.602 F12720",
                         "G1 X151.546 Y0.090 E0.03823 F600",
-                        "G1 X146.004 Y0.090 E0.68770 F600",
-                        "G1 X145.769 Y0.090 E0.02923 F600",
+                        "G1 X145.769 Y0.090 E0.71704 F600",
+                        "G1 X145.511 Y0.510 E0.06114 F600",
                     ],
                 )
                 first_feeds, first_ys, first_lines = _first_layer_extrusion(plain[26][0])
@@ -518,10 +536,10 @@ class SampleSliceTest(unittest.TestCase):
                     first_lines[:5],
                     [
                         "G1 X151.546 Y0.090 E0.03823 F600",
-                        "G1 X146.004 Y0.090 E0.68770 F600",
-                        "G1 X145.769 Y0.090 E0.02923 F600",
-                        "G1 X145.511 Y0.510 E0.06113 F600",
-                        "G1 X145.381 Y0.513 E0.01621 F600",
+                        "G1 X145.769 Y0.090 E0.71704 F600",
+                        "G1 X145.511 Y0.510 E0.06114 F600",
+                        "G1 X144.780 Y0.559 E0.09102 F600",
+                        "G1 X143.878 Y1.810 E0.19132 F600",
                     ],
                 )
                 self.assertNotIn("G1 X149.535 Y0.090 E0.12410 F600", plain[26][0])
@@ -665,6 +683,9 @@ class RoundBladeStartTest(unittest.TestCase):
     def test_blade_is_sliced_and_starts_on_the_belt(self):
         from server.chains.apex_light import run_apex_light
 
+        from check_travel_wall_crossings import apply_production_flags
+
+        apply_production_flags()
         old = os.environ.get("VERTEXSLICE_APEXLIGHT_NATIVE")
         os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = "1"
         try:
@@ -718,6 +739,9 @@ class RoundBladeStartTest(unittest.TestCase):
         """
         from server.chains.apex_light import run_apex_light
 
+        from check_travel_wall_crossings import apply_production_flags
+
+        apply_production_flags()
         old = os.environ.get("VERTEXSLICE_APEXLIGHT_NATIVE")
         os.environ["VERTEXSLICE_APEXLIGHT_NATIVE"] = "1"
         try:
@@ -774,13 +798,13 @@ class RoundBladeStartTest(unittest.TestCase):
         def q(value) -> float:
             return float(f"{float(value):.3f}")
 
-        planned = set()
+        segments = []
         for _feature, pts, _width, _speed in plan["walls"]:
-            for point in pts:
-                planned.add((q(point[0]), q(point[1])))
+            printed = [(q(point[0]), q(point[1])) for point in pts]
+            segments.extend(zip(printed, printed[1:]))
         for pts in plan["infill"]:
-            for point in pts:
-                planned.add((q(point[0]), q(point[1])))
+            printed = [(q(point[0]), q(point[1])) for point in pts]
+            segments.extend(zip(printed, printed[1:]))
         _feeds, _ys, lines = _first_layer_extrusion(gcode)
         self.assertGreater(len(lines), 0)
         for line in lines:
@@ -790,7 +814,9 @@ class RoundBladeStartTest(unittest.TestCase):
                     x = float(word[1:])
                 elif word.startswith("Y"):
                     y = float(word[1:])
-            self.assertIn((x, y), planned, line)
+            # Wall simplify may replace a vertex with a point on the chord.
+            # That point stays within the 0.025 mm deviation of the planner path.
+            self.assertTrue(_near_segment(x, y, segments, 0.03), line)
         zs = [raw.split(":", 1)[1] for raw in gcode.splitlines() if raw.startswith(";Z:")]
         skipped = {f"{section['c']:.3f}" for section in sections[:skip]}
         self.assertTrue(skipped.isdisjoint(zs))
@@ -803,16 +829,21 @@ class ApexCoreBytesTest(unittest.TestCase):
     def test_sample_matches_base_engine(self):
         import native_orthotic
         from server.chains.apex_core import prepare_belt_stl
+        from check_travel_wall_crossings import apply_production_flags
 
+        apply_production_flags()
         base = _engine_at_commit(ENGINE_BASE)
         placed, _meta = prepare_belt_stl(SAMPLE)
-        old_fixed = os.environ.get("VERTEXSLICE_APEXCORE_FIXED_GYROID")
+        gyroid_names = ("VERTEXSLICE_APEXCORE_FIXED_GYROID", "VERTEXSLICE_FIXED_GYROID")
+        saved = {name: os.environ.get(name) for name in gyroid_names}
         try:
             for percent, fixed in ((26, None), (26, "1"), (38, "1")):
                 if fixed is None:
-                    os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
+                    for name in gyroid_names:
+                        os.environ.pop(name, None)
                 else:
-                    os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = fixed
+                    for name in gyroid_names:
+                        os.environ[name] = fixed
                 current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
                 previous, _old_report = base.slice_stl(placed, density_percent=percent)
                 self.assertEqual(
@@ -822,7 +853,8 @@ class ApexCoreBytesTest(unittest.TestCase):
                 )
                 print(f"ApexCore byte match percent={percent} fixed={fixed} sha256={_sha(current)}", flush=True)
         finally:
-            if old_fixed is None:
-                os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
-            else:
-                os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = old_fixed
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
