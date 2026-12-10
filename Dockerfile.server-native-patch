@@ -1,13 +1,15 @@
-# Thin patch on the live production image
-# (sha256:b400369931566629e56674f234990b3477e11f4ffbe4fb6c4dda06ab28cb4998
-#  = 6ab62f57... plus the native engine COPY). No slicer recompile.
-# PR #73 runtime files: the native engine tree, region_infill.py,
-# chains/apex_core.py (soft-pad scale), and app.py (engine=native
-# for the region check). Docs, tests, and scripts stay out.
-FROM ghcr.io/kdho77/vertexslice-server@sha256:b400369931566629e56674f234990b3477e11f4ffbe4fb6c4dda06ab28cb4998
-COPY experiments/native_slicer_handoff/engine /app/experiments/native_slicer_handoff/engine
-COPY server/region_infill.py /app/server/region_infill.py
-COPY server/chains/apex_core.py /app/server/chains/apex_core.py
-COPY server/app.py /app/server/app.py
-# Fail the build if the patched runtime cannot import.
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); import native_orthotic, native_validate; from server.chains.apex_core import REGIONAL_SOFT_PAD_SCALE, regional_infill_scale; from server import region_infill, app; assert REGIONAL_SOFT_PAD_SCALE == 3.0; assert hasattr(native_orthotic, '_split_density') or '_split_density' in open('/app/experiments/native_slicer_handoff/engine/native_orthotic.py').read()"
+# Thin patch on the LIVE Railway image. One runtime file changes.
+# Live digest (PR #93 image, head ddc2ca71, deployed 2026-12-10 8:12:56 AM MT):
+#   sha256:c61eb1132390f18de1368409a4cbf416cfab0757d0dfc5213dc58e1f5c0faa8c
+# Change: server/chains/apex_light.py  APEXLIGHT_NATIVE_LIMIT_S 120.0 -> 240.0. Nothing else.
+# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:c61eb1132390f18de1368409a4cbf416cfab0757d0dfc5213dc58e1f5c0faa8c
+FROM ghcr.io/kdho77/vertexslice-server@sha256:c61eb1132390f18de1368409a4cbf416cfab0757d0dfc5213dc58e1f5c0faa8c
+COPY ["server/chains/apex_light.py", "/app/server/chains/apex_light.py"]
+# Fail the build unless the copied file is exactly this commit's blob.
+RUN printf "%s\n" \
+  "00fe20309b952d8a08efe8b55da1034b1bdce6212920c9f74e1a0edc1aa31374  /app/server/chains/apex_light.py" \
+ | sha256sum -c -
+# Fail the build unless the limit really is 240 and the module imports. Refresh only this file's pyc
+# (the old pyc is timestamp-based and would just be recompiled at start; this keeps it tidy).
+RUN cd /app && /app/venv/bin/python -m py_compile server/chains/apex_light.py \
+ && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); from server.chains import apex_light, apex_core; from server import app; assert apex_light.APEXLIGHT_NATIVE_LIMIT_S == 240.0; print('limit', apex_light.APEXLIGHT_NATIVE_LIMIT_S)"
