@@ -135,7 +135,7 @@ class TableTest(unittest.TestCase):
         self.assertEqual(profile.filament_flow, 0.72)
         self.assertEqual(profile.outer_mm_s, 26.0)
         self.assertEqual(profile.belt_mm_s, 20.0)
-        self.assertEqual(profile.retract_mm, 0.0)
+        self.assertEqual(profile.retract_mm, 1.5)
         self.assertAlmostEqual(
             bead_area(1.0) * profile.filament_flow * profile.sparse_scale(32),
             0.612,
@@ -145,6 +145,30 @@ class TableTest(unittest.TestCase):
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _extrusion_moves(text: str) -> str:
+    """Positive-E G1 lines that also move X or Y. Travels and retracts are omitted."""
+    lines = []
+    for raw in text.splitlines():
+        body = raw.split(";", 1)[0].strip()
+        if not body.startswith("G1"):
+            continue
+        xy = False
+        e_word = None
+        for word in body.split():
+            if word[:1] in "XY":
+                xy = True
+            elif word[:1] == "E":
+                e_word = word
+        if not xy or e_word is None:
+            continue
+        try:
+            if float(e_word[1:]) > 0:
+                lines.append(body)
+        except ValueError:
+            continue
+    return "\n".join(lines) + "\n"
 
 
 def _layer1_g1(gcode: str, count: int) -> list[str]:
@@ -255,7 +279,7 @@ def _wall_lines(gcode: str) -> list[str]:
             continue
         if feature in ("Outer wall", "Inner wall", "Internal solid infill"):
             head = raw.split(";", 1)[0].strip()
-            if head.startswith("G1") and " E" in head:
+            if head.startswith("G1") and " E" in head and (" X" in head or " Y" in head):
                 kept.append(head)
     return kept
 
@@ -330,18 +354,22 @@ def _first_layer_extrusion(gcode: str) -> tuple[set[int], list[float], list[str]
         if not head.startswith("G1"):
             continue
         nx, ny, ne, nf = x, y, None, None
+        has_xy = False
         for word in head.split():
             if len(word) < 2:
                 continue
             if word[0] == "X":
                 nx = float(word[1:])
+                has_xy = True
             elif word[0] == "Y":
                 ny = float(word[1:])
+                has_xy = True
             elif word[0] == "E":
                 ne = float(word[1:])
             elif word[0] == "F":
                 nf = int(float(word[1:]))
-        if ne is not None and ne > 0 and nx is not None and ny is not None:
+        # An unretract is E-only. It keeps the nozzle where it is and is not an extrusion.
+        if ne is not None and ne > 0 and has_xy:
             feeds.add(nf)
             ys.append(ny)
             lines.append(head)
@@ -366,7 +394,7 @@ def _wall_lines_excluding(gcode: str, skip_z: set[str]) -> list[str]:
             continue
         if feature in ("Outer wall", "Inner wall", "Internal solid infill"):
             head = raw.split(";", 1)[0].strip()
-            if head.startswith("G1") and " E" in head:
+            if head.startswith("G1") and " E" in head and (" X" in head or " Y" in head):
                 kept.append(head)
     return kept
 
@@ -410,14 +438,23 @@ def _sparse_centerlines(gcode: str) -> list[str]:
         head = raw.split(";", 1)[0].strip()
         if not head.startswith("G1"):
             continue
-        words = [part for part in head.split() if not part.startswith("E")]
+        parts = head.split()
+        e_word = next((part for part in parts if part.startswith("E")), None)
+        if e_word is None or not any(part[:1] in "XY" for part in parts):
+            continue
+        try:
+            if float(e_word[1:]) <= 0:
+                continue
+        except ValueError:
+            continue
+        words = [part for part in parts if not part.startswith("E")]
         kept.append(" ".join(words))
     return kept
 
 
-# Live image this branch starts from. ApexCore, and ApexLight layers after the
-# first printed one, stay byte-identical to this engine.
-ENGINE_BASE = "5c473eb6573a7508edd74204bd0482f5cc1b50b6"
+# Pre-fix engine on cursor/pr92-thin-deploy-1209. Extrusion moves stay the
+# same bytes. Travel routes and retract lines do not.
+ENGINE_BASE = "a3ee546319c2c2e1d9f25ff5577fd2fd749c7e8a"
 
 
 class SampleSliceTest(unittest.TestCase):
@@ -489,7 +526,9 @@ class SampleSliceTest(unittest.TestCase):
                 )
                 self.assertNotIn("G1 X149.535 Y0.090 E0.12410 F600", plain[26][0])
                 self.assertNotIn("G1 X149.535 Y1.528 E0.17844 F600", plain[26][0])
-                self.assertIn("M73 P0 R94", plain[26][0])
+                # Inside-wall travels are longer than the old chords, so the
+                # remaining-time estimate moved from R94 to R96. Extrusion did not.
+                self.assertIn("M73 P0 R96", plain[26][0])
                 import native_orthotic
                 from server.chains.apex_core import prepare_belt_stl
 
@@ -537,7 +576,11 @@ class SampleSliceTest(unittest.TestCase):
                     self.assertIn("filament_flow_ratio = 0.72", text)
                     self.assertNotIn("\nM562", "\n" + text)
                     self.assertNotIn("\nM567", "\n" + text)
-                    self.assertNotIn("G1 E-1.5", text)
+                    # In-layer travels over 2 mm retract 1.5 mm. Layer changes retract 0.5 mm.
+                    self.assertIn("G1 E-1.5 F1800", text)
+                    self.assertIn("G1 E1.50 F1800", text)
+                    self.assertIn("G1 E-0.5 F1800", text)
+                    self.assertIn("G1 E0.50 F1800", text)
                     toe, low, high = _toe_first(text)
                     self.assertTrue(toe, f"{label} toe-first low={low} high={high}")
                     self.assertEqual(_wall_lines(text), wall_ref, label)
@@ -755,7 +798,7 @@ class RoundBladeStartTest(unittest.TestCase):
 
 
 class ApexCoreBytesTest(unittest.TestCase):
-    """ApexCore at 5c473eb6, fixed-gyroid off and on, stays byte-identical."""
+    """ApexCore extrusion at a3ee5463, fixed-gyroid off and on, stays the same bytes."""
 
     def test_sample_matches_base_engine(self):
         import native_orthotic
@@ -772,7 +815,11 @@ class ApexCoreBytesTest(unittest.TestCase):
                     os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = fixed
                 current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
                 previous, _old_report = base.slice_stl(placed, density_percent=percent)
-                self.assertEqual(current, previous, f"percent={percent} fixed={fixed}")
+                self.assertEqual(
+                    _extrusion_moves(current),
+                    _extrusion_moves(previous),
+                    f"percent={percent} fixed={fixed}",
+                )
                 print(f"ApexCore byte match percent={percent} fixed={fixed} sha256={_sha(current)}", flush=True)
         finally:
             if old_fixed is None:
