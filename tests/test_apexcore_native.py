@@ -64,6 +64,56 @@ class InteriorContourRecoveryTest(unittest.TestCase):
         self.assertEqual([s["c"] for s in sections], [native.plane_z(i) for i in range(1, 5)])
         self.assertEqual(cut.call_count, 5)
 
+    def test_modifier_open_chain_interior_plane_recovers(self):
+        import numpy as np
+        import native_orthotic as native
+        from shapely.geometry import box
+
+        triangles = np.array([[[0., 0., 0.], [10., 0., 0.],
+                               [0., native.plane_z(4), 0.]]])
+        good = ([box(0, 0, 10, 3)], [], 1, [0., 3.], [0.])
+        open_chain = [np.array([[0., 0., 0.], [44.851, 0., 0.]])]
+        bad_open = ([], open_chain, 0, [], [0.])
+        with mock.patch.object(native, "_shells", return_value=[triangles]), mock.patch.object(
+            native, "_reconstruct_plane", side_effect=[good, bad_open, good, good, good]
+        ):
+            sections = native.sections_of(triangles, 0.0, physical_endpoint=False)
+        self.assertEqual([s["index"] for s in sections], [1, 2, 3, 4])
+        self.assertEqual([s["open_chains"] for s in sections], [0, 0, 0, 0])
+
+    def test_modifier_partial_open_chain_interior_plane_recovers(self):
+        import numpy as np
+        import native_orthotic as native
+        from shapely.geometry import box
+
+        triangles = np.array([[[0., 0., 0.], [10., 0., 0.],
+                               [0., native.plane_z(4), 0.]]])
+        good = ([box(0, 0, 10, 3)], [], 1, [0., 3.], [0.])
+        open_chain = [np.array([[0., 0., 0.], [12.0, 0., 0.]])]
+        partial_open = ([box(0, 0, 10, 3)], open_chain, 1, [0., 3.], [0.])
+        with mock.patch.object(native, "_shells", return_value=[triangles]), mock.patch.object(
+            native, "_reconstruct_plane", side_effect=[good, partial_open, good, good, good]
+        ):
+            sections = native.sections_of(triangles, 0.0, physical_endpoint=False)
+        self.assertEqual([s["index"] for s in sections], [1, 2, 3, 4])
+        self.assertEqual([s["open_chains"] for s in sections], [0, 0, 0, 0])
+
+    def test_modifier_genuine_open_chain_still_refused(self):
+        import numpy as np
+        import native_orthotic as native
+        from shapely.geometry import box
+
+        triangles = np.array([[[0., 0., 0.], [10., 0., 0.],
+                               [0., native.plane_z(4), 0.]]])
+        good = ([box(0, 0, 10, 3)], [], 1, [0., 3.], [0.])
+        open_chain = [np.array([[0., 0., 0.], [44.851, 0., 0.]])]
+        bad_open = ([], open_chain, 0, [], [0.])
+        with mock.patch.object(native, "_shells", return_value=[triangles]), mock.patch.object(
+            native, "_reconstruct_plane", side_effect=[good, bad_open, bad_open, bad_open, bad_open, bad_open, good, good]
+        ):
+            with self.assertRaisesRegex(native.NativeUnsupported, "is an open chain"):
+                native.sections_of(triangles, 0.0, physical_endpoint=False)
+
 
 class InteriorLayerGapTest(unittest.TestCase):
     def test_empty_interior_plane_is_refused(self):
