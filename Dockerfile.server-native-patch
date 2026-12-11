@@ -1,36 +1,23 @@
-# Thin patch on the LIVE Railway image.
-# Digest sha256:d3f2dee8523e3f6cbf951340fa801e95a25a1f0093f251bd4f642c7c684e678e
-# is that image: PR #92 runtime files layered FROM
-# sha256:9da78372bd2ee97d9c44625777e7d6ad5336de098fd168e24f9710f81bc37517
-# (branch cursor/pr92-thin-deploy-1209 @ a3ee5463).
-# This layer copies only the runtime file the travel/retract fix changes.
-# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:d3f2dee8523e3f6cbf951340fa801e95a25a1f0093f251bd4f642c7c684e678e
-# Stage 1: the same synthetic-pair smoke on the unmodified live image (reference only;
-# nothing from this stage is copied into the deployed image).
-FROM ghcr.io/kdho77/vertexslice-server@sha256:d3f2dee8523e3f6cbf951340fa801e95a25a1f0093f251bd4f642c7c684e678e AS livesmoke
-RUN --mount=type=bind,source=scripts/pr92_material_smoke.py,target=/tmp/pr92_smoke.py --mount=type=bind,source=tests/test_native_core_variants.py,target=/tmp/pr92_variants.py \
-    mkdir -p /out /tmp/pr92tmp && cd /tmp && TMPDIR=/tmp/pr92tmp VS_APEX_CORE_NATIVE=1 VERTEXSLICE_APEXLIGHT_NATIVE=1 \
-    /app/venv/bin/python /tmp/pr92_smoke.py /tmp/pr92_variants.py /out
+# Thin patch on the LIVE Railway image (PR #100).
+# Base digest: ghcr.io/kdho77/vertexslice-server@sha256:2353d8a64bc584db59a412104aee8410b13fb7f06398ed1a4fb37fbd376d7be2
+# Copies only experiments/native_slicer_handoff/engine/native_orthotic.py from PR #102 (ea9d84e1).
+# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:2353d8a64bc584db59a412104aee8410b13fb7f06398ed1a4fb37fbd376d7be2
+FROM ghcr.io/kdho77/vertexslice-server@sha256:2353d8a64bc584db59a412104aee8410b13fb7f06398ed1a4fb37fbd376d7be2
 
-# Stage 2: the deployed image. COPY list is exactly the runtime file this fix changes.
-FROM ghcr.io/kdho77/vertexslice-server@sha256:d3f2dee8523e3f6cbf951340fa801e95a25a1f0093f251bd4f642c7c684e678e
 COPY ["experiments/native_slicer_handoff/engine/native_orthotic.py", "/app/experiments/native_slicer_handoff/engine/native_orthotic.py"]
-# Fail the build unless the copied engine is exactly this commit's blob.
+
+# Fail the build unless the copied engine is exactly PR #102's blob.
 RUN printf "%s\n" \
-  "5009de583c28ae4ba8e1b48d2bc30b06c193d251c491a9a79437617401d33e1a  /app/experiments/native_slicer_handoff/engine/native_orthotic.py" \
+  "7cf93fd6da81623311fdcc98e8a8ac4c14eeee566e9c94ca49585f7e4b9c8380  /app/experiments/native_slicer_handoff/engine/native_orthotic.py" \
  | sha256sum -c -
-# Fail the build if the patched runtime cannot import or the live profiles are missing.
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); import native_orthotic, native_validate; from server.chains.apex_core import REGIONAL_SOFT_PAD_SCALE, regional_infill_scale, _use_native_apex_core; from server.chains import run_material_chain; from server.profile_registry import resolve_material; from server import region_infill, slice_engine, app; from pathlib import Path; assert REGIONAL_SOFT_PAD_SCALE == 3.0; assert _use_native_apex_core('apex_comfort') and _use_native_apex_core('apex_forge') and _use_native_apex_core('apex_bounce'); assert resolve_material('apex_forge').nozzle_c == 245; assert resolve_material('apex_bounce').nozzle_c == 220 and resolve_material('apex_bounce').bed_c == 70 and resolve_material('apex_bounce').native_feed_scale == 0.8; root = Path('/app/resources/profiles/IdeaFormer'); \
-assert (root / 'filament' / 'ApexComfort.json').is_file(); \
-assert (root / 'filament' / 'ApexBounce.json').is_file(); \
-assert Path('/app/resources/profiles/IdeaFormer.json').is_file(); \
-assert (root / 'machine' / 'Vertex Apex V2.json').is_file()"
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner, region_infill; from server.chains import apex_core, apex_light"
-# Five-material synthetic pair through the server slice path, gated against the live image:
-# toe-first, Y0.090/F600 first extrusion, 2 walls, Comfort==Core,
-# Core/Light extrusion moves == live (travels and retracts differ),
-# Forge S245, Bounce S220 + bed S70 + feeds x0.8. Leaves nothing behind in the image.
-RUN --mount=type=bind,source=scripts/pr92_material_smoke.py,target=/tmp/pr92_smoke.py --mount=type=bind,source=tests/test_native_core_variants.py,target=/tmp/pr92_variants.py --mount=type=bind,from=livesmoke,source=/out,target=/liveout \
-    mkdir -p /tmp/pr92tmp /tmp/pr92_new && cd /tmp && TMPDIR=/tmp/pr92tmp VS_APEX_CORE_NATIVE=1 VERTEXSLICE_APEXLIGHT_NATIVE=1 \
-    /app/venv/bin/python /tmp/pr92_smoke.py /tmp/pr92_variants.py /tmp/pr92_new /liveout \
- && rm -rf /tmp/pr92tmp /tmp/pr92_new
+
+# Verify patched runtime imports cleanly and the modifier recovery path is active.
+RUN cd /app && /app/venv/bin/python -c "\
+import inspect, sys; \
+sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); \
+sys.path.insert(0, '/app/validation'); \
+import native_orthotic, native_validate, gyroid, toolpath_opt; \
+from server import app, jobs, slice_process_runner, region_infill, slice_engine; \
+from server.chains import apex_core, apex_light; \
+src = inspect.getsource(native_orthotic.sections_of); \
+assert 'needs_recovery = (not shapes) or (not physical_endpoint and bool(opens))' in src"
