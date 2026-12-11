@@ -1,4 +1,4 @@
-"""Production slice chains. ApexCore and ApexLight only."""
+"""Production slice chains. ApexCore, its native variants, and ApexLight."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -18,7 +18,7 @@ def run_material_chain(
     process_overrides: dict | None,
     print_direction: str | None,
 ) -> tuple[Path, dict]:
-    if material == "apex_core":
+    if material in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce"):
         from server.chains.apex_core import run_apex_core
 
         return run_apex_core(
@@ -26,6 +26,7 @@ def run_material_chain(
             work_dir=work_dir,
             timeout_s=timeout_s,
             process_overrides=process_overrides,
+            material=material,
         )
     if material == "apex_light":
         from server.chains.apex_light import run_apex_light

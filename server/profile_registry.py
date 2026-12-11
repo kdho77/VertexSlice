@@ -45,6 +45,9 @@ class MaterialSpec:
     default_wall_loops: int | None = None
     target_first_layer_y_mm: float | None = None
     gcode_postprocess: Callable[[str], str] | None = None
+    # Native ApexCore feed multiplier. 1.0 leaves every F word alone.
+    # First-layer extrusion stays F600 in the engine, not here.
+    native_feed_scale: float = 1.0
 
 
 _MATERIALS: dict[str, MaterialSpec] = {
@@ -60,19 +63,39 @@ _MATERIALS: dict[str, MaterialSpec] = {
         default_wall_loops=APEX_CORE_WALL_LOOPS,
         target_first_layer_y_mm=APEX_CORE_TARGET_FIRST_LAYER_Y_MM,
     ),
+    # Comfort, Forge, and Bounce use the native ApexCore toolpath.
+    # Per-material belt Y offsets (PR #57) stay unset: the native first
+    # layer is Y 0.090 for every material.
+    "apex_comfort": MaterialSpec(
+        material_id="apex_comfort",
+        display_name="ApexComfort",
+        filament=PROFILES / "filament" / "ApexComfort.json",
+        nozzle_c=225,
+        bed_c=0,
+        process_overrides=dict(APEX_CORE_PROCESS_OVERRIDES),
+        filament_overrides=dict(APEX_CORE_FILAMENT_OVERRIDES),
+        default_wall_loops=APEX_CORE_WALL_LOOPS,
+    ),
     "apex_forge": MaterialSpec(
         material_id="apex_forge",
         display_name="ApexForge",
         filament=PROFILES / "filament" / "ApexForge.json",
         nozzle_c=245,
         bed_c=0,
+        process_overrides=dict(APEX_CORE_PROCESS_OVERRIDES),
+        filament_overrides=dict(APEX_CORE_FILAMENT_OVERRIDES),
+        default_wall_loops=APEX_CORE_WALL_LOOPS,
     ),
     "apex_bounce": MaterialSpec(
         material_id="apex_bounce",
         display_name="ApexBounce",
         filament=PROFILES / "filament" / "ApexBounce.json",
-        nozzle_c=225,
-        bed_c=60,
+        nozzle_c=220,
+        bed_c=70,
+        process_overrides=dict(APEX_CORE_PROCESS_OVERRIDES),
+        filament_overrides=dict(APEX_CORE_FILAMENT_OVERRIDES),
+        default_wall_loops=APEX_CORE_WALL_LOOPS,
+        native_feed_scale=0.8,
     ),
     "apex_light": MaterialSpec(
         material_id="apex_light",

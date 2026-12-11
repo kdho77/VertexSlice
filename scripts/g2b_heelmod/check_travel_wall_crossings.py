@@ -11,6 +11,11 @@ Overhang-wall beads are part of the same belt perimeter (the match postprocess
 treats outer and overhang as one loop). They are included in the perimeter
 crossing count. Outer-wall-only crossings are reported beside that.
 
+An inner-wall hit is a crossing. The only exemption is the final segment of
+a travel whose endpoint is the start of that inner wall's own next extrusion
+and lies on the inner wall within 0.05 mm. A point merely within 0.3 mm of
+the inner wall is not a seam approach.
+
 Top / internal-solid / bottom extrusion lines are a second boundary. A travel
 that crosses one of those, with the same 0.3 mm endpoint exclusion, is a
 surface crossing. Forefoot layers whose only plastic is the outer wall also
@@ -23,9 +28,28 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
+
+# Live production. A slice graded by this module uses these unless the caller
+# already set a different value. Retract-optimize is on in production, and a
+# grader that leaves it off will not see the path the printer runs.
+PRODUCTION_FLAGS = {
+    "VERTEXSLICE_RETRACT_OPTIMIZE": "1",
+    "VERTEXSLICE_FIXED_GYROID": "1",
+    "VERTEXSLICE_APEXCORE_FIXED_GYROID": "1",
+    "VERTEXSLICE_WALL_SIMPLIFY": "1",
+    "VERTEXSLICE_MOTION_OPTIMIZE": "1",
+}
+
+
+def apply_production_flags(environ=None) -> None:
+    """Turn on the live toolpath flags. Existing values are left as set."""
+    env = os.environ if environ is None else environ
+    for key, value in PRODUCTION_FLAGS.items():
+        env.setdefault(key, value)
 
 WORD = re.compile(r"([XYZEF])([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
 SETTING = re.compile(r"^;\s*reduce_crossing_wall\s*=\s*(\S+)", re.M)
@@ -34,6 +58,9 @@ FILAMENT_MM = re.compile(r"^; filament used \[mm\] = (.+)$", re.M)
 FILAMENT_G = re.compile(r"^; filament used \[g\] = (.+)$", re.M)
 
 SEAM_MM = 0.3
+# Inner-wall seam: the endpoint is on that wall, and it is the start of the
+# inner wall's own next extrusion. Not the 0.3 mm outer-wall tolerance.
+INNER_SEAM_MM = 0.05
 CELL_MM = 4.0
 CLOSE_MM = 0.05
 OUTER = "Outer wall"
@@ -254,6 +281,8 @@ def _empty_bucket() -> dict[str, int]:
     return {
         "perimeter_crossings": 0,
         "outer_only_crossings": 0,
+        "inner_crossings": 0,
+        "inner_seam_approaches": 0,
         "seam_approaches": 0,
         "surface_crossings": 0,
         "skin_interior_travels": 0,
@@ -279,6 +308,7 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
     last_gap_travel: int | None = None
     match = SETTING.search(text)
     header_rcw = match.group(1) if match else None
+    open_travel = None
     time_m = TIME_FOOTER.search(text)
     fil_mm = FILAMENT_MM.search(text)
     fil_g = FILAMENT_G.search(text)
@@ -295,10 +325,12 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
     for raw in text.splitlines():
         if raw.startswith(";LAYER_CHANGE"):
             close_gap()
+            open_travel = None
             cur = {
                 "z": None,
                 "outer": [],
                 "overhang": [],
+                "inner": [],
                 "surface": [],
                 "travels": [],
                 "gap_mm": 0.0,
@@ -379,6 +411,13 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
         if layer is None:
             continue
         if de > 1e-9:
+            if open_travel is not None and layer is not None and open_travel < len(layer["travels"]):
+                approach = layer["travels"][open_travel]
+                approach["final"] = True
+                approach["next_type"] = typ
+                approach["next_x"] = px
+                approach["next_y"] = py
+                open_travel = None
             extrude_mm += dist
             filament_e += de
             if typ == "Gap infill":
@@ -390,6 +429,8 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
                 layer["outer"].append(edge)
             elif typ == OVERHANG:
                 layer["overhang"].append(edge)
+            elif typ == "Inner wall":
+                layer["inner"].append(edge)
             elif typ in SURFACE_TYPES:
                 layer["surface"].append(edge)
             arm_hop = False
@@ -404,7 +445,12 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
             "gap_exit": False,
             "seam_block": seam_block,
             "length": dist,
+            "final": False,
+            "next_type": "",
+            "next_x": None,
+            "next_y": None,
         })
+        open_travel = len(layer["travels"]) - 1
         if typ == "Gap infill":
             last_gap_travel = len(layer["travels"]) - 1
     close_gap()
@@ -425,8 +471,10 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
         z_layer = layer["z"] if layer["z"] is not None else 0.0
         outer_edges = layer["outer"]
         peri_edges = outer_edges + layer["overhang"]
+        inner_edges = layer["inner"]
         outer_grid = _Grid(outer_edges)
         peri_grid = _Grid(peri_edges)
+        inner_grid = _Grid(inner_edges) if inner_edges else None
         surf_grid = _Grid(layer["surface"])
         closed, open_n, rings = _chain_polygons(outer_edges)
         if closed:
@@ -467,8 +515,27 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
                     bucket["gap_exit_crossings"] += 1
                 if tr["seam_block"]:
                     bucket["seam_block_crossings"] += 1
-                if len(samples) < sample_limit:
-                    samples.append({
+            if inner_grid is not None and inner_grid.hits(x0, y0, x1, y1):
+                # A hit counts unless this is the final segment and its end
+                # is the inner wall's own next extrusion start, on the wall.
+                next_x = tr.get("next_x")
+                next_y = tr.get("next_y")
+                on_seam = False
+                if (
+                    tr.get("final")
+                    and tr.get("next_type") == "Inner wall"
+                    and next_x is not None
+                    and next_y is not None
+                    and math.hypot(x1 - next_x, y1 - next_y) <= INNER_SEAM_MM
+                    and inner_grid.near_endpoint(x1, y1, INNER_SEAM_MM)
+                ):
+                    on_seam = True
+                if on_seam:
+                    bucket["inner_seam_approaches"] += 1
+                else:
+                    bucket["inner_crossings"] += 1
+            if hit_peri and not on_wall and len(samples) < sample_limit:
+                samples.append({
                         "layer": index,
                         "z": round(z_layer, 3),
                         "feature": feat,
@@ -586,6 +653,7 @@ def format_report(name: str, report: dict) -> str:
 
 
 def main() -> None:
+    apply_production_flags()
     parser = argparse.ArgumentParser(description="Count travels that cross an outer wall")
     parser.add_argument("gcode", type=Path)
     parser.add_argument("--json", action="store_true")

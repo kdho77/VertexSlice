@@ -36,7 +36,9 @@ class ProductionWallCrossings(unittest.TestCase):
     def test_every_enabled_material_has_no_perimeter_crossing(self) -> None:
         self.assertTrue(STL.is_file(), f"missing {STL}")
         materials = [row["id"] for row in list_materials()]
-        self.assertEqual(materials, ["apex_core", "apex_forge", "apex_bounce", "apex_light"])
+        self.assertEqual(
+            materials, ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"]
+        )
         for material in materials:
             profile = get_profile(PROFILE, material=material)
             self.assertIsNotNone(profile, material)

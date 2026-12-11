@@ -85,6 +85,118 @@ class TravelWallCrossings(unittest.TestCase):
         self.assertEqual(report["totals"]["perimeter_crossings"], 1)
         self.assertEqual(report["totals"]["seam_approaches"], 0)
 
+    def test_inner_wall_crossing_is_separate_from_the_outer_wall(self) -> None:
+        # The chord crosses the inner square and stays clear of the outer square.
+        text = "\n".join([
+            "M83",
+            "G90",
+            ";LAYER_CHANGE",
+            ";Z:10",
+            ";TYPE:Outer wall",
+            "G1 X0 Y0 F1560",
+            "G1 X20 Y0 E0.2",
+            "G1 X20 Y20 E0.2",
+            "G1 X0 Y20 E0.2",
+            "G1 X0 Y0 E0.2",
+            ";TYPE:Inner wall",
+            "G1 X5 Y5 F1560",
+            "G1 X15 Y5 E0.2",
+            "G1 X15 Y15 E0.2",
+            "G1 X5 Y15 E0.2",
+            "G1 X5 Y5 E0.2",
+            ";TYPE:Custom",
+            "G1 X2 Y10 F12720",
+            "G1 X10 Y10 F12720",
+        ])
+        report = analyze(text)
+        self.assertEqual(report["totals"]["perimeter_crossings"], 0)
+        self.assertEqual(report["totals"]["inner_crossings"], 1)
+
+    def test_true_inner_seam_approach_is_not_an_inner_crossing(self) -> None:
+        # Final segment ends on the inner wall's own next extrusion start.
+        # The segment crosses the left edge in its interior and stops 0.03 mm
+        # past that corner, which is on the wall and within 0.05 mm of the start.
+        text = "\n".join([
+            "M83",
+            "G90",
+            ";LAYER_CHANGE",
+            ";Z:10",
+            ";TYPE:Inner wall",
+            "G1 X2 Y8 F12720",
+            "G1 X5.02 Y5.02 F12720",
+            "G1 X15 Y5 E0.2",
+            "G1 X15 Y15 E0.2",
+            "G1 X5 Y15 E0.2",
+            "G1 X5 Y5 E0.2",
+        ])
+        report = analyze(text)
+        self.assertEqual(report["totals"]["inner_crossings"], 0)
+        self.assertGreaterEqual(report["totals"]["inner_seam_approaches"], 1)
+
+    def test_near_inner_wall_is_still_a_crossing(self) -> None:
+        # 0.2 mm past the wall used to be called a seam approach. It is a crossing.
+        text = "\n".join([
+            "M83",
+            "G90",
+            ";LAYER_CHANGE",
+            ";Z:10",
+            ";TYPE:Inner wall",
+            "G1 X5 Y5 F1560",
+            "G1 X15 Y5 E0.2",
+            "G1 X15 Y15 E0.2",
+            "G1 X5 Y15 E0.2",
+            "G1 X5 Y5 E0.2",
+            ";TYPE:Custom",
+            "G1 X2 Y10 F12720",
+            "G1 X5.2 Y10 F12720",
+        ])
+        report = analyze(text)
+        self.assertEqual(report["totals"]["inner_crossings"], 1)
+        self.assertEqual(report["totals"]["inner_seam_approaches"], 0)
+
+    def test_only_the_final_segment_may_be_the_inner_seam(self) -> None:
+        # The wall is already printed. An earlier segment that cuts it still
+        # counts when a later segment lands on the next inner-wall start.
+        text = "\n".join([
+            "M83",
+            "G90",
+            ";LAYER_CHANGE",
+            ";Z:10",
+            ";TYPE:Inner wall",
+            "G1 X5 Y5 F1560",
+            "G1 X15 Y5 E0.2",
+            "G1 X15 Y15 E0.2",
+            "G1 X5 Y15 E0.2",
+            "G1 X5 Y5 E0.2",
+            "G1 X10 Y10 F12720",
+            "G1 X2 Y10 F12720",
+            "G1 X5.02 Y5.02 F12720",
+            "G1 X12 Y5 E0.2",
+        ])
+        report = analyze(text)
+        self.assertGreaterEqual(report["totals"]["inner_crossings"], 1)
+
+    def test_crossing_the_inner_wall_to_reach_the_outer_seam_counts(self) -> None:
+        text = "\n".join([
+            "M83",
+            "G90",
+            ";LAYER_CHANGE",
+            ";Z:10",
+            ";TYPE:Inner wall",
+            "G1 X5 Y5 F1560",
+            "G1 X15 Y5 E0.2",
+            "G1 X15 Y15 E0.2",
+            "G1 X5 Y15 E0.2",
+            "G1 X5 Y5 E0.2",
+            ";TYPE:Outer wall",
+            "G1 X10 Y10 F12720",
+            "G1 X0 Y10 F12720",
+            "G1 X0 Y0 E0.2",
+        ])
+        report = analyze(text)
+        self.assertGreaterEqual(report["totals"]["inner_crossings"], 1)
+        self.assertEqual(report["totals"]["inner_seam_approaches"], 0)
+
     def test_travel_inside_the_part_does_not_count(self) -> None:
         text = _square_wall() + "\n;TYPE:Sparse infill\nG1 X2 Y2 F12720\nG1 X8 Y2 F12720\n"
         report = analyze(text)

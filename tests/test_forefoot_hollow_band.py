@@ -1,19 +1,15 @@
-"""ApexForge and ApexBounce forefoot hollow fill on the generic slice path.
+"""Forefoot hollow-band helper, and the materials that no longer call it.
 
-One function, ``apply_forefoot_hollow_band``, runs for both materials. It is
-ApexCore #46's thick bead plus band infill, scaled to this layer height.
-Needs the orca-slicer binary (ORCA_SLICER_BIN or the usual build/image path).
+``apply_forefoot_hollow_band`` is still ApexCore #46's thick bead plus band
+infill. ApexForge and ApexBounce do not reach it: slice_stl returns from the
+native ApexCore chain first. The helper tests below do not need orca-slicer.
 """
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
-import shutil
-import subprocess
 import sys
-import time
 import unittest
 from collections import Counter, defaultdict
 from decimal import Decimal
@@ -37,48 +33,13 @@ from server.profile_registry import applied_infill_density, get_profile  # noqa:
 from server.slice_engine import slice_stl  # noqa: E402
 from server.slice_overrides import parse_slice_overrides  # noqa: E402
 
-ORTHOCAD = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
-SAMPLE = REPO / "validation" / "test_models" / "insole_sample.stl"
 PROFILE = "apex-v2-insole-95a"
-BASE = "d928bdbd53cf0a45ce9a91b275bdc5cd51a77df7"
 SKIN = {"Outer wall", "Overhang wall"}
 Ere = re.compile(r"([XYZEF])([+-]?(?:\d+\.?\d*|\.\d+))")
 FILAMENT_MM = re.compile(r"; filament used \[mm\] = ([0-9.]+)")
 FILAMENT_G = re.compile(r"; filament used \[g\] = ([0-9.]+)")
 TEMP = re.compile(r"^(M104|M109|M140|M190)\b.*$")
 LAYER_H = re.compile(r"^;\s*layer_height\s*=\s*([0-9.]+)\s*$", re.M)
-
-
-_CHAIN_FILES = (
-    "server/chains/apex_core.py",
-    "server/chains/apex_light.py",
-    "scripts/g2b_heelmod/postprocess_g2b.py",
-)
-
-
-def _unchanged_vs_base() -> list[dict] | None:
-    """None when this machine has no git. The slice image does not."""
-    if shutil.which("git") is None:
-        return None
-    rows = []
-    for path in _CHAIN_FILES:
-        diff = subprocess.run(
-            ["git", "diff", "--quiet", BASE, "--", path],
-            cwd=REPO,
-            check=False,
-        )
-        rows.append({"path": path, "identical_to_base": diff.returncode == 0})
-    return rows
-
-
-def _slicer_present() -> bool:
-    try:
-        from server.slice_engine import _slicer_binary
-
-        _slicer_binary()
-    except FileNotFoundError:
-        return False
-    return True
 
 
 def _overrides() -> dict:
@@ -562,14 +523,20 @@ class ForefootWindow(unittest.TestCase):
         self.assertIsNone(scaled_forefoot_window(0.42, 30))
 
 
-@unittest.skipUnless(_slicer_present(), "orca-slicer binary not present")
 class GenericForefootHollowBand(unittest.TestCase):
-    def test_forge_and_bounce_share_the_fill(self) -> None:
-        self.assertTrue(ORTHOCAD.is_file(), ORTHOCAD)
-        self.assertTrue(SAMPLE.is_file(), SAMPLE)
-        out_dir = Path(os.environ.get("FOREFOOT_GCODE_DIR", "")).expanduser() if os.environ.get("FOREFOOT_GCODE_DIR") else None
-        if out_dir is not None:
-            out_dir.mkdir(parents=True, exist_ok=True)
+    """Forge and Bounce return from the native chain before the Orca fill."""
+
+    def test_forge_and_bounce_do_not_call_the_orca_fill(self) -> None:
+        import importlib.util
+        import tempfile
+
+        spec = importlib.util.spec_from_file_location(
+            "native_core_variants",
+            REPO / "tests" / "test_native_core_variants.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
 
         import server.forefoot_hollow_band as band
 
@@ -581,185 +548,37 @@ class GenericForefootHollowBand(unittest.TestCase):
             return real(text)
 
         band.apply_forefoot_hollow_band = spy
-        report: dict = {"calls": [], "materials": {}}
+        os.environ.pop("VS_APEX_CORE_NATIVE", None)
         try:
-            for material in ("apex_forge", "apex_bounce"):
-                report["materials"][material] = {
-                    "orthocad": self._slice_pair(material, ORTHOCAD, calls),
-                    "insole_sample": self._slice_pair(material, SAMPLE, calls),
-                }
-            before = len(calls)
-            core = self._slice_core()
-            report["apex_core"] = core
-            report["calls_during_core"] = len(calls) - before
-            report["calls"] = calls
+            work = Path(tempfile.mkdtemp())
+            left, _right = mod._pair(work)
+            for material, nozzle in (("apex_forge", "245"), ("apex_bounce", "220")):
+                profile = get_profile(PROFILE, material=material)
+                self.assertIsNotNone(profile, material)
+                gcode, stats = slice_stl(
+                    left,
+                    profile,
+                    belt_insole_place=True,
+                    print_direction="toe_first",
+                    process_overrides=_overrides(),
+                    material=material,
+                    timeout_s=60,
+                )
+                produced = gcode.read_text(encoding="utf-8", errors="replace")
+                self.assertEqual(stats.get("native"), "1", material)
+                self.assertEqual(stats.get("native_leaders"), 0, material)
+                self.assertIn(f"M109 S{nozzle}", produced)
+                self.assertIn("native ApexCore", produced)
+                if material == "apex_bounce":
+                    self.assertIn("M140 S70", produced)
+                    self.assertIn("M190 S70", produced)
+                    self.assertNotIn("M190 S60", produced)
+                else:
+                    start = produced.split("M83 ;relative extrusion mode", 1)[0]
+                    self.assertNotIn("M140", start)
         finally:
             band.apply_forefoot_hollow_band = real
-            if out_dir is not None:
-                (out_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-
-        self.assertGreaterEqual(calls.count("apply_forefoot_hollow_band"), 4)
-        self.assertEqual(report["calls_during_core"], 0)
-        forge = report["materials"]["apex_forge"]["orthocad"]
-        bounce = report["materials"]["apex_bounce"]["orthocad"]
-        self.assertEqual(forge["window"], bounce["window"])
-        self.assertLess(forge["slice_s"], 260.0)
-        self.assertLess(bounce["slice_s"], 260.0)
-        for row in (forge, bounce):
-            self.assertEqual(row["hollow_165"], 0, row)
-            self.assertEqual(row["hollow_181"], 0, row)
-            self.assertEqual(row["skins_identical"], True, row)
-            self.assertEqual(row["seams_identical"], True, row)
-            self.assertEqual(row["z_identical"], True, row)
-            self.assertEqual(row["temps_identical"], True, row)
-            self.assertEqual(row["off_bottom_live"], row["off_bottom_cand"])
-            self.assertLessEqual(row["outline_beyond_mm"], 0.02, row)
-            self.assertEqual(row["added_sparse_outside_hollow"], 0, row)
-            self.assertEqual(row["travel_open_air"], 0, row)
-            self.assertEqual(row["travel_wall_rides"], 0, row)
-            self.assertEqual(row["filament_g_cand"], row["filament_g_total_cand"], row)
-            self.assertGreater(row["filament_mm_cand"], row["filament_mm_live"])
-            self.assertFalse(row["vsabs"])
-        self.assertTrue(any(line.startswith("M109 S245") for line in forge["temps"]))
-        self.assertTrue(any(line.startswith("M109 S225") for line in bounce["temps"]))
-        self.assertTrue(any(line.startswith("M190 S60") for line in bounce["temps"]))
-        for material in ("apex_forge", "apex_bounce"):
-            sample = report["materials"][material]["insole_sample"]
-            self.assertLess(sample["window"]["last_layer"], sample["window"]["band_last"])
-            self.assertEqual(sample["byte_identical"], True, sample)
-            self.assertEqual(sample["skins_identical"], True, sample)
-            self.assertEqual(sample["seams_identical"], True, sample)
-            self.assertEqual(sample["z_identical"], True, sample)
-            self.assertEqual(sample["outline_beyond_mm"], 0.0, sample)
-            self.assertFalse(sample["vsabs"])
-
-    def _slice_pair(self, material: str, stl: Path, calls: list[str]) -> dict:
-        profile = get_profile(PROFILE, material=material)
-        self.assertIsNotNone(profile, material)
-        seen: dict[str, str] = {}
-        import server.forefoot_hollow_band as band
-
-        real = band.apply_forefoot_hollow_band
-
-        def capture(text: str) -> str:
-            seen["before"] = text
-            out = real(text)
-            seen["after"] = out
-            return out
-
-        band.apply_forefoot_hollow_band = capture
-        started = time.perf_counter()
-        try:
-            gcode, stats = slice_stl(
-                stl,
-                profile,
-                belt_insole_place=True,
-                print_direction="toe_first",
-                process_overrides=_overrides(),
-                material=material,
-                timeout_s=880,
-            )
-            produced = gcode.read_text(encoding="utf-8", errors="replace")
-        finally:
-            band.apply_forefoot_hollow_band = real
-        elapsed = time.perf_counter() - started
-        before = seen["before"]
-        after = seen["after"]
-        self.assertEqual(produced, after)
-        height = _layer_height(after)
-        live_segs = _extrusions(before, height)
-        cand_segs = _extrusions(after, height)
-        live_skins = Counter(_skin_key(seg) for seg in live_segs if seg[1] in SKIN)
-        cand_skins = Counter(_skin_key(seg) for seg in cand_segs if seg[1] in SKIN)
-        live_seams = _seams(live_segs)
-        cand_seams = _seams(cand_segs)
-        window = scaled_forefoot_window(height, after.count(";LAYER_CHANGE"))
-        hollow_165, _air_165 = _hollow(after, height, 165)
-        hollow_181, air_181 = _hollow(after, height, 181)
-        mm_live, g_live = _filament(before)
-        mm_cand, g_cand = _filament(after)
-        _used_g, total_g = gram_footers(after)
-        travels = sparse_travel_violations(before, after)
-        row = {
-            "material": material,
-            "stl": stl.name,
-            "layers": after.count(";LAYER_CHANGE"),
-            "layer_height": height,
-            "window": window,
-            "slice_s": round(elapsed, 3),
-            "engine_elapsed_s": stats.get("elapsed_s"),
-            "hollow_165": hollow_165,
-            "hollow_181": hollow_181,
-            "max_air_181_mm": round(air_181, 3),
-            "skins_identical": live_skins == cand_skins,
-            "seams_identical": live_seams == cand_seams,
-            "z_identical": _z_lines(before) == _z_lines(after),
-            "temps_identical": _temps(before) == _temps(after),
-            "temps": _temps(after),
-            "off_bottom_live": _off_bottom(live_segs, live_seams),
-            "off_bottom_cand": _off_bottom(cand_segs, cand_seams),
-            "outline_beyond_mm": round(_outline_beyond_mm(live_segs, cand_segs), 4),
-            "added_sparse_outside_hollow": added_sparse_outside_hollow(before, after),
-            "filament_mm_live": mm_live,
-            "filament_mm_cand": mm_cand,
-            "filament_g_live": g_live,
-            "filament_g_cand": g_cand,
-            "filament_g_total_cand": total_g,
-            "travel_open_air": travels["open_air"],
-            "travel_wall_rides": travels["wall_rides"],
-            "bond_165_live": _bond_columns(before, height, 165),
-            "bond_165": _bond_columns(after, height, 165),
-            "byte_identical": before == after,
-            "vsabs": "VSABS" in after,
-        }
-        out_dir = os.environ.get("FOREFOOT_GCODE_DIR")
-        if out_dir and stl.name.startswith("orthocad"):
-            dest = Path(out_dir) / f"{material}_orthocad.gcode"
-            dest.write_text(after, encoding="utf-8")
-            (Path(out_dir) / f"{material}_orthocad_live.gcode").write_text(before, encoding="utf-8")
-        elif out_dir:
-            (Path(out_dir) / f"{material}_insole_sample.gcode").write_text(after, encoding="utf-8")
-        calls.append(material)
-        return row
-
-    def _slice_core(self) -> dict:
-        profile = get_profile(PROFILE, material="apex_core")
-        self.assertIsNotNone(profile)
-        started = time.perf_counter()
-        gcode, stats = slice_stl(
-            ORTHOCAD,
-            profile,
-            belt_insole_place=True,
-            print_direction="toe_first",
-            process_overrides=_overrides(),
-            material="apex_core",
-            timeout_s=880,
-        )
-        text = gcode.read_text(encoding="utf-8", errors="replace")
-        out_dir = os.environ.get("FOREFOOT_GCODE_DIR")
-        if out_dir:
-            (Path(out_dir) / "apex_core_orthocad.gcode").write_text(text, encoding="utf-8")
-        unchanged = _unchanged_vs_base()
-        if unchanged is not None:
-            for row in unchanged:
-                self.assertTrue(row["identical_to_base"], row["path"])
-        return {
-            "slice_s": round(time.perf_counter() - started, 3),
-            "engine_elapsed_s": stats.get("elapsed_s"),
-            "chain": stats.get("chain"),
-            "layers": text.count(";LAYER_CHANGE"),
-            "bytes": len(text.encode("utf-8")),
-            "unchanged_vs_base": unchanged,
-        }
-
-
-class ApexCoreSources(unittest.TestCase):
-    def test_core_light_and_g2b_match_live_main(self) -> None:
-        rows = _unchanged_vs_base()
-        if rows is None:
-            self.skipTest("git is not installed")
-        for row in rows:
-            self.assertTrue(row["identical_to_base"], row["path"])
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
