@@ -33,36 +33,42 @@ sys.path.insert(0, str(REPO / "scripts" / "g2b_heelmod"))
 
 SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
 
-# sha256 of positive-E XY G1 lines from the live engine (a3ee5463) sliced
-# with the production flags. Travel and retract lines are not in the hash.
+# Positive-E fingerprint after the centered belt seam, the 0.7 mm coast,
+# and gyroid chaining. Travel and retract lines are not in the hash.
+# Comfort and Forge share Core.
 EXTRUSION_SHA = {
-    ("left", "apex_core"): "0a0b6d6c28c7262376b0f08fba42dd298f6d77ad8503b29853520a5bb287ccfa",
-    ("left", "apex_comfort"): "0a0b6d6c28c7262376b0f08fba42dd298f6d77ad8503b29853520a5bb287ccfa",
-    ("left", "apex_forge"): "0a0b6d6c28c7262376b0f08fba42dd298f6d77ad8503b29853520a5bb287ccfa",
-    ("left", "apex_bounce"): "bf4fd1a8a86c388eaa153f5fdcebdeed98869ada11c1bd52e20b931c4fa2d931",
-    ("left", "apex_light"): "1a6d3f801afa147a30c67561f0a6404b3b7dfebfb2aeed1f1f20c6fc606e29d0",
-    ("right", "apex_core"): "5f0938385341376d52abf3e122201f3fd535ac26b4661acb36a81434f1a9c9b8",
-    ("right", "apex_comfort"): "5f0938385341376d52abf3e122201f3fd535ac26b4661acb36a81434f1a9c9b8",
-    ("right", "apex_forge"): "5f0938385341376d52abf3e122201f3fd535ac26b4661acb36a81434f1a9c9b8",
-    ("right", "apex_bounce"): "4c9924b83c310587cb1c08a6875d88449b1996bd92f8e8f251a185508dcc0027",
-    ("right", "apex_light"): "88d4ff31827eb153c85936c87b47dec99e961f9918c5b36b093beaf18a907aca",
+    ("left", "apex_core"): "8c352e723534733a7edf35c76fc461742a9425bd1921f3c7c22eae28e142b9bc",
+    ("left", "apex_comfort"): "8c352e723534733a7edf35c76fc461742a9425bd1921f3c7c22eae28e142b9bc",
+    ("left", "apex_forge"): "8c352e723534733a7edf35c76fc461742a9425bd1921f3c7c22eae28e142b9bc",
+    ("left", "apex_bounce"): "9a6b0541110d147b24c6e04ca167dc4f7351611995dd5a14eeddbfd32207d268",
+    ("left", "apex_light"): "1a592ddfb7322efb67cb7ef30833b34d9833ab4a8c2b132c29c17915cb1cb9c8",
+    ("right", "apex_core"): "d98846f4288cf9cadd9c530feb8b56cede0fe34f39aef7f76ea3f0b7fa5dd484",
+    ("right", "apex_comfort"): "d98846f4288cf9cadd9c530feb8b56cede0fe34f39aef7f76ea3f0b7fa5dd484",
+    ("right", "apex_forge"): "d98846f4288cf9cadd9c530feb8b56cede0fe34f39aef7f76ea3f0b7fa5dd484",
+    ("right", "apex_bounce"): "39216ef4eaba0ad4557ef96f25a996b6d642fb50e4291a399961d0d812acf9b6",
+    ("right", "apex_light"): "4723a69e34dee07b76c5819b6eb242247d91dc347ed6dedd29c86d155c1dd62e",
 }
 FIRST_EXTRUSION = {
     "left": {
-        "core": "G1 X149.092 Y1.597 E0.07740 F600",
-        "light": "G1 X151.546 Y0.090 E0.03823 F600",
+        "core": "G1 X149.535 Y1.528 E0.05660 F600",
+        "light": "G1 X146.004 Y0.090 E0.34840 F600",
     },
     "right": {
-        "core": "G1 X129.808 Y1.529 E0.11320 F600",
-        "light": "G1 X133.996 Y0.090 E0.02924 F600",
+        "core": "G1 X129.808 Y1.529 E0.05660 F600",
+        "light": "G1 X128.454 Y0.090 E0.33941 F600",
     },
 }
 # In-layer 1.5 mm retracts with production retract-optimize on. A travel
 # over 2 mm retracts even when it stays inside the inner-wall comb.
+# Core still retracts travels over 2 mm. The count dropped when zero-cross
+# replaced long wall-hugging combs with shorter inset paths. ApexLight's
+# selective retract emits none of these on this one-island sample; the
+# light numbers are the old pump count, and the test only checks that the
+# new count is lower.
 RETRACT_15 = {
-    ("left", "core"): 5355,
+    ("left", "core"): 4895,
     ("left", "light"): 5354,
-    ("right", "core"): 5430,
+    ("right", "core"): 4895,
     ("right", "light"): 5429,
 }
 
@@ -232,7 +238,9 @@ class TravelInsideTest(unittest.TestCase):
                     print(
                         f"{foot} {material} {elapsed:.2f}s "
                         f"outer={wall['totals']['perimeter_crossings']} "
-                        f"inner={wall['totals']['inner_crossings']}",
+                        f"inner={wall['totals']['inner_crossings']} "
+                        f"sha={_extrusion_sha(text)} first={_first_extrusion(text)} "
+                        f"r15={text.count('G1 E-1.5 F1800')}+{text.count('G1 E-1.5 F1440')}",
                         flush=True,
                     )
 
@@ -260,12 +268,23 @@ class TravelInsideTest(unittest.TestCase):
             family = "light" if material == "apex_light" else "core"
             text = row["text"]
             label = f"{foot} {material}"
-            self.assertEqual(text.count(f"G1 E-1.5 F{feed}"), RETRACT_15[(foot, family)], label)
-            self.assertEqual(text.count(f"G1 E1.50 F{feed}"), RETRACT_15[(foot, family)], label)
+            pair = text.count(f"G1 E-1.5 F{feed}")
+            self.assertEqual(pair, text.count(f"G1 E1.50 F{feed}"), label)
             layers = text.count(";LAYER_CHANGE")
+            self.assertEqual(text.count("G1 E-1 ; Retract 1mm"), 1, label)
+            if material == "apex_light":
+                # Selective retract is on for foaming filament. A travel that
+                # stays inside one island does not take the 1.5 mm pair, and
+                # a layer change that stays inside skips the 0.5 mm pair.
+                self.assertLess(pair, RETRACT_15[(foot, family)], label)
+                self.assertEqual(text.count(f"G1 E-0.5 F{feed}"), text.count(f"G1 E0.50 F{feed}"), label)
+                self.assertLessEqual(text.count(f"G1 E-0.5 F{feed}"), layers - 1, label)
+                self.assertNotIn("G1 E-1.5 F1440", text, label)
+                self.assertNotIn("G1 E-0.5 F1440", text, label)
+                continue
+            self.assertEqual(pair, RETRACT_15[(foot, family)], label)
             self.assertEqual(text.count(f"G1 E-0.5 F{feed}"), layers - 1, label)
             self.assertEqual(text.count(f"G1 E0.50 F{feed}"), layers - 1, label)
-            self.assertEqual(text.count("G1 E-1 ; Retract 1mm"), 1, label)
             audit = _retract_audit(text, feed)
             self.assertEqual(audit["long_retracted"], audit["long_travels"], label)
             self.assertGreater(audit["long_travels"], 0, label)

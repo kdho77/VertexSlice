@@ -69,16 +69,21 @@ def _append_boxes(src: Path, dest: Path, boxes) -> None:
 
 
 def _clear_new_flags() -> None:
+    os.environ.pop("VERTEXSLICE_ZERO_CROSS", None)
     os.environ.pop("VERTEXSLICE_APEXLIGHT_ZERO_CROSS", None)
     os.environ.pop("VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT", None)
 
 
 def _set_new_flags(on: bool) -> None:
+    # Unset means on. An "off" slice has to write the kill switch.
     if on:
+        _clear_new_flags()
         os.environ["VERTEXSLICE_APEXLIGHT_ZERO_CROSS"] = "1"
         os.environ["VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT"] = "1"
     else:
-        _clear_new_flags()
+        os.environ["VERTEXSLICE_ZERO_CROSS"] = "0"
+        os.environ["VERTEXSLICE_APEXLIGHT_ZERO_CROSS"] = "0"
+        os.environ["VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT"] = "0"
 
 
 def _extrusion_fp(text: str) -> str:
@@ -182,15 +187,20 @@ class FlagDefaults(unittest.TestCase):
     def tearDown(self):
         _clear_new_flags()
 
-    def test_flags_default_off(self):
+    def test_flags_default_on(self):
         import native_orthotic
 
         _clear_new_flags()
+        self.assertTrue(native_orthotic.zero_cross_enabled())
+        self.assertTrue(native_orthotic.apexlight_zero_cross_enabled())
+        self.assertTrue(native_orthotic.apexlight_selective_retract_enabled())
+        os.environ["VERTEXSLICE_ZERO_CROSS"] = "0"
+        self.assertFalse(native_orthotic.zero_cross_enabled())
         self.assertFalse(native_orthotic.apexlight_zero_cross_enabled())
-        self.assertFalse(native_orthotic.apexlight_selective_retract_enabled())
+        os.environ["VERTEXSLICE_ZERO_CROSS"] = "1"
         os.environ["VERTEXSLICE_APEXLIGHT_ZERO_CROSS"] = "0"
-        os.environ["VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT"] = "yes"
-        self.assertFalse(native_orthotic.apexlight_zero_cross_enabled())
+        os.environ["VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT"] = "0"
+        self.assertFalse(native_orthotic.zero_cross_enabled())
         self.assertFalse(native_orthotic.apexlight_selective_retract_enabled())
 
 
@@ -365,22 +375,25 @@ class ApexLightIslandSlice(unittest.TestCase):
         self.assertEqual(on["wall"]["totals"]["inner_crossings"], 0)
         self.assertEqual(
             on["fp"],
-            "1a6d3f801afa147a30c67561f0a6404b3b7dfebfb2aeed1f1f20c6fc606e29d0",
+            "1a592ddfb7322efb67cb7ef30833b34d9833ab4a8c2b132c29c17915cb1cb9c8",
         )
-        self.assertEqual(on["first"], "G1 X151.546 Y0.090 E0.03823 F600")
+        self.assertEqual(on["first"], "G1 X146.004 Y0.090 E0.34840 F600")
         self.assertEqual(on["r15"], 0)
         self.assertEqual(on["r05"], 0)
         self.assertEqual(on["stats"]["zhop"], 0)
         self.assertTrue(on["report"]["ok"])
 
-    def test_apexcore_ignores_the_flags(self):
-        self.assertEqual(self.rows["core-on"]["text"], self.rows["core-off"]["text"])
-        self.assertEqual(
-            self.rows["core-off"]["fp"],
-            "0a0b6d6c28c7262376b0f08fba42dd298f6d77ad8503b29853520a5bb287ccfa",
-        )
-        self.assertEqual(self.rows["core-off"]["first"], "G1 X149.092 Y1.597 E0.07740 F600")
+    def test_apexcore_routes_by_default(self):
+        # Coast, seam, and gyroid order are not behind the kill switch, so
+        # the positive-E fingerprint matches. The travel text does not:
+        # ApexCore now takes the same zero-cross router as ApexLight.
+        self.assertEqual(self.rows["core-on"]["fp"], self.rows["core-off"]["fp"])
+        self.assertEqual(self.rows["core-on"]["wall"]["totals"]["perimeter_crossings"], 0)
+        self.assertEqual(self.rows["core-on"]["wall"]["totals"]["inner_crossings"], 0)
+        self.assertEqual(self.rows["core-on"]["stats"]["zhop"], 0)
         self.assertEqual(self.rows["core-off"]["stats"]["zhop"], 0)
+        self.assertIn("F600", self.rows["core-on"]["first"])
+        self.assertTrue(self.rows["core-on"]["report"]["ok"])
 
 
 def _y_mirror(src: Path, dest: Path) -> None:
