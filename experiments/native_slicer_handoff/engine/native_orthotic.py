@@ -167,6 +167,27 @@ def apexlight_selective_retract_enabled() -> bool:
     return os.environ.get("VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT", "").strip() == "1"
 
 
+def apexcore_zero_cross_enabled() -> bool:
+    """ApexCore-family travels must not cross a deposited outer or inner wall.
+
+    Default off. Read only for apex_core, apex_comfort, apex_forge, and
+    apex_bounce. The router is the same one ApexLight uses. ApexLight never
+    reads this switch, and leaving it unset keeps those four files byte-identical.
+    """
+    return os.environ.get("VERTEXSLICE_APEXCORE_ZERO_CROSS", "").strip() == "1"
+
+
+def apexcore_selective_retract_enabled() -> bool:
+    """Skip an ApexCore-family retract that stays inside one island.
+
+    Default off. A retract that is still emitted is the locked pair: 1.5 mm
+    on an in-layer travel the locked rule already retracts (longer than 2 mm,
+    or a wall touch), and 0.5 mm on a layer change. A travel that stays inside
+    one island is skipped, at any length. ApexLight never reads this switch.
+    """
+    return os.environ.get("VERTEXSLICE_APEXCORE_SELECTIVE_RETRACT", "").strip() == "1"
+
+
 def hardness_multiplier(percent: int) -> float:
     """Sparse-infill extrusion versus the 26% bead. Computed, not a table."""
     return int(percent) / float(REFERENCE_PERCENT)
@@ -2896,6 +2917,10 @@ class _Out:
         # below then keep the historical tests, so the file bytes do not change.
         self.retract_optimize = False
         self.selective_retract = False
+        # ApexCore selective keeps the locked 2 mm / wall-touch decision, then
+        # drops a retract whose path stays inside one island. ApexLight leaves
+        # this false and uses selective_retract alone.
+        self.core_selective = False
         self.layer_plan = None
         self.motion_optimize = False
         self.comb_zones = None
@@ -2938,10 +2963,10 @@ class _Out:
 
     def travel(self, pts, kind):
         add = self.lines.append
-        if self.selective_retract:
-            # Inside one island the filament stays down, however long the
-            # comb is. A gap between islands, or a path that leaves the
-            # outline, still takes the same 1.5 mm pair.
+        if self.selective_retract and not self.core_selective:
+            # ApexLight. Inside one island the filament stays down, however
+            # long the comb is. A gap between islands, or a path that leaves
+            # the outline, still takes the same 1.5 mm pair, at any length.
             length = _length(pts)
             if self.retract_mm <= 0:
                 do_retract, reason = False, "retract_disabled"
@@ -2987,6 +3012,16 @@ class _Out:
                 if kind == "touch" and not _logged:
                     reason = "wall_touch"
                 self._note_retract(length, kind, do_retract, reason)
+        if self.core_selective and do_retract:
+            # The locked rule already decided to retract. Drop it when the
+            # path never leaves this island. A hop between islands, or a
+            # path that leaves the outline, keeps the 1.5 mm pair.
+            needs, why = _travel_needs_selective_retract(pts, self.layer_plan)
+            if not needs:
+                do_retract = False
+                if self.retract_log:
+                    self.retract_log[-1]["retract"] = False
+                    self.retract_log[-1]["reason"] = why
         if do_retract:
             add("G1 E-%.1f F%d" % (self.retract_mm, self._retract_feed()))
         seq = pts
@@ -4899,14 +4934,17 @@ def _zero_cross_failed(start, end, layer=None, outers=None, inners=None):
 
 
 def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
-    """Replace any ApexLight travel that would cross a printed wall.
+    """Replace a travel that would cross a printed wall.
 
-    Extrusion polylines are not touched. A travel that is already clear only
-    loses points that sit on a straight chord. An island hop goes out through
-    a wall vertex, across the open gap, and in through a wall vertex. The
-    slice fails closed when no such path exists, instead of drawing the chord.
-    ``zone`` is the layer outline. A path that misses every bead but leaves
-    that outline is rejected, same as the travel check.
+    ApexLight calls this when ``VERTEXSLICE_APEXLIGHT_ZERO_CROSS=1``. The
+    ApexCore family (apex_core, apex_comfort, apex_forge, apex_bounce) calls
+    the same function when ``VERTEXSLICE_APEXCORE_ZERO_CROSS=1``. Extrusion
+    polylines are not touched and are not reordered. A travel that is already
+    clear only loses points that sit on a straight chord. An island hop goes
+    out through a wall vertex, across the open gap, and in through a wall
+    vertex. The slice fails closed when no such path exists, instead of
+    drawing the chord. ``zone`` is the layer outline. A path that misses
+    every bead but leaves that outline is rejected, same as the travel check.
     """
     edges = []
     for kind in ("outer", "inner"):
@@ -5093,10 +5131,12 @@ def build_gcode(
     wall_tol = resolve_wall_simplify_mm(wall_simplify_mm)
     retract_on = resolve_flag(retract_optimize, "VERTEXSLICE_RETRACT_OPTIMIZE")
     motion_on = resolve_flag(motion_optimize, "VERTEXSLICE_MOTION_OPTIMIZE")
-    # Both switches are ApexLight-only. ApexCore keeps the live planner even
-    # when the environment variables are set.
+    # Each family reads its own switches. ApexLight flags do not change the
+    # ApexCore family, and ApexCore flags do not change ApexLight.
     light_zero = profile is not None and apexlight_zero_cross_enabled()
     light_selective = profile is not None and apexlight_selective_retract_enabled()
+    core_zero = profile is None and apexcore_zero_cross_enabled()
+    core_selective = profile is None and apexcore_selective_retract_enabled()
     filament_flow = 1.0 if profile is None else float(profile.filament_flow)
     wall_stats = {
         "walls": 0,
@@ -5165,7 +5205,8 @@ def build_gcode(
                     wall_stats[key] = max(wall_stats[key], layer_stats[key])
                 else:
                     wall_stats[key] += layer_stats[key]
-        if light_zero:
+        if light_zero or core_zero:
+            # Same avoid-crossing-walls router. Extrusion moves are not rewritten.
             moves = _enforce_apexlight_zero_cross(
                 moves, {"index": section["index"], "c": section["c"]}, plan.get("material")
             )
@@ -5179,10 +5220,11 @@ def build_gcode(
     elif core_emit is not None:
         out.feed_scale = core_emit["feed_scale"]
     out.retract_optimize = retract_on
-    out.selective_retract = light_selective
+    out.selective_retract = light_selective or core_selective
+    out.core_selective = core_selective
     out.motion_optimize = motion_on
     out.comb_max_factor = resolve_comb_max_factor()
-    if retract_on or light_selective or retract_log_enabled():
+    if retract_on or light_selective or core_selective or retract_log_enabled():
         out.retract_log = []
     region_percents = sorted({int(region["percent"]) for region in (regions or [])})
     minutes = _print_minutes(moves_by_layer, sections) if profile is not None else None
@@ -5226,9 +5268,10 @@ def build_gcode(
         if out.motion_optimize and out.z is not None and f"{section['c']:.3f}" == f"{out.z:.3f}":
             out.motion_dropped += 1
             emit_z = False
-        # The 0.5 mm pair stays on every later layer unless ApexLight selective
-        # retract is on. Then it is emitted only when the layer-entry travel
-        # leaves the part or hops to another island.
+        # The 0.5 mm pair stays on every later layer unless selective retract
+        # is on for this family. Then it is emitted only when the layer-entry
+        # travel leaves the part or hops to another island. The distance stays
+        # 0.5 mm.
         layer_retract = layer_change and emit_z
         if layer_retract and out.selective_retract and not _layer_change_needs_retract(moves, plan):
             layer_retract = False
@@ -5280,7 +5323,7 @@ def build_gcode(
     report["layers_with_holes"] = sum(
         1 for section in sections if any(len(poly.interiors) for poly in section["polys"])
     )
-    if wall_tol > 0 or retract_on or motion_on or out.retract_log is not None:
+    if wall_tol > 0 or retract_on or motion_on or out.retract_log is not None or core_zero:
         toolpath_opt = {
             "wall_simplify_mm": wall_tol,
             "retract_optimize": retract_on,
@@ -5294,6 +5337,10 @@ def build_gcode(
             toolpath_opt["apexlight_zero_cross"] = True
         if light_selective:
             toolpath_opt["apexlight_selective_retract"] = True
+        if core_zero:
+            toolpath_opt["apexcore_zero_cross"] = True
+        if core_selective:
+            toolpath_opt["apexcore_selective_retract"] = True
         report["toolpath_opt"] = toolpath_opt
     return text, report
 
