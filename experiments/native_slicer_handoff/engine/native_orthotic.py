@@ -751,14 +751,14 @@ def _shell_is_cavity(shell: np.ndarray, others) -> bool:
     return False
 
 
-def _cut_shell(shell: np.ndarray, plane: float, yz_min, yz_max):
+def _cut_shell(shell: np.ndarray, plane: float, yz_min, yz_max, *, stitch_tol=1e-5):
     mask = (yz_min <= plane + 1e-6) & (yz_max >= plane - 1e-6)
     if not np.any(mask):
         return [], []
     segments = _segments(shell[mask], plane)
     if not segments:
         return [], []
-    return _stitch(segments)
+    return _stitch(segments, tol=stitch_tol)
 
 
 def _refuse_incomplete_slice(detail: str) -> None:
@@ -825,6 +825,80 @@ def _refuse_modifier_drops(sections, omitted, stop: str, zmax: float) -> None:
         raise NativeUnsupported("hardness region " + "; ".join(parts))
 
 
+def _reconstruct_plane(shells, cavity, shell_solids, shell_yz, c, x_offset,
+                       physical_endpoint, *, stitch_tol=1e-5):
+    solids = []
+    holes = []
+    opens = []
+    loop_count = 0
+    part_z = []
+    # Area `_split_loops_at_min_area` discarded on this plane. Same call as the
+    # shapes below when this is a modifier; the insole leaves the list unused.
+    dropped_area = [0.0]
+    for shell, is_cavity, tester, (shell_min, shell_max) in zip(shells, cavity, shell_solids, shell_yz):
+        loops, open_chains = _cut_shell(shell, c, shell_min, shell_max, stitch_tol=stitch_tol)
+        if not loops and not open_chains:
+            continue
+        loop_count += len(loops)
+        opens.extend(open_chains)
+        for loop in loops:
+            part_z.extend(float(point[2]) for point in loop)
+        if is_cavity:
+            holes.extend(_loop_shapes(loops, x_offset))
+        elif loops:
+            solids.extend(_nest(loops, x_offset, tester, c, None if physical_endpoint else dropped_area))
+    shapes = solids
+    if holes and solids:
+        material = unary_union(solids).difference(unary_union(holes))
+        if not material.is_valid:
+            material = material.buffer(0)
+        shapes = _poly_parts(material, None if physical_endpoint else dropped_area)
+    elif holes and not solids:
+        shapes = []
+    return shapes, opens, loop_count, part_z, dropped_area
+
+
+def _recovery_material(candidate):
+    """Only closed, valid, nonempty material is eligible for recovery."""
+    shapes, opens, _, _, _ = candidate
+    if opens or not shapes or any(not p.is_valid or p.is_empty for p in shapes):
+        return None
+    material = unary_union(shapes)
+    if material.is_empty or not material.is_valid or material.area < MIN_AREA:
+        return None
+    return material
+
+
+def _recovery_topology(material):
+    parts = _rings(material)
+    return sorted(len(p.interiors) for p in parts)
+
+
+def _recover_interior_plane(reconstruct, c):
+    """Retry an empty physical section; never synthesize a neighboring layer."""
+    for tol in (1e-4, 1e-3):
+        candidate = reconstruct(c, stitch_tol=tol)
+        if _recovery_material(candidate) is not None:
+            return candidate
+    # A vertex/edge exactly on the plane can make intersection degenerate.
+    # Require independent agreement on both sides before using either cut.
+    delta = 0.001
+    left = reconstruct(c - delta, stitch_tol=1e-5)
+    right = reconstruct(c + delta, stitch_tol=1e-5)
+    a, b = _recovery_material(left), _recovery_material(right)
+    if a is None or b is None:
+        return None
+    if _recovery_topology(a) != _recovery_topology(b):
+        return None
+    if a.boundary.hausdorff_distance(b.boundary) > 0.01:
+        return None
+    if a.symmetric_difference(b).area > min(0.1, 0.005 * min(a.area, b.area)):
+        return None
+    # Machine XY is (x, sqrt(2)*z), independent of the cut plane's y.
+    # The caller retains the nominal c for deposition.
+    return left
+
+
 def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bool = True):
     yz = triangles[:, :, 1] + triangles[:, :, 2]
     zmax = float(yz.max())
@@ -858,34 +932,18 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
                 stop = "gap"
                 break
             continue
-        solids = []
-        holes = []
-        opens = []
-        loop_count = 0
-        part_z = []
-        # Area `_split_loops_at_min_area` discarded on this plane. Same call as the
-        # shapes below when this is a modifier; the insole leaves the list unused.
-        dropped_area = [0.0]
-        for shell, is_cavity, tester, (shell_min, shell_max) in zip(shells, cavity, shell_solids, shell_yz):
-            loops, open_chains = _cut_shell(shell, c, shell_min, shell_max)
-            if not loops and not open_chains:
-                continue
-            loop_count += len(loops)
-            opens.extend(open_chains)
-            for loop in loops:
-                part_z.extend(float(point[2]) for point in loop)
-            if is_cavity:
-                holes.extend(_loop_shapes(loops, x_offset))
-            elif loops:
-                solids.extend(_nest(loops, x_offset, tester, c, None if physical_endpoint else dropped_area))
-        shapes = solids
-        if holes and solids:
-            material = unary_union(solids).difference(unary_union(holes))
-            if not material.is_valid:
-                material = material.buffer(0)
-            shapes = _poly_parts(material, None if physical_endpoint else dropped_area)
-        elif holes and not solids:
-            shapes = []
+        shapes, opens, loop_count, part_z, dropped_area = _reconstruct_plane(
+            shells, cavity, shell_solids, shell_yz, c, x_offset, physical_endpoint
+        )
+        if not shapes and physical_endpoint and sections and c + LAYER_STEP <= zmax:
+            def reconstruct(plane, *, stitch_tol):
+                return _reconstruct_plane(
+                    shells, cavity, shell_solids, shell_yz, plane, x_offset,
+                    physical_endpoint, stitch_tol=stitch_tol
+                )
+            recovered = _recover_interior_plane(reconstruct, c)
+            if recovered is not None:
+                shapes, opens, loop_count, part_z, dropped_area = recovered
         if not shapes:
             if not physical_endpoint and (dropped_area[0] > 0.0 or opens):
                 omitted.append(
