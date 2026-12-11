@@ -21,6 +21,50 @@ sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"
 
 
 
+class InteriorContourRecoveryTest(unittest.TestCase):
+    def test_retry_stops_at_first_valid_nominal_cut(self):
+        import native_orthotic as native
+        from shapely.geometry import box
+
+        good = ([box(0, 0, 10, 3)], [], 1, [0., 3.], [0.])
+        bad = ([], [], 0, [], [0.])
+        reconstruct = mock.Mock(side_effect=[bad, good])
+        self.assertIs(native._recover_interior_plane(reconstruct, 87.172), good)
+        self.assertEqual(reconstruct.call_args_list, [
+            mock.call(87.172, stitch_tol=1e-4),
+            mock.call(87.172, stitch_tol=1e-3),
+        ])
+
+    def test_offset_recovery_requires_agreement(self):
+        import native_orthotic as native
+        from shapely.geometry import box
+
+        good = ([box(0, 0, 10, 3)], [], 1, [0., 3.], [0.])
+        bad = ([], [], 0, [], [0.])
+        different = ([box(0, 0, 11, 3)], [], 1, [0., 3.], [0.])
+        for right, expected in ((good, good), (different, None), (bad, None)):
+            with self.subTest(right=right):
+                reconstruct = mock.Mock(side_effect=[bad, bad, good, right])
+                self.assertIs(native._recover_interior_plane(reconstruct, 87.172), expected)
+
+    def test_recovery_keeps_nominal_layer_index(self):
+        import numpy as np
+        import native_orthotic as native
+        from shapely.geometry import box
+
+        triangles = np.array([[[0., 0., 0.], [10., 0., 0.],
+                               [0., native.plane_z(4), 0.]]])
+        good = ([box(0, 0, 10, 3)], [], 1, [0., 3.], [0.])
+        bad = ([], [], 0, [], [0.])
+        with mock.patch.object(native, "_shells", return_value=[triangles]), mock.patch.object(
+            native, "_reconstruct_plane", side_effect=[good, bad, good, good, good]
+        ) as cut:
+            sections = native.sections_of(triangles, 0.0)
+        self.assertEqual([s["index"] for s in sections], [1, 2, 3, 4])
+        self.assertEqual([s["c"] for s in sections], [native.plane_z(i) for i in range(1, 5)])
+        self.assertEqual(cut.call_count, 5)
+
+
 class InteriorLayerGapTest(unittest.TestCase):
     def test_empty_interior_plane_is_refused(self):
         import numpy as np
@@ -34,7 +78,7 @@ class InteriorLayerGapTest(unittest.TestCase):
         polygon = box(0, 0, 10, 3)
         with mock.patch.object(native, "_shells", return_value=[triangles]), \
              mock.patch.object(native, "_cut_shell", return_value=([[np.array([0., 0., 0.])]], [])), \
-             mock.patch.object(native, "_nest", side_effect=[[polygon], [], [polygon]]):
+             mock.patch.object(native, "_nest", side_effect=[[polygon], [], [polygon]]), mock.patch.object(native, "_recover_interior_plane", return_value=None):
             with self.assertRaises(native.NativeValidationError):
                 native.sections_of(triangles, 0.0)
 
