@@ -410,6 +410,12 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
         layer = cur
         if layer is None:
             continue
+        if "E" in w and abs(de) <= 1e-9 and typ in (OUTER, "Inner wall", OVERHANG):
+            # Coast and wipe. E=0 along the wall just printed is not a travel,
+            # so riding that perimeter is not a crossing.
+            arm_hop = False
+            seam_block = False
+            continue
         if de > 1e-9:
             if open_travel is not None and layer is not None and open_travel < len(layer["travels"]):
                 approach = layer["travels"][open_travel]
