@@ -898,6 +898,15 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
                     }
                 )
             continue
+        if physical_endpoint and sections and index != int(sections[-1]["index"]) + 1:
+            previous = int(sections[-1]["index"])
+            raise NativeValidationError({
+                "checks": [{"check": "slice_interior_layer_gap", "ok": False,
+                            "detail": (f"missing interior belt plane(s) {plane_z(previous + 1):.3f}"
+                                       f" through {plane_z(index - 1):.3f}; "
+                                       f"kept planes {sections[-1]['c']:.3f} -> {c:.3f}")}],
+                "ok": False,
+            })
         thickness = (max(part_z) - min(part_z)) if part_z else 0.0
         sections.append(
             {

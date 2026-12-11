@@ -20,6 +20,39 @@ sys.path.insert(0, str(REPO / "validation"))
 sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"))
 
 
+
+class InteriorLayerGapTest(unittest.TestCase):
+    def test_empty_interior_plane_is_refused(self):
+        import numpy as np
+        import native_orthotic as native
+        from shapely.geometry import box
+
+        # One synthetic shell spans three planes. Simulate a failed contour
+        # reconstruction on plane two, while planes one and three survive.
+        triangles = np.array([[[0., 0., 0.], [10., 0., 0.],
+                               [0., native.plane_z(3), 0.]]])
+        polygon = box(0, 0, 10, 3)
+        with mock.patch.object(native, "_shells", return_value=[triangles]), \
+             mock.patch.object(native, "_cut_shell", return_value=([[np.array([0., 0., 0.])]], [])), \
+             mock.patch.object(native, "_nest", side_effect=[[polygon], [], [polygon]]):
+            with self.assertRaises(native.NativeValidationError):
+                native.sections_of(triangles, 0.0)
+
+    def test_consecutive_planes_are_retained(self):
+        import numpy as np
+        import native_orthotic as native
+        from shapely.geometry import box
+
+        triangles = np.array([[[0., 0., 0.], [10., 0., 0.],
+                               [0., native.plane_z(3), 0.]]])
+        polygon = box(0, 0, 10, 3)
+        with mock.patch.object(native, "_shells", return_value=[triangles]), \
+             mock.patch.object(native, "_cut_shell", return_value=([[np.array([0., 0., 0.])]], [])), \
+             mock.patch.object(native, "_nest", return_value=[polygon]):
+            sections = native.sections_of(triangles, 0.0)
+        self.assertEqual([s["index"] for s in sections], [1, 2, 3])
+
+
 class NativeFlagTest(unittest.TestCase):
     def _stl(self, work: Path) -> Path:
         stl = work / "raw.stl"
