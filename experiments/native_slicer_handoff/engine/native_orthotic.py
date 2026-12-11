@@ -935,7 +935,8 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
         shapes, opens, loop_count, part_z, dropped_area = _reconstruct_plane(
             shells, cavity, shell_solids, shell_yz, c, x_offset, physical_endpoint
         )
-        if not shapes and physical_endpoint and sections and c + LAYER_STEP <= zmax:
+        needs_recovery = (not shapes) or (not physical_endpoint and bool(opens))
+        if needs_recovery and sections and c + LAYER_STEP <= zmax:
             def reconstruct(plane, *, stitch_tol):
                 return _reconstruct_plane(
                     shells, cavity, shell_solids, shell_yz, plane, x_offset,
