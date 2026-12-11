@@ -381,3 +381,321 @@ class ApexLightIslandSlice(unittest.TestCase):
         )
         self.assertEqual(self.rows["core-off"]["first"], "G1 X149.092 Y1.597 E0.07740 F600")
         self.assertEqual(self.rows["core-off"]["stats"]["zhop"], 0)
+
+
+def _y_mirror(src: Path, dest: Path) -> None:
+    data = src.read_bytes()
+    count = struct.unpack_from("<I", data, 80)[0]
+    out = bytearray(b"\0" * 80)
+    out += struct.pack("<I", count)
+    for index in range(count):
+        nums = struct.unpack_from("<12fH", data, 84 + index * 50)
+        verts = [
+            (nums[3], -nums[4], nums[5]),
+            (nums[6], -nums[7], nums[8]),
+            (nums[9], -nums[10], nums[11]),
+        ]
+        verts = list(reversed(verts))
+        out += struct.pack("<3f", 0.0, 0.0, 1.0)
+        for vert in verts:
+            out += struct.pack("<3f", *vert)
+        out += struct.pack("<H", 0)
+    dest.write_bytes(bytes(out))
+
+
+def _rounded_leader(x0, x1, y0, y1, z1, segs=8):
+    """Flat on the belt, rounded cap. A separate body, not part of the insole."""
+    radius = min((x1 - x0) * 0.35, max(z1 - 0.5, 0.4) * 0.55)
+    profile = [(x0, 0.0), (x1, 0.0), (x1, z1 - radius)]
+    for index in range(1, segs):
+        angle = math.pi * index / segs
+        profile.append((x1 - radius + radius * math.cos(angle), z1 - radius + radius * math.sin(angle)))
+    profile.append((x1 - radius, z1))
+    profile.append((x0 + radius, z1))
+    for index in range(1, segs):
+        angle = math.pi - math.pi * index / segs
+        profile.append((x0 + radius + radius * math.cos(angle), z1 - radius + radius * math.sin(angle)))
+    profile.append((x0, z1 - radius))
+    clean = [profile[0]]
+    for point in profile[1:]:
+        if math.hypot(point[0] - clean[-1][0], point[1] - clean[-1][1]) > 1e-3:
+            clean.append(point)
+    if math.hypot(clean[0][0] - clean[-1][0], clean[0][1] - clean[-1][1]) < 1e-3:
+        clean.pop()
+    count = len(clean)
+    ring0 = [(point[0], y0, point[1]) for point in clean]
+    ring1 = [(point[0], y1, point[1]) for point in clean]
+    tris = []
+    for index in range(count):
+        nxt = (index + 1) % count
+        tris.append((ring0[index], ring0[nxt], ring1[nxt]))
+        tris.append((ring0[index], ring1[nxt], ring1[index]))
+    cap0 = ((x0 + x1) / 2.0, y0, z1 * 0.35)
+    cap1 = ((x0 + x1) / 2.0, y1, z1 * 0.35)
+    for index in range(count):
+        nxt = (index + 1) % count
+        tris.append((cap0, ring0[nxt], ring0[index]))
+        tris.append((cap1, ring1[index], ring1[nxt]))
+    return tris
+
+
+def _test_stroke_specs(origin_x, origin_y):
+    """TEST plus an O frame, in the sole plane. The O's four bars leave a counter."""
+    z0, z1 = 1.75, 3.15
+    local = [
+        (0.0, 5.2, 6.2, 7.6),
+        (1.9, 3.3, 0.0, 7.6),
+        (6.2, 7.5, 0.0, 7.6),
+        (6.2, 11.2, 6.2, 7.6),
+        (6.2, 10.6, 3.0, 4.4),
+        (6.2, 11.2, 0.0, 1.4),
+        (12.2, 17.2, 6.2, 7.6),
+        (12.2, 17.2, 3.0, 4.4),
+        (12.2, 17.2, 0.0, 1.4),
+        (12.2, 13.6, 3.0, 7.6),
+        (15.8, 17.2, 0.0, 4.4),
+        (18.2, 23.4, 6.2, 7.6),
+        (20.1, 21.5, 0.0, 7.6),
+        (24.6, 30.2, 0.0, 1.7),
+        (24.6, 30.2, 5.9, 7.6),
+        (24.6, 26.3, 0.4, 7.2),
+        (28.5, 30.2, 0.4, 7.2),
+    ]
+    return [
+        (origin_x + x0, origin_x + x1, origin_y + y0, origin_y + y1, z0, z1)
+        for x0, x1, y0, y1 in local
+    ]
+
+
+# Interior of the placed public sample, checked with the shell ray. The foot
+# is then shifted +20 mm in y so the leaders occupy the first belt planes.
+_LETTER_ORIGIN = {"left": (121.0, 178.2), "right": (124.0, 175.0)}
+_FOOT_SHIFT_Y = 20.0
+
+
+def _realistic_mesh(foot: str, dest: Path) -> None:
+    """Public sample, two toe leaders, and an engraved TEST. No patient mesh."""
+    import numpy as np
+    from meshio import read_stl, write_binary_stl
+    from server.chains.apex_core import prepare_belt_stl
+    import native_orthotic
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "src.stl"
+        if foot == "right":
+            _y_mirror(SAMPLE, src)
+        else:
+            src.write_bytes(SAMPLE.read_bytes())
+        placed, _meta = prepare_belt_stl(src)
+        foot_tris = read_stl(placed)
+    origin = _LETTER_ORIGIN[foot]
+    strokes = []
+    for spec in _test_stroke_specs(*origin):
+        strokes.extend(_box_tris(*spec))
+    outside = 0
+    for tri in strokes:
+        for vert in tri:
+            if not native_orthotic._point_in_shell(np.asarray(vert, dtype=float), foot_tris):
+                outside += 1
+    if outside:
+        raise RuntimeError(f"{foot} TEST has {outside} vertices outside the foot")
+    pts = foot_tris.reshape(-1, 3)
+    band = pts[pts[:, 1] < 12.0]
+    mid = float((band[:, 0].min() + band[:, 0].max()) * 0.5)
+    leaders = []
+    for x0 in (mid - 15.0, mid + 3.0):
+        leaders.extend(_rounded_leader(x0, x0 + 12.0, 0.4, 18.2, 9.2))
+    shifted = foot_tris.copy()
+    shifted[:, :, 1] += _FOOT_SHIFT_Y
+    letters = np.asarray(strokes, dtype=np.float64)
+    letters[:, :, 1] += _FOOT_SHIFT_Y
+    write_binary_stl(dest, np.concatenate([shifted, np.asarray(leaders, dtype=np.float64), letters]), "two leaders and TEST")
+
+
+class FailureNamesTheLayer(unittest.TestCase):
+    def test_travel_wall_crossing_names_layer_and_islands(self):
+        from shapely.geometry import Polygon
+
+        import native_orthotic
+
+        foot = Polygon([(0, 0), (40, 0), (40, 20), (0, 20)])
+        with self.assertRaises(native_orthotic.NativeValidationError) as caught:
+            native_orthotic._zero_cross_failed(
+                (5.0, 4.0),
+                (35.0, 16.0),
+                layer={"index": 12, "c": 7.806},
+                outers=[foot],
+                inners=[],
+            )
+        message = str(caught.exception)
+        self.assertIn("travel_wall_crossing", message)
+        self.assertIn("layer 12", message)
+        self.assertIn("Z7.806", message)
+        self.assertIn("from (5.000,4.000) to (35.000,16.000)", message)
+        self.assertIn("start island", message)
+        self.assertIn("end island", message)
+
+
+class BeltLeaderGap(unittest.TestCase):
+    def test_two_belt_beads_do_not_route_below_the_outline(self):
+        from shapely.geometry import box
+        from shapely.ops import unary_union
+
+        import native_orthotic
+        from check_travel_wall_crossings import analyze
+
+        zone = unary_union([box(0, 0, 12, 0.4), box(18, 0, 30, 0.4)])
+        moves = [
+            ("outer", [(0.5, 0.09), (11.5, 0.09)], 1.0, 10.0, None),
+            ("outer", [(18.5, 0.09), (29.5, 0.09)], 1.0, 10.0, None),
+            ("travel", [(25.0, 0.09), (5.0, 0.09)], 0.0, 0.0, "island"),
+        ]
+        routed = native_orthotic._enforce_apexlight_zero_cross(moves, {"index": 1, "c": 0.651}, zone)
+        travel = [item for item in routed if item[0] == "travel"][0][1]
+        self.assertGreater(min(point[1] for point in travel), -0.05)
+        report = analyze(_moves_to_gcode(routed))
+        self.assertEqual(report["totals"]["perimeter_crossings"], 0)
+        self.assertEqual(report["totals"]["inner_crossings"], 0)
+        edges, _vertices = native_orthotic._printed_wall_edges(moves, "outer")
+        self.assertTrue(native_orthotic._path_hits_grid([(25.0, 0.09), (5.0, 0.09)], native_orthotic._PrintedEdgeGrid(edges)))
+        self.assertFalse(native_orthotic._path_hits_grid(travel, native_orthotic._PrintedEdgeGrid(edges)))
+
+
+class RealisticLeaderFixture(unittest.TestCase):
+    """Two toe leaders and an engraved TEST, both feet, flags on and off."""
+
+    @classmethod
+    def setUpClass(cls):
+        import native_orthotic
+        from check_travel_wall_crossings import analyze, apply_production_flags
+
+        apply_production_flags()
+        cls.rows = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for foot in ("left", "right"):
+                mesh = tmp / f"{foot}.stl"
+                _realistic_mesh(foot, mesh)
+                for flags in (False, True):
+                    name = f"{foot}-{'on' if flags else 'off'}"
+                    _set_new_flags(flags)
+                    started = time.perf_counter()
+                    text, report = native_orthotic.slice_stl(mesh, x_offset=0.0, material="apex_light")
+                    elapsed = time.perf_counter() - started
+                    wall = analyze(text)
+                    stats = _travel_stats(text)
+                    cls.rows[name] = {
+                        "text": text,
+                        "report": report,
+                        "wall": wall,
+                        "elapsed": elapsed,
+                        "stats": stats,
+                        "fp": _extrusion_fp(text),
+                        "first": _first_extrusion(text),
+                        "r15": text.count("G1 E-1.5 F1800"),
+                        "r05": text.count("G1 E-0.5 F1800"),
+                    }
+                    print(
+                        f"{name} {elapsed:.2f}s outer={wall['totals']['perimeter_crossings']} "
+                        f"inner={wall['totals']['inner_crossings']} r15={cls.rows[name]['r15']} "
+                        f"r05={cls.rows[name]['r05']} travels={stats['travels']} "
+                        f"travel_mm={stats['travel_mm']:.1f} fp={cls.rows[name]['fp'][:12]} "
+                        f"first={cls.rows[name]['first']}",
+                        flush=True,
+                    )
+        _clear_new_flags()
+
+    def test_flags_on_has_no_wall_crossing_and_keeps_extrusion(self):
+        for foot in ("left", "right"):
+            off = self.rows[f"{foot}-off"]
+            on = self.rows[f"{foot}-on"]
+            self.assertGreater(off["wall"]["totals"]["perimeter_crossings"], 0)
+            self.assertGreater(off["wall"]["totals"]["inner_crossings"], 0)
+            self.assertEqual(on["wall"]["totals"]["perimeter_crossings"], 0)
+            self.assertEqual(on["wall"]["totals"]["inner_crossings"], 0)
+            self.assertEqual(on["fp"], off["fp"])
+            self.assertEqual(on["first"], off["first"])
+            self.assertIn("Y0.090", on["first"])
+            self.assertIn("F600", on["first"])
+            self.assertEqual(on["stats"]["zhop"], 0)
+            self.assertEqual(off["stats"]["zhop"], 0)
+            self.assertLess(on["r15"], off["r15"])
+            self.assertTrue(on["report"]["ok"])
+            self.assertTrue(off["report"]["ok"])
+            self.assertEqual(on["report"]["outside_segments"], 0)
+            self.assertEqual(off["report"]["outside_segments"], 0)
+            self.assertIn("print_direction = toe_first", on["text"])
+
+
+class ExistingIslandRightFoot(unittest.TestCase):
+    """The sample plus one toe box and one belt island, on the right foot.
+
+    The left foot is ApexLightIslandSlice. The boxes sit past that placed mesh.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from server.chains.apex_core import prepare_belt_stl
+        import native_orthotic
+        from check_travel_wall_crossings import analyze, apply_production_flags
+
+        apply_production_flags()
+        cls.rows = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for foot in ("right",):
+                src = tmp / f"{foot}-src.stl"
+                if foot == "right":
+                    _y_mirror(SAMPLE, src)
+                else:
+                    src.write_bytes(SAMPLE.read_bytes())
+                placed_src, _meta = prepare_belt_stl(src)
+                placed = tmp / f"{foot}-placed.stl"
+                placed.write_bytes(placed_src.read_bytes())
+                island = tmp / f"{foot}-island.stl"
+                _append_boxes(placed, island, (LEADER_BOX, NAME_BOX))
+                for flags in (False, True):
+                    name = f"{foot}-{'on' if flags else 'off'}"
+                    _set_new_flags(flags)
+                    started = time.perf_counter()
+                    text, report = native_orthotic.slice_stl(island, x_offset=0.0, material="apex_light")
+                    elapsed = time.perf_counter() - started
+                    wall = analyze(text)
+                    stats = _travel_stats(text)
+                    cls.rows[name] = {
+                        "report": report,
+                        "wall": wall,
+                        "elapsed": elapsed,
+                        "stats": stats,
+                        "fp": _extrusion_fp(text),
+                        "first": _first_extrusion(text),
+                        "r15": text.count("G1 E-1.5 F1800"),
+                        "r05": text.count("G1 E-0.5 F1800"),
+                        "toe": "print_direction = toe_first" in text,
+                    }
+                    print(
+                        f"island-{name} {elapsed:.2f}s outer={wall['totals']['perimeter_crossings']} "
+                        f"inner={wall['totals']['inner_crossings']} r15={cls.rows[name]['r15']} "
+                        f"r05={cls.rows[name]['r05']} travels={stats['travels']} "
+                        f"travel_mm={stats['travel_mm']:.1f} fp={cls.rows[name]['fp'][:12]} "
+                        f"first={cls.rows[name]['first']}",
+                        flush=True,
+                    )
+        _clear_new_flags()
+
+    def test_right_foot_flags_on_clears_the_walls_and_keeps_extrusion(self):
+        for foot in ("right",):
+            off = self.rows[f"{foot}-off"]
+            on = self.rows[f"{foot}-on"]
+            self.assertGreater(off["wall"]["totals"]["perimeter_crossings"], 0)
+            self.assertEqual(on["wall"]["totals"]["perimeter_crossings"], 0)
+            self.assertEqual(on["wall"]["totals"]["inner_crossings"], 0)
+            self.assertEqual(on["fp"], off["fp"])
+            self.assertEqual(on["first"], off["first"])
+            self.assertIn("Y0.090", on["first"])
+            self.assertIn("F600", on["first"])
+            self.assertEqual(on["stats"]["zhop"], 0)
+            self.assertTrue(on["toe"])
+            self.assertTrue(on["report"]["ok"])
+            self.assertEqual(on["report"]["outside_segments"], 0)
+            self.assertLess(on["r15"], off["r15"])

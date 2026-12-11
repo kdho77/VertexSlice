@@ -11,6 +11,7 @@ returned. A failure raises and nothing is written by the caller.
 
 from __future__ import annotations
 
+import heapq
 import math
 import os
 import struct
@@ -110,7 +111,7 @@ class NativeValidationError(RuntimeError):
         details = [
             str(item["detail"])
             for item in failed
-            if item.get("check") == "slice_reaches_end" and item.get("detail")
+            if item.get("check") in ("slice_reaches_end", "travel_wall_crossing") and item.get("detail")
         ]
         if details:
             message += ": " + "; ".join(details)
@@ -4239,6 +4240,65 @@ def _route_island_chain(start, end, loop_a, loop_b, loops, inners, grid):
     return None
 
 
+def _route_belt_lift(start, end, zone, zone_prep, grid):
+    """Walk just above a belt bead, and hop the open gap between leaders on the bead.
+
+    The bead itself is a crossing when the travel rides it. The section on a
+    leader-only layer is only a few tenths of a millimetre tall, so the lift
+    stays inside that sliver. The gap between two leaders is not material;
+    that piece stays on the bead, which is the island hop the outline check allows.
+    """
+    if zone is None or zone_prep is None:
+        return None
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if abs(start[1] - BELT_Y) > 0.08 or abs(end[1] - BELT_Y) > 0.08:
+        return None
+    length = math.hypot(end[0] - start[0], end[1] - start[1])
+    if length < 0.4:
+        return None
+    dx, dy = (end[0] - start[0]) / length, (end[1] - start[1]) / length
+    nx, ny = -dy, dx
+    if ny < 0.0:
+        nx, ny = -nx, -ny
+    lift = 0.22
+    steps = max(2, int(math.ceil(length / 0.7)))
+    # Stay on the lift while it is inside the outline. The 0.45 mm pad is
+    # inside the 0.55 mm pad the island-hop check uses, so the two ends of the
+    # gap segment still count as two different islands. A point only in the
+    # outer 0.6 mm rim does not.
+    inside = prep(zone.buffer(0.45))
+    path = [start]
+    for index in range(1, steps):
+        base_x = start[0] + (end[0] - start[0]) * index / steps
+        base_y = start[1] + (end[1] - start[1]) * index / steps
+        lifted = (base_x + nx * lift, base_y + ny * lift)
+        if inside.covers(Point(lifted)):
+            path.append(lifted)
+    path.append(end)
+    compact = [path[0]]
+    for point in path[1:]:
+        if math.hypot(point[0] - compact[-1][0], point[1] - compact[-1][1]) > 0.05:
+            compact.append(point)
+    compact[0] = start
+    compact[-1] = end
+    if len(compact) < 2 or _path_hits_grid(compact, grid):
+        return None
+    for left, right in zip(compact, compact[1:]):
+        if not _segment_stays_in_zone(left[0], left[1], right[0], right[1], zone, zone_prep):
+            return None
+    return compact
+
+
+def _path_stays_in_zone(path, zone, zone_prep) -> bool:
+    if not path or len(path) < 2:
+        return False
+    for left, right in zip(path, path[1:]):
+        if not _segment_stays_in_zone(left[0], left[1], right[0], right[1], zone, zone_prep):
+            return False
+    return True
+
+
 def _detour_off_walls(start, end, grid):
     """A short jog off a wall the straight chord rides or crosses.
 
@@ -4369,6 +4429,388 @@ def _route_outside(start, end, loop_start, loop_end, loops, inners, grid):
     return None
 
 
+class _ClearanceGraph:
+    """Wall vertices cannot be walked: the bead itself is a crossing.
+
+    Each loop grows a ring just inside and just outside the centerline.
+    Those rings are clear of the bead. A travel walks the rings and hops
+    from one ring to another only where the gap is open. Letter holes and
+    a second leader are rings, so the path goes around them instead of
+    failing closed.
+    """
+
+    def __init__(self, outers, inners, grid, zone=None):
+        self.grid = grid
+        self.zone = zone if zone is not None and not zone.is_empty else None
+        if self.zone is not None:
+            self.zone_prep = prep(self.zone.buffer(0.6))
+        else:
+            self.zone_prep = None
+        self.outers = [loop for loop in (outers or []) if loop is not None and not loop.is_empty]
+        voids = _void_loops(self.outers, inners or [])
+        body = unary_union(self.outers) if self.outers else None
+        if body is not None and voids:
+            body = body.difference(unary_union(voids))
+        if body is not None and not body.is_empty:
+            # The outer centerline is about half a bead inside the section, but
+            # a belt bead sits on the outline. 0.42 mm past that centerline stays
+            # inside the 0.6 mm rim the travel check allows. A letter groove is
+            # already punched out, so the walk cannot cut through a name.
+            self.grown = body.buffer(0.42)
+            self.grown_prep = prep(self.grown)
+        else:
+            self.grown = None
+            self.grown_prep = None
+        self.coords = []
+        self.neighbors = []
+        self._seen = []
+        self.rings = []
+        self.doors = []
+        loops = [loop for loop in list(outers or []) + list(inners or []) if loop is not None and not loop.is_empty]
+        for loop in loops:
+            length = float(loop.exterior.length)
+            step = 1.3 if length < 90.0 else 2.8
+            samples = _boundary_samples(loop, step)
+            if len(samples) < 4:
+                continue
+            # A door is the centerline sample. It links to the clear points on
+            # each side of the bead and to nothing along the bead, so the
+            # search can leave an island without riding the wall.
+            doors = []
+            side_nodes = {(dist, sign): [] for dist in (0.12, 0.28, 0.55) for sign in (1.0, -1.0)}
+            for x, y, nx, ny in samples:
+                door = self._add(x, y)
+                doors.append(door)
+                self.doors.append(door)
+                for dist, sign in side_nodes:
+                    ox, oy = x + nx * dist * sign, y + ny * dist * sign
+                    if _path_hits_grid([(x, y), (ox, oy)], grid):
+                        continue
+                    node = self._add(ox, oy)
+                    self._link(door, node)
+                    side_nodes[(dist, sign)].append(node)
+            for ring in side_nodes.values():
+                if len(ring) >= 4:
+                    self.rings.append(ring)
+        for ring in self.rings:
+            count = len(ring)
+            for index, node in enumerate(ring):
+                # The next sample can sit across a letter. Use the first
+                # later sample the bead does not cut, so one blocker does
+                # not split the ring in two.
+                for step in range(1, min(14, count)):
+                    if self._link(node, ring[(index + step) % count]):
+                        break
+        self._bridge_rings()
+        self.interior = []
+        if self.zone is not None:
+            self._add_interior()
+
+    def _add(self, x, y):
+        self.coords.append((float(x), float(y)))
+        self.neighbors.append([])
+        self._seen.append(set())
+        return len(self.coords) - 1
+
+    def _link(self, left, right):
+        if left == right or right in self._seen[left]:
+            return left != right
+        ax, ay = self.coords[left]
+        bx, by = self.coords[right]
+        if not _clearance_edge_ok(
+            ax, ay, bx, by, self.grid, self.grown, self.grown_prep, self.outers, self.zone, self.zone_prep
+        ):
+            return False
+        self.neighbors[left].append(right)
+        self.neighbors[right].append(left)
+        self._seen[left].add(right)
+        self._seen[right].add(left)
+        return True
+
+    def _bridge_rings(self):
+        """Join rings wherever a short gap is open.
+
+        Three bridges are not enough once a letter cuts a ring into arcs.
+        Each sample tries its nearest sample on the other ring.
+        """
+        reach = 18.0
+        cell = 4.0
+        span = int(math.ceil(reach / cell))
+        for index, ring in enumerate(self.rings):
+            for other in self.rings[index + 1:]:
+                buckets = {}
+                for node in other:
+                    x, y = self.coords[node]
+                    key = (int(math.floor(x / cell)), int(math.floor(y / cell)))
+                    buckets.setdefault(key, []).append(node)
+                for node in ring:
+                    x, y = self.coords[node]
+                    cx, cy = int(math.floor(x / cell)), int(math.floor(y / cell))
+                    nearest = []
+                    for ix in range(cx - span, cx + span + 1):
+                        for iy in range(cy - span, cy + span + 1):
+                            for candidate in buckets.get((ix, iy), ()):
+                                bx, by = self.coords[candidate]
+                                dist = math.hypot(bx - x, by - y)
+                                if dist <= reach and dist > 1e-6:
+                                    nearest.append((dist, candidate))
+                    nearest.sort()
+                    for _dist, candidate in nearest[:6]:
+                        if self._link(node, candidate):
+                            break
+
+    def _add_interior(self):
+        """Points in the open section, so a path can leave a letter pocket.
+
+        Wall rings sit on the beads. The open side of a letter is empty of
+        those rings, and a single segment to the far wall crosses the letter.
+        A coarse lattice inside the outline walks that open side.
+        """
+        minx, miny, maxx, maxy = self.zone.bounds
+        # Narrower than the gap beside a letter stroke, or the pocket never joins.
+        step = 0.7
+        inside = prep(self.zone)
+        rows = []
+        y = miny + step * 0.5
+        while y < maxy - 0.05:
+            row = []
+            x = minx + step * 0.5
+            while x < maxx - 0.05:
+                if inside.covers(Point(x, y)):
+                    node = self._add(x, y)
+                    row.append(node)
+                    self.interior.append(node)
+                else:
+                    row.append(None)
+                x += step
+            rows.append(row)
+            y += step
+        for r, row in enumerate(rows):
+            for c, node in enumerate(row):
+                if node is None:
+                    continue
+                for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
+                    rr, cc = r + dr, c + dc
+                    if rr < 0 or rr >= len(rows) or cc < 0 or cc >= len(rows[rr]):
+                        continue
+                    other = rows[rr][cc]
+                    if other is not None:
+                        self._link(node, other)
+
+    def _attach(self, node):
+        """Link a travel end to the nearest clear ring points and doors.
+
+        The nearest samples often sit on the far side of a letter wall.
+        Keep looking until a few segments that miss every bead are found.
+        """
+        x, y = self.coords[node]
+        for ring in self.rings:
+            ranked = sorted(ring, key=lambda item: (self.coords[item][0] - x) ** 2 + (self.coords[item][1] - y) ** 2)
+            kept = 0
+            for tried, candidate in enumerate(ranked[:80]):
+                if self._link(node, candidate):
+                    kept += 1
+                    if kept >= 3:
+                        break
+                if tried >= 16 and kept:
+                    break
+            # The nearest samples are often the ones a letter blocks. A few
+            # points spread around the ring still reach the open side.
+            if kept == 0 and len(ring) > 8:
+                stride = max(1, len(ring) // 24)
+                for candidate in ring[::stride]:
+                    if self._link(node, candidate):
+                        kept += 1
+                        if kept >= 2:
+                            break
+        if self.interior:
+            ranked = sorted(
+                self.interior,
+                key=lambda item: (self.coords[item][0] - x) ** 2 + (self.coords[item][1] - y) ** 2,
+            )
+            for candidate in ranked[:8]:
+                self._link(node, candidate)
+        if self.doors:
+            ranked = sorted(self.doors, key=lambda item: (self.coords[item][0] - x) ** 2 + (self.coords[item][1] - y) ** 2)
+            kept = 0
+            for candidate in ranked[:24]:
+                if self._link(node, candidate):
+                    kept += 1
+                    if kept >= 2:
+                        break
+
+    def _detach(self, node):
+        for other in self.neighbors[node]:
+            self.neighbors[other] = [item for item in self.neighbors[other] if item != node]
+            self._seen[other].discard(node)
+        self.neighbors[node] = []
+        self._seen[node] = set()
+
+    def route(self, start, end):
+        if not self.coords:
+            return None
+        start = (float(start[0]), float(start[1]))
+        end = (float(end[0]), float(end[1]))
+        if not _path_hits_grid([start, end], self.grid):
+            return [start, end]
+        sid = self._add(*start)
+        eid = self._add(*end)
+        self._attach(sid)
+        self._attach(eid)
+        self._link(sid, eid)
+        path = _astar_xy(self.coords, self.neighbors, sid, eid)
+        self._detach(eid)
+        self._detach(sid)
+        self.coords.pop()
+        self.coords.pop()
+        self.neighbors.pop()
+        self._seen.pop()
+        self.neighbors.pop()
+        self._seen.pop()
+        if not path or len(path) < 2:
+            return None
+        path[0] = start
+        path[-1] = end
+        if _path_hits_grid(path, self.grid):
+            return None
+        return path
+
+
+def _void_loops(outers, inners):
+    """Inner loops whose interior is a letter groove, not infill.
+
+    The foot's own inner wall is the outermost of these loops and is solid.
+    A loop nested inside it is a groove. The counter of that groove is solid
+    again. Odd nesting depth is the empty letter.
+    """
+    voids = []
+    for loop in inners or []:
+        if loop is None or loop.is_empty:
+            continue
+        depth = 0
+        for other in inners:
+            if other is loop or other is None or other.is_empty or other.area <= loop.area:
+                continue
+            point = loop.representative_point()
+            if other.covers(point):
+                depth += 1
+        if depth % 2 == 1:
+            voids.append(loop)
+    return voids
+
+
+def _segment_stays_in_zone(ax, ay, bx, by, zone, zone_prep) -> bool:
+    """Same outline rule as ``motion_defects``: inside the 0.6 mm rim, or a real island hop.
+
+    A jog that only misses the beads can still fall off the belt. The travel
+    check rejects that, so the router must not keep it.
+    """
+    if zone is None or zone_prep is None:
+        return True
+    line = LineString([(float(ax), float(ay)), (float(bx), float(by))])
+    if line.length <= 1e-6:
+        return True
+    from native_validate import _island_hop, _raw_same_island_notch
+
+    if zone_prep.covers(line):
+        if line.length >= 8.0 and _raw_same_island_notch(line, zone):
+            return False
+        return True
+    return _island_hop(line, zone) and not _raw_same_island_notch(line, zone)
+
+
+def _clearance_edge_ok(ax, ay, bx, by, grid, grown, grown_prep, outers, zone=None, zone_prep=None):
+    """A graph edge may not cross a bead, and may not stroll outside the part.
+
+    The open gap between two islands is allowed. A walk around the outside
+    of the foot is not: the travel check calls that outside the outline.
+    """
+    if _path_hits_grid([(ax, ay), (bx, by)], grid):
+        return False
+    if zone is not None and zone_prep is not None:
+        return _segment_stays_in_zone(ax, ay, bx, by, zone, zone_prep)
+    if grown is None or grown_prep is None:
+        return True
+    line = LineString([(ax, ay), (bx, by)])
+    if line.length <= 1e-6 or grown_prep.covers(line):
+        return True
+    if line.length > 20.0 or not outers:
+        return False
+    start = Point(ax, ay)
+    end = Point(bx, by)
+    home = dest = None
+    for loop in outers:
+        if home is None and float(start.distance(loop)) <= 0.8:
+            home = loop
+        if dest is None and float(end.distance(loop)) <= 0.8:
+            dest = loop
+    if home is None or dest is None or home is dest:
+        return False
+    for loop in outers:
+        if loop is home or loop is dest:
+            continue
+        if loop.intersection(line).length > 0.2:
+            return False
+    return True
+
+
+def _boundary_samples(loop, step):
+    """Boundary points with an inward normal. Shapely exteriors are CCW."""
+    ring = loop.exterior
+    length = float(ring.length)
+    if length < 1e-6:
+        return []
+    count = max(8, int(math.ceil(length / step)))
+    samples = []
+    for index in range(count):
+        dist = length * index / count
+        place = ring.interpolate(dist)
+        before = ring.interpolate((dist - 0.35) % length)
+        after = ring.interpolate((dist + 0.35) % length)
+        tx, ty = float(after.x - before.x), float(after.y - before.y)
+        norm = math.hypot(tx, ty)
+        if norm < 1e-9:
+            continue
+        # Left of a CCW ring points into the polygon.
+        nx, ny = -ty / norm, tx / norm
+        probe = Point(float(place.x) + nx * 0.05, float(place.y) + ny * 0.05)
+        if not loop.covers(probe):
+            nx, ny = -nx, -ny
+        samples.append((float(place.x), float(place.y), nx, ny))
+    return samples
+
+
+def _astar_xy(coords, neighbors, start, end):
+    if start == end:
+        return [coords[start]]
+    goal = coords[end]
+    heuristic = lambda node: math.hypot(coords[node][0] - goal[0], coords[node][1] - goal[1])
+    heap = [(heuristic(start), 0.0, start)]
+    came = {start: None}
+    best = {start: 0.0}
+    while heap:
+        _rank, spent, node = heapq.heappop(heap)
+        if spent > best.get(node, 1e30) + 1e-9:
+            continue
+        if node == end:
+            path = []
+            while node is not None:
+                path.append(coords[node])
+                node = came[node]
+            path.reverse()
+            return path
+        x, y = coords[node]
+        for nxt in neighbors[node]:
+            ox, oy = coords[nxt]
+            added = math.hypot(ox - x, oy - y)
+            total = spent + added
+            if total + 1e-9 < best.get(nxt, 1e30):
+                best[nxt] = total
+                came[nxt] = node
+                heapq.heappush(heap, (total + heuristic(nxt), total, nxt))
+    return None
+
+
 def _route_zero_cross(start, end, outers, inners, grid):
     loop_a = _assign_wall_loop(start, outers)
     loop_b = _assign_wall_loop(end, outers)
@@ -4379,18 +4821,76 @@ def _route_zero_cross(start, end, outers, inners, grid):
     return _route_island_chain(start, end, loop_a, loop_b, outers, inners, grid)
 
 
-def _zero_cross_failed(start, end):
+def _describe_island(loop, role):
+    """One closed wall loop, so a failed hop names the bodies it could not join."""
+    if loop is None:
+        return f"{role}=none"
+    center = loop.centroid
+    minx, miny, maxx, maxy = loop.bounds
+    return (
+        f"{role} centroid ({float(center.x):.1f},{float(center.y):.1f}) "
+        f"area {float(loop.area):.0f} mm2 "
+        f"bounds ({minx:.1f},{miny:.1f})-({maxx:.1f},{maxy:.1f})"
+    )
+
+
+def _islands_on_chord(start, end, loops, limit=6):
+    """Loops whose boundary the straight hop cuts or rides.
+
+    ``crosses`` misses a travel that lies on a wall. An overlap is still a
+    crossing, so the message names that loop too.
+    """
+    if not loops:
+        return []
+    line = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+    if line.length < 1e-6:
+        return []
+    found = []
+    for index, loop in enumerate(loops):
+        boundary = loop.boundary
+        if boundary is None or boundary.is_empty:
+            continue
+        hit = line.crosses(boundary)
+        if not hit:
+            shared = line.intersection(boundary)
+            hit = (not shared.is_empty) and float(shared.length) > 1e-4
+        if not hit:
+            continue
+        found.append(_describe_island(loop, f"crossed[{index}]"))
+        if len(found) >= limit:
+            break
+    return found
+
+
+def _zero_cross_failed(start, end, layer=None, outers=None, inners=None):
+    """Name the layer and the islands. A bare check name cannot be traced."""
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if layer is None:
+        where = "layer unknown"
+    else:
+        where = f"layer {int(layer.get('index', 0))} Z{float(layer.get('c', 0.0)):.3f}"
+    outers = list(outers or [])
+    inners = list(inners or [])
+    home = _assign_wall_loop(start, outers)
+    dest = _assign_wall_loop(end, outers)
+    pieces = [
+        where,
+        f"from ({start[0]:.3f},{start[1]:.3f}) to ({end[0]:.3f},{end[1]:.3f})",
+        _describe_island(home, "start island"),
+        _describe_island(dest, "end island"),
+    ]
+    if abs(start[1] - BELT_Y) <= 0.08 and abs(end[1] - BELT_Y) <= 0.08:
+        pieces.append("along the belt bead")
+    crossed = _islands_on_chord(start, end, outers + inners)
+    pieces.append("on the chord: " + (" | ".join(crossed) if crossed else "none"))
     raise NativeValidationError(
         {
             "checks": [
                 {
                     "check": "travel_wall_crossing",
                     "ok": False,
-                    "detail": (
-                        "no wall-clear ApexLight travel from "
-                        f"({float(start[0]):.3f},{float(start[1]):.3f}) to "
-                        f"({float(end[0]):.3f},{float(end[1]):.3f})"
-                    ),
+                    "detail": "; ".join(pieces),
                 }
             ],
             "ok": False,
@@ -4398,13 +4898,15 @@ def _zero_cross_failed(start, end):
     )
 
 
-def _enforce_apexlight_zero_cross(moves):
+def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
     """Replace any ApexLight travel that would cross a printed wall.
 
     Extrusion polylines are not touched. A travel that is already clear only
     loses points that sit on a straight chord. An island hop goes out through
     a wall vertex, across the open gap, and in through a wall vertex. The
     slice fails closed when no such path exists, instead of drawing the chord.
+    ``zone`` is the layer outline. A path that misses every bead but leaves
+    that outline is rejected, same as the travel check.
     """
     edges = []
     for kind in ("outer", "inner"):
@@ -4415,6 +4917,21 @@ def _enforce_apexlight_zero_cross(moves):
     grid = _PrintedEdgeGrid(edges)
     outers = _wall_loops(moves, "outer")
     inners = _wall_loops(moves, "inner")
+    if zone is not None and not zone.is_empty:
+        zone_prep = prep(zone.buffer(0.6))
+    else:
+        zone = None
+        zone_prep = None
+    clearance = None
+
+    def usable(routed):
+        return (
+            routed is not None
+            and len(routed) >= 2
+            and not _path_hits_grid(routed, grid)
+            and _path_stays_in_zone(routed, zone, zone_prep)
+        )
+
     updated = []
     for kind, pts, width, speed, tag in moves:
         if kind != "travel" or not pts or len(pts) < 2:
@@ -4425,16 +4942,25 @@ def _enforce_apexlight_zero_cross(moves):
             updated.append((kind, _pin_travel_ends(_drop_collinear_travel(path, grid), grid), width, speed, tag))
             continue
         routed = _route_zero_cross(path[0], path[-1], outers, inners, grid)
-        if routed is None or _path_hits_grid(routed, grid):
+        if not usable(routed):
+            routed = _route_belt_lift(path[0], path[-1], zone, zone_prep, grid)
+        if not usable(routed):
             routed = _detour_off_walls(path[0], path[-1], grid)
-        if routed is None or _path_hits_grid(routed, grid):
-            _zero_cross_failed(path[0], path[-1])
+        if not usable(routed):
+            if clearance is None:
+                clearance = _ClearanceGraph(outers, inners, grid, zone)
+            routed = clearance.route(path[0], path[-1])
+        if not usable(routed):
+            _zero_cross_failed(path[0], path[-1], layer=layer, outers=outers, inners=inners)
+        kept = list(routed)
         routed = _drop_collinear_travel(routed, grid)
         routed[0] = path[0]
         routed[-1] = path[-1]
         routed = _pin_travel_ends(routed, grid)
-        if _path_hits_grid(routed, grid):
-            _zero_cross_failed(path[0], path[-1])
+        if not usable(routed):
+            routed = kept
+        if not usable(routed):
+            _zero_cross_failed(path[0], path[-1], layer=layer, outers=outers, inners=inners)
         home = _assign_wall_loop(routed[0], outers)
         dest = _assign_wall_loop(routed[-1], outers)
         new_tag = "island" if home is not None and dest is not None and home is not dest else tag
@@ -4640,7 +5166,9 @@ def build_gcode(
                 else:
                     wall_stats[key] += layer_stats[key]
         if light_zero:
-            moves = _enforce_apexlight_zero_cross(moves)
+            moves = _enforce_apexlight_zero_cross(
+                moves, {"index": section["index"], "c": section["c"]}, plan.get("material")
+            )
         moves_by_layer.append(moves)
         prev = _end_point(moves) or prev
     out = _Out()
