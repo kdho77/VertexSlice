@@ -2910,6 +2910,13 @@ class _Out:
         self.feed_scale = 1.0
         # First printed layer extrusions stay F600. Travels on that layer do not.
         self.protect_first_extrude = False
+        # ApexLight zero-cross only. Off leaves every travel byte the same.
+        self.repair_travel = False
+        self.travel_grid = None
+        self.travel_outers = None
+        self.travel_inners = None
+        self.travel_zone = None
+        self.travel_zone_prep = None
 
     def _retract_feed(self) -> int:
         if self.feed_scale == 1.0:
@@ -2938,17 +2945,58 @@ class _Out:
 
     def travel(self, pts, kind):
         add = self.lines.append
-        if self.selective_retract:
+        seq = list(pts) if pts else []
+        if self.motion_optimize and seq:
+            # Drop vertices that emit the same millimetre. A new chord across a
+            # notch would be a different path, and the travel check would fail it.
+            origin = None if self.x is None else (self.x, self.y)
+            before = len(seq)
+            seq = drop_quantized_duplicates(seq, origin)
+            self.motion_dropped += before - len(seq)
+        replaced = False
+        if (
+            self.repair_travel
+            and kind != "fallback"
+            and len(seq) >= 2
+            and self.travel_grid is not None
+            and _path_hits_grid(seq, self.travel_grid)
+        ):
+            alt = _route_notch_channel(
+                seq[0],
+                seq[-1],
+                self.travel_outers,
+                self.travel_inners,
+                self.travel_grid,
+                self.travel_zone,
+                self.travel_zone_prep,
+            )
+            if (
+                alt
+                and not _path_hits_grid(alt, self.travel_grid)
+                and _path_stays_in_zone(alt, self.travel_zone, self.travel_zone_prep)
+            ):
+                seq = _pin_travel_ends(list(alt), self.travel_grid)
+                replaced = True
+            else:
+                kind = "fallback"
+                replaced = True
+        decision = seq if replaced else pts
+        if kind == "fallback" and self.retract_mm > 0:
+            # The chord still meets a wall. Retract, same pair as an open-air hop.
+            length = _length(decision)
+            do_retract, reason = True, "notch_fallback"
+            self._note_retract(length, kind, do_retract, reason)
+        elif self.selective_retract:
             # Inside one island the filament stays down, however long the
             # comb is. A gap between islands, or a path that leaves the
             # outline, still takes the same 1.5 mm pair.
-            length = _length(pts)
+            length = _length(decision)
             if self.retract_mm <= 0:
                 do_retract, reason = False, "retract_disabled"
             elif kind == "same" or length <= 1e-4:
                 do_retract, reason = False, "connected"
             else:
-                do_retract, reason = _travel_needs_selective_retract(pts, self.layer_plan)
+                do_retract, reason = _travel_needs_selective_retract(decision, self.layer_plan)
             self._note_retract(length, kind, do_retract, reason)
         elif self.retract_optimize:
             # _connect already walked the inner-wall inset. The old comb is
@@ -2957,9 +3005,9 @@ class _Out:
             # A retract is skipped only for a travel that stays in the
             # inner-wall comb and is 2 mm or shorter. Everything longer
             # retracts, and so does any travel that meets a wall.
-            length = _length(pts)
+            length = _length(decision)
             zones = self.inner_comb_zones if self.inner_comb_zones is not None else self.comb_zones
-            inside = _path_in_zones(pts, zones)
+            inside = _path_in_zones(decision, zones)
             do_retract, reason = _retract_when_optimized(
                 length=length,
                 kind=kind,
@@ -2968,7 +3016,7 @@ class _Out:
             )
             self._note_retract(length, kind, do_retract, reason)
         else:
-            length = _length(pts)
+            length = _length(decision)
             # "touch" is a short travel that still meets a wall. It retracts
             # the same 1.5 mm. Travels that only arrive on a seam stay on
             # the 2 mm rule.
@@ -2989,14 +3037,6 @@ class _Out:
                 self._note_retract(length, kind, do_retract, reason)
         if do_retract:
             add("G1 E-%.1f F%d" % (self.retract_mm, self._retract_feed()))
-        seq = pts
-        if self.motion_optimize and pts:
-            # Drop vertices that emit the same millimetre. A new chord across a
-            # notch would be a different path, and the travel check would fail it.
-            origin = None if self.x is None else (self.x, self.y)
-            before = len(seq)
-            seq = drop_quantized_duplicates(seq, origin)
-            self.motion_dropped += before - len(seq)
         x0 = self.x
         y0 = self.y
         for x, y in seq:
@@ -4898,13 +4938,181 @@ def _zero_cross_failed(start, end, layer=None, outers=None, inners=None):
     )
 
 
+def _route_every_inner(start, end, inners, grid):
+    """Walk whichever inner holds an end, then hop a clear gap to the other.
+
+    ``_inner_for_outer`` keeps only the largest inner. A notch that splits the
+    inner wall leaves the smaller island out of that walk.
+    """
+    if not inners:
+        return None
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    holding = []
+    for poly in inners:
+        if poly is None or poly.is_empty:
+            continue
+        if _near_printed_loop(start, poly, 0.6) or _near_printed_loop(end, poly, 0.6):
+            holding.append(poly)
+    depths = (0.45, 0.30, 0.18, 0.08)
+    for poly in holding:
+        if _near_printed_loop(start, poly, 0.6) and _near_printed_loop(end, poly, 0.6):
+            path = _walk_wall_inset(start, end, poly, depths, grid)
+            if path is not None and not _path_hits_grid(path, grid):
+                return path
+    starts = [poly for poly in holding if _near_printed_loop(start, poly, 0.6)]
+    ends = [poly for poly in holding if _near_printed_loop(end, poly, 0.6)]
+    for left in starts:
+        for right in ends:
+            if left is right:
+                continue
+            for _dist, door_a, door_b in _portal_candidates(left, right, grid, limit=4):
+                walk_a = _walk_wall_inset(start, door_a, left, depths, grid)
+                walk_b = _walk_wall_inset(door_b, end, right, depths, grid)
+                if walk_a is None or walk_b is None:
+                    continue
+                path = _join_paths([walk_a, [door_a, door_b], walk_b], start, end)
+                if path is not None and not _path_hits_grid(path, grid):
+                    return path
+    return None
+
+
+def _route_dense_channel(start, end, outers, inners, grid, zone, zone_prep):
+    """Lattice in the outer-to-inner gap, plus doors between split inners.
+
+    Used only after the clearance graph has already failed, so a travel the
+    graph already solved is left untouched. A segment is kept when it misses
+    every printed wall. The finished path still has to stay inside the outline
+    rule the travel check uses.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    loops = [loop for loop in outers or [] if loop is not None and not loop.is_empty]
+    if not loops:
+        return None
+    body = unary_union(loops)
+    if body.is_empty:
+        return None
+    free = body.buffer(-0.12, join_style=2, mitre_limit=2.0)
+    blockers = [loop for loop in inners or [] if loop is not None and not loop.is_empty]
+    if blockers and not free.is_empty:
+        free = free.difference(unary_union(blockers).buffer(0.08, join_style=2, mitre_limit=2.0))
+    if free.is_empty:
+        return None
+    free_prep = prep(free)
+    minx, miny, maxx, maxy = free.bounds
+    minx = min(minx, start[0], end[0]) - 0.2
+    miny = min(miny, start[1], end[1]) - 0.2
+    maxx = max(maxx, start[0], end[0]) + 0.2
+    maxy = max(maxy, start[1], end[1]) + 0.2
+    span_x = max(maxx - minx, 0.1)
+    span_y = max(maxy - miny, 0.1)
+    step = 0.55
+    while (span_x / step) * (span_y / step) > 4500.0 and step < 1.6:
+        step *= 1.35
+    coords = [start, end]
+    y = miny + step * 0.5
+    while y < maxy:
+        x = minx + step * 0.5
+        while x < maxx:
+            if free_prep.covers(Point(x, y)):
+                coords.append((x, y))
+            x += step
+        y += step
+    box = (min(start[0], end[0]) - 12.0, min(start[1], end[1]) - 12.0, max(start[0], end[0]) + 12.0, max(start[1], end[1]) + 12.0)
+    nearby = []
+    for poly in blockers:
+        px0, py0, px1, py1 = poly.bounds
+        if px1 < box[0] or px0 > box[2] or py1 < box[1] or py0 > box[3]:
+            continue
+        nearby.append(poly)
+    portals = []
+    for index, left in enumerate(nearby):
+        for right in nearby[index + 1 :]:
+            if float(left.distance(right)) > 6.0:
+                continue
+            for _dist, door_a, door_b in _portal_candidates(left, right, grid, limit=2):
+                coords.append(door_a)
+                coords.append(door_b)
+                portals.append((len(coords) - 2, len(coords) - 1))
+    if len(coords) < 3 or len(coords) > 6000:
+        return None
+    neighbors = [[] for _ in coords]
+    seen = [set() for _ in coords]
+
+    def link(left, right, check_zone, limit_reach=True):
+        if left == right or right in seen[left]:
+            return
+        ax, ay = coords[left]
+        bx, by = coords[right]
+        if limit_reach and left >= 2 and right >= 2 and math.hypot(bx - ax, by - ay) > step * 1.5:
+            return
+        if check_zone and not _segment_stays_in_zone(ax, ay, bx, by, zone, zone_prep):
+            return
+        if _path_hits_grid([(ax, ay), (bx, by)], grid):
+            return
+        neighbors[left].append(right)
+        neighbors[right].append(left)
+        seen[left].add(right)
+        seen[right].add(left)
+
+    cell = step
+    buckets = {}
+    for index, (x, y) in enumerate(coords):
+        if index < 2:
+            continue
+        buckets.setdefault((int(math.floor(x / cell)), int(math.floor(y / cell))), []).append(index)
+    for index in range(2, len(coords)):
+        x, y = coords[index]
+        cx, cy = int(math.floor(x / cell)), int(math.floor(y / cell))
+        for ix in range(cx - 1, cx + 2):
+            for iy in range(cy - 1, cy + 2):
+                for other in buckets.get((ix, iy), ()):
+                    if other <= index:
+                        continue
+                    link(index, other, False)
+    for left, right in portals:
+        link(left, right, True, False)
+    for end_index, point in ((0, start), (1, end)):
+        ranked = sorted(
+            range(2, len(coords)),
+            key=lambda item, point=point: (coords[item][0] - point[0]) ** 2 + (coords[item][1] - point[1]) ** 2,
+        )
+        kept = 0
+        for candidate in ranked[:48]:
+            before = len(neighbors[end_index])
+            link(end_index, candidate, True)
+            if len(neighbors[end_index]) > before:
+                kept += 1
+                if kept >= 6:
+                    break
+    path = _astar_xy(coords, neighbors, 0, 1)
+    if not path or len(path) < 2:
+        return None
+    path[0] = start
+    path[-1] = end
+    if _path_hits_grid(path, grid) or not _path_stays_in_zone(path, zone, zone_prep):
+        return None
+    return path
+
+
+def _route_notch_channel(start, end, outers, inners, grid, zone, zone_prep):
+    """Wall-free route around an outer-edge notch or between split inner islands."""
+    path = _route_every_inner(start, end, inners, grid)
+    if path is not None and _path_stays_in_zone(path, zone, zone_prep) and not _path_hits_grid(path, grid):
+        return path
+    return _route_dense_channel(start, end, outers, inners, grid, zone, zone_prep)
+
+
 def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
     """Replace any ApexLight travel that would cross a printed wall.
 
     Extrusion polylines are not touched. A travel that is already clear only
     loses points that sit on a straight chord. An island hop goes out through
-    a wall vertex, across the open gap, and in through a wall vertex. The
-    slice fails closed when no such path exists, instead of drawing the chord.
+    a wall vertex, across the open gap, and in through a wall vertex. A notch
+    that splits the inner wall is searched again through the outer-to-inner
+    gap. When that still cannot miss every bead, the original travel is kept
+    and marked so the nozzle retracts, instead of failing the slice.
     ``zone`` is the layer outline. A path that misses every bead but leaves
     that outline is rejected, same as the travel check.
     """
@@ -4951,7 +5159,11 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
                 clearance = _ClearanceGraph(outers, inners, grid, zone)
             routed = clearance.route(path[0], path[-1])
         if not usable(routed):
-            _zero_cross_failed(path[0], path[-1], layer=layer, outers=outers, inners=inners)
+            routed = _route_notch_channel(path[0], path[-1], outers, inners, grid, zone, zone_prep)
+        if not usable(routed):
+            # No wall-free path. Keep the flags-off travel and retract it.
+            updated.append((kind, path, width, speed, "fallback"))
+            continue
         kept = list(routed)
         routed = _drop_collinear_travel(routed, grid)
         routed[0] = path[0]
@@ -4960,7 +5172,8 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         if not usable(routed):
             routed = kept
         if not usable(routed):
-            _zero_cross_failed(path[0], path[-1], layer=layer, outers=outers, inners=inners)
+            updated.append((kind, path, width, speed, "fallback"))
+            continue
         home = _assign_wall_loop(routed[0], outers)
         dest = _assign_wall_loop(routed[-1], outers)
         new_tag = "island" if home is not None and dest is not None and home is not dest else tag
@@ -5248,6 +5461,25 @@ def build_gcode(
             out.inner_comb_zones = build_comb_zones(inners, plan["wall_w"]) if inners else None
         if out.selective_retract:
             out.layer_plan = plan
+        if light_zero:
+            # After motion-optimize drops a vertex, re-check the printed chord.
+            out.repair_travel = True
+            wall_edges = []
+            for wall_kind in ("outer", "inner"):
+                kind_edges, _wall_vertices = _printed_wall_edges(moves, wall_kind)
+                wall_edges.extend(kind_edges)
+            out.travel_grid = _PrintedEdgeGrid(wall_edges) if wall_edges else None
+            out.travel_outers = _wall_loops(moves, "outer")
+            out.travel_inners = _wall_loops(moves, "inner")
+            layer_zone = plan.get("material")
+            if layer_zone is not None and not layer_zone.is_empty:
+                out.travel_zone = layer_zone
+                out.travel_zone_prep = prep(layer_zone.buffer(0.6))
+            else:
+                out.travel_zone = None
+                out.travel_zone_prep = None
+        else:
+            out.repair_travel = False
         first_layer = index == first_printed_index
         for kind, pts, width, speed, tag in moves:
             if kind == "travel":
