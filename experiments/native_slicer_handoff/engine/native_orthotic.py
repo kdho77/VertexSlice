@@ -109,6 +109,10 @@ _GYROID_STEP = 0.45
 MIN_AREA = 0.5
 # An open chain longer than this is missing wall, not a coincident vertex.
 OPEN_CHAIN_MAX_MM = 1.0
+# Coincident-vertex dust left beside a closed section. Recovery may keep that
+# section. A longer opening is still a missing wall: this is far below
+# OPEN_CHAIN_MAX_MM, and an empty or broken plane still has no section.
+DUST_CHAIN_MAX_MM = 0.01
 # Bead overlap the rectangle planner locks to the wall. Below this the shell
 # does not meet the infill, which is the PR #58 failure.
 BOND_MIN_MM = 0.15
@@ -390,7 +394,12 @@ def _segments(tris: np.ndarray, c: float, eps: float = 1e-7):
 
 
 def _stitch(segments, tol=1e-5):
-    """Closed loops. Open chains are returned separately and not extruded."""
+    """Closed loops. Open chains are returned separately and not extruded.
+
+    Keys are the cell the endpoint rounds into. Two endpoints that lie within
+    ``tol`` but on opposite sides of a cell wall are the same vertex. A point
+    farther than ``tol`` is not joined, including across that wall.
+    """
     if not segments:
         return [], []
     count = len(segments)
@@ -408,11 +417,61 @@ def _stitch(segments, tol=1e-5):
     for index in range(count):
         ends.setdefault(endkey[2 * index], []).append(index)
         ends.setdefault(endkey[2 * index + 1], []).append(index)
+    # round-half-to-even can put two points one tolerance apart two cells apart.
+    neighbor_offsets = tuple(
+        (dx, dy, dz)
+        for dx in range(-2, 3)
+        for dy in range(-2, 3)
+        for dz in range(-2, 3)
+        if dx or dy or dz
+    )
+    tol2 = tol * tol
 
     def other(index, key):
         if endkey[2 * index] == key:
             return packed[index, 1], endkey[2 * index + 1]
         return packed[index, 0], endkey[2 * index]
+
+    def dist2(a, b):
+        delta = a - b
+        return float(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2])
+
+    def next_segment(cur, current_point, start_point, can_close):
+        """Exact cell first. Otherwise the nearest unused end within ``tol``.
+
+        Once the chain is long enough to be a loop, an endpoint that is no
+        farther than the start closes. A shorter chain still follows a neighbor.
+        """
+        for cand in ends.get(cur, ()):
+            if unused[cand]:
+                return cand, cur
+        best = None
+        best_d2 = tol2
+        best_key = None
+        cx, cy, cz = cur
+        for dx, dy, dz in neighbor_offsets:
+            nkey = (cx + dx, cy + dy, cz + dz)
+            for cand in ends.get(nkey, ()):
+                if not unused[cand]:
+                    continue
+                if endkey[2 * cand] == nkey:
+                    near = packed[cand, 0]
+                elif endkey[2 * cand + 1] == nkey:
+                    near = packed[cand, 1]
+                else:
+                    continue
+                d2 = dist2(current_point, near)
+                if d2 > tol2:
+                    continue
+                if best is None or d2 < best_d2 or (d2 == best_d2 and cand < best):
+                    best = cand
+                    best_d2 = d2
+                    best_key = nkey
+        if best is None:
+            return None, None
+        if can_close and dist2(current_point, start_point) <= best_d2:
+            return None, None
+        return best, best_key
 
     loops = []
     opens = []
@@ -431,18 +490,16 @@ def _stitch(segments, tol=1e-5):
         guard = 0
         while cur != start_key and guard < count + 2:
             guard += 1
-            nxt = None
-            for cand in ends.get(cur, ()):
-                if unused[cand]:
-                    nxt = cand
-                    break
+            nxt, nkey = next_segment(cur, loop[-1], loop[0], len(loop) >= 4)
             if nxt is None:
                 break
             unused[nxt] = False
-            point, cur = other(nxt, cur)
+            point, cur = other(nxt, nkey)
             loop.append(point)
         if cur == start_key and len(loop) >= 4:
             loops.append(loop[:-1])
+        elif len(loop) >= 4 and dist2(loop[-1], loop[0]) <= tol2:
+            loops.append(loop)
         else:
             opens.append(loop)
     return loops, opens
@@ -951,10 +1008,23 @@ def _reconstruct_plane(shells, cavity, shell_solids, shell_yz, c, x_offset,
     return shapes, opens, loop_count, part_z, dropped_area
 
 
+def _opens_are_dust(opens) -> bool:
+    """True when every open chain is coincident-vertex dust, or there are none."""
+    total = 0.0
+    for chain in opens:
+        total += _chain_len(chain)
+        if total > DUST_CHAIN_MAX_MM:
+            return False
+    return True
+
+
 def _recovery_material(candidate):
-    """Only closed, valid, nonempty material is eligible for recovery."""
+    """Closed, valid, nonempty material. Dust chains do not block it.
+
+    A real opening, or a cut with no section, is not recovered.
+    """
     shapes, opens, _, _, _ = candidate
-    if opens or not shapes or any(not p.is_valid or p.is_empty for p in shapes):
+    if not _opens_are_dust(opens) or not shapes or any(not p.is_valid or p.is_empty for p in shapes):
         return None
     material = unary_union(shapes)
     if material.is_empty or not material.is_valid or material.area < MIN_AREA:
@@ -1028,7 +1098,8 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
         shapes, opens, loop_count, part_z, dropped_area = _reconstruct_plane(
             shells, cavity, shell_solids, shell_yz, c, x_offset, physical_endpoint
         )
-        if not shapes and physical_endpoint and sections and c + LAYER_STEP <= zmax:
+        needs_recovery = (not shapes) or (not physical_endpoint and bool(opens))
+        if needs_recovery and sections and c + LAYER_STEP <= zmax:
             def reconstruct(plane, *, stitch_tol):
                 return _reconstruct_plane(
                     shells, cavity, shell_solids, shell_yz, plane, x_offset,
