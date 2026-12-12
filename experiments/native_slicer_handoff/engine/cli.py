@@ -30,6 +30,18 @@ from v3_layer_compare import (
 
 ENGINE = Path(__file__).resolve().parent
 REPO = ENGINE.parents[2]
+
+
+def _for_printer(text: str, printer: str) -> str:
+    """Apex V2 returns the same string. Apex V1 is bookends and X placement only."""
+    if printer == "apex_v2":
+        return text
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from constants import TEMP_C
+    from server.printers import export_gcode
+
+    return export_gcode(text, printer, nozzle_c=TEMP_C, material_bed_c=0)
 FLOW_RAMP_MAX = 27.50
 ANCHOR_MIN = 0.2290
 ANCHOR_MAX = 0.23081
@@ -211,6 +223,12 @@ def main(argv=None) -> int:
         default="travel",
         help="travel keeps the exact 14406/14495 lock; density does not",
     )
+    sl.add_argument(
+        "--printer",
+        choices=("apex_v2", "apex_v1"),
+        default="apex_v2",
+        help="Machine profile. apex_v2 (default) writes the sliced file unchanged.",
+    )
     args = parser.parse_args(argv)
 
     if args.cmd == "write-ramp":
@@ -253,21 +271,24 @@ def main(argv=None) -> int:
             print(json.dumps(result))
             return 2
         text, report = emit_plans(plans, ramp_flow=not args.no_ramp_ceiling, rejected_narrow=[])
-        result.update(sha256=hashlib.sha256(text.encode()).hexdigest(),
+        exported = _for_printer(text, args.printer)
+        result.update(sha256=hashlib.sha256(exported.encode()).hexdigest(),
                       peak_flow_mm3_s=report["peak_flow_mm3_s"], extrusions=report["extrusions"])
         path = Path(args.gcode)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(exported, encoding="utf-8")
         if args.report:
             Path(args.report).write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result))
         return 0
     sections = slice_mesh(triangles)
     text, report = build_gcode(sections, ramp_flow=not args.no_ramp_ceiling)
+    # Delivery checks stay on the sliced toolpath. apex_v2 writes that text.
+    exported = _for_printer(text, args.printer)
     gcode_path = Path(args.gcode)
     gcode_path.parent.mkdir(parents=True, exist_ok=True)
-    gcode_path.write_text(text, encoding="utf-8")
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    gcode_path.write_text(exported, encoding="utf-8")
+    digest = hashlib.sha256(exported.encode("utf-8")).hexdigest()
     comparison = compare_transitions(text)
     top_audit = top_surface_travel_hits(text, report["plans"])
     side_audit = side_travel_hits(text, report["plans"])

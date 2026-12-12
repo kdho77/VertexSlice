@@ -63,6 +63,7 @@ def prepared_to_blob(prepared: PreparedSlice) -> dict:
         "overrides": dict(prepared.overrides),
         "belt_insole_place": prepared.belt_insole_place,
         "timeout_s": prepared.timeout_s,
+        "printer_id": prepared.printer_id,
     }
 
 
@@ -187,6 +188,7 @@ def _run_prepared_blob(blob: dict) -> tuple[str, dict[str, str]]:
         overrides=dict(blob["overrides"]),
         belt_insole_place=blob["belt_insole_place"],
         timeout_s=blob["timeout_s"],
+        printer_id=blob.get("printer_id") or "apex_v2",
     )
     return run_prepared_slice(prepared)
 

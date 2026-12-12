@@ -36,6 +36,7 @@ from server.job_store import (
     StoredJob,
     job_store_from_env,
 )
+from server.printers import DEFAULT_PRINTER_ID
 
 
 def _utcnow() -> datetime:
@@ -92,6 +93,7 @@ class PreparedSlice:
     overrides: dict
     belt_insole_place: bool
     timeout_s: int
+    printer_id: str = DEFAULT_PRINTER_ID
 
 
 @dataclass(eq=False)
@@ -334,6 +336,7 @@ def stored_from_prepared(prepared: PreparedSlice, job_id: str) -> StoredJob:
         overrides=dict(prepared.overrides),
         belt_insole_place=prepared.belt_insole_place,
         timeout_s=prepared.timeout_s,
+        printer_id=prepared.printer_id,
         model_bytes=prepared.model_bytes,
     )
 

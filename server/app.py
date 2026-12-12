@@ -27,6 +27,14 @@ from server.jobs import (
     slice_executor_from_env,
     slice_workers_from_env,
 )
+from server.printers import (
+    DEFAULT_PRINTER_ID,
+    PrinterLimitError,
+    UnknownPrinter,
+    export_gcode,
+    list_printers,
+    resolve_printer,
+)
 from server.profile_registry import (
     DEFAULT_MATERIAL_ID,
     applied_infill_density,
@@ -95,6 +103,11 @@ def materials(_: None = Depends(require_api_key)):
     }
 
 
+@app.get("/v1/printers")
+def printers(_: None = Depends(require_api_key)):
+    return list_printers()
+
+
 @app.get("/v1/profiles")
 def profiles(_: None = Depends(require_api_key)):
     return {
@@ -146,8 +159,13 @@ async def _validated_slice(
     print_direction: str | None,
     belt_insole_place: bool,
     material: str | None,
+    printer: str | None,
 ) -> PreparedSlice:
     """Same 4xx checks as POST /v1/slice, before a slice is queued."""
+    try:
+        printer_id = resolve_printer(printer)
+    except UnknownPrinter as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         material_spec = resolve_material(material)
     except ValueError as exc:
@@ -178,6 +196,7 @@ async def _validated_slice(
         overrides=overrides,
         belt_insole_place=belt_insole_place,
         timeout_s=SLICE_GATEWAY_TIMEOUT_S,
+        printer_id=printer_id,
     )
 
 
@@ -218,7 +237,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
             elapsed_f = None
         # elapsed_s starts after belt/3MF prep inside the chain. The remainder is that prep.
         prep_s = slice_wall_s if elapsed_f is None else max(0.0, slice_wall_s - elapsed_f)
-        gcode_text = gcode_path.read_text(encoding="utf-8", errors="replace")
+        sliced_text = gcode_path.read_text(encoding="utf-8", errors="replace")
         region_report = None
         region_s = 0.0
         if is_3mf_file(dest, filename=prepared.filename):
@@ -232,7 +251,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
             t_region = time.perf_counter()
             region_report = verify_sliced_regions(
                 dest,
-                gcode_text,
+                sliced_text,
                 material=prepared.material_id,
                 global_density_pct=global_pct,
                 print_direction=str(overrides.get("print_direction") or DEFAULT_PRINT_DIRECTION),
@@ -254,12 +273,27 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                         **phase,
                     },
                 )
+        # Apex V2 is the string the slicer wrote. Region checks use that
+        # placement. Apex V1 rewrites bookends and X only after the check.
+        gcode_text = sliced_text
+        if prepared.printer_id != DEFAULT_PRINTER_ID:
+            material_spec = resolve_material(prepared.material_id)
+            try:
+                gcode_text = export_gcode(
+                    sliced_text,
+                    prepared.printer_id,
+                    nozzle_c=material_spec.nozzle_c,
+                    material_bed_c=material_spec.bed_c,
+                )
+            except PrinterLimitError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         phase = _phase_headers(stats, prep_s, region_s)
         headers = {
             **phase,
             "X-Peak-RSS-KB": str(stats.get("peak_rss_kb") or ""),
             "X-Profile-Id": prepared.profile_id,
             "X-Material": prepared.material_id,
+            "X-Printer": prepared.printer_id,
         }
         if stats.get("chain"):
             headers["X-Chain"] = str(stats["chain"])
@@ -299,6 +333,7 @@ def build_prepared_slice(stored: StoredJob) -> PreparedSlice:
         overrides=dict(stored.overrides),
         belt_insole_place=stored.belt_insole_place,
         timeout_s=stored.timeout_s,
+        printer_id=stored.printer_id,
     )
 
 
@@ -415,10 +450,21 @@ async def slice_endpoint(
         default=None,
         description="Filament: apex_core (default), apex_comfort, apex_forge, apex_bounce, apex_light",
     ),
+    printer: str | None = Form(
+        default=None,
+        description="Printer: apex_v2 (default) or apex_v1. Omitted requests use apex_v2.",
+    ),
     _: None = Depends(require_api_key),
 ):
     prepared = await _validated_slice(
-        profile_id, model, wall_loops, infill_density, print_direction, belt_insole_place, material
+        profile_id,
+        model,
+        wall_loops,
+        infill_density,
+        print_direction,
+        belt_insole_place,
+        material,
+        printer,
     )
     item = slice_queue.submit_sync(prepared)
     outcome = await _await_slice(item, request)
@@ -460,11 +506,22 @@ async def slice_job_endpoint(
         default=None,
         description="Filament: apex_core (default), apex_comfort, apex_forge, apex_bounce, apex_light",
     ),
+    printer: str | None = Form(
+        default=None,
+        description="Printer: apex_v2 (default) or apex_v1. Omitted requests use apex_v2.",
+    ),
     _: None = Depends(require_api_key),
 ):
     # Same multipart fields and the same 4xx as POST /v1/slice. Keep the two signatures together.
     prepared = await _validated_slice(
-        profile_id, model, wall_loops, infill_density, print_direction, belt_insole_place, material
+        profile_id,
+        model,
+        wall_loops,
+        infill_density,
+        print_direction,
+        belt_insole_place,
+        material,
+        printer,
     )
     job_id, position = slice_queue.enqueue(prepared, uuid.uuid4().hex)
     return JSONResponse({"job_id": job_id, "status": "queued", "position": position}, status_code=202)
@@ -487,7 +544,13 @@ def slice_job_result(job_id: str, _: None = Depends(require_api_key)):
         if view.status == "failed":
             detail = view.error or "job failed"
             # A native refusal is the slice result, not a queue failure.
-            code = 422 if detail.startswith("native ApexCore") or detail.startswith("native slice") else 409
+            code = (
+                422
+                if detail.startswith("native ApexCore")
+                or detail.startswith("native slice")
+                or detail.startswith("printer limit:")
+                else 409
+            )
             raise HTTPException(status_code=code, detail=detail)
         raise HTTPException(status_code=409, detail="job has not finished")
     return PlainTextResponse(content=view.gcode, media_type="text/plain", headers=view.headers)

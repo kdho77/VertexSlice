@@ -70,6 +70,7 @@ def _prepare(stored: StoredJob) -> PreparedSlice:
         overrides=dict(stored.overrides),
         belt_insole_place=stored.belt_insole_place,
         timeout_s=stored.timeout_s,
+        printer_id=stored.printer_id,
     )
 
 
