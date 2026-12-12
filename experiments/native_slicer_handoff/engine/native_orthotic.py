@@ -4007,6 +4007,106 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
     return report
 
 
+def _belt_point(point, tol=0.08) -> bool:
+    return abs(float(point[1]) - BELT_Y) <= tol
+
+
+def _layer_zone_prep(plan):
+    """The 0.6 mm rim, cached on the layer. Buffering it per hop was the slow step."""
+    zone = None if plan is None else plan.get("material")
+    if zone is None or zone.is_empty:
+        return None, None
+    cache = _plan_cache(plan)
+    ready = cache.get("rim06")
+    if ready is None:
+        ready = prep(zone.buffer(0.6))
+        cache["rim06"] = ready
+    return zone, ready
+
+
+def _belt_entry_leaves_layer(path, plan) -> bool:
+    """A belt-line entry whose chord leaves this layer's outline.
+
+    The 0.6 mm rim is the same one ``motion_defects`` allows. A chord that
+    stays inside it is left where ``_layer_entry`` put it. The travel cache
+    already holds a 0.15 mm rim; a short chord inside that is inside 0.6 mm,
+    so the wider buffer is built only for a chord that might leak.
+    """
+    if not path or len(path) < 2:
+        return False
+    if not _belt_point(path[0]) or not _belt_point(path[-1]):
+        return False
+    cache = _plan_cache(plan)
+    ready = cache.get("ready")
+    if ready is not None:
+        inside_tight = True
+        for left, right in zip(path, path[1:]):
+            line = LineString(
+                [(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))]
+            )
+            # The same-island notch rule starts at 8 mm, so a shorter chord
+            # that sits in the 0.15 mm rim cannot fail the 0.6 mm check.
+            if line.length >= 8.0 or not ready.covers(line):
+                inside_tight = False
+                break
+        if inside_tight:
+            return False
+    zone, zone_prep = _layer_zone_prep(plan)
+    if zone is None:
+        return False
+    return not _path_stays_in_zone(path, zone, zone_prep)
+
+
+def _route_belt_gap_before_advance(start, end, moves, plan):
+    """Route a belt-face entry while the nozzle is still inside the previous layer.
+
+    After the belt advance the same XY sits in a gap of the new outline, and
+    every path that starts there leaks past the 0.6 mm rim. The previous
+    outline still contains both ends. The move is lifted off the belt bead
+    into that outline, so it is not an unrouted chord and it does not ride
+    the wall.
+    """
+    zone, zone_prep = _layer_zone_prep(plan)
+    if zone is None:
+        return None
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if not _belt_point(start) or not _belt_point(end):
+        return None
+    edges = []
+    for kind in ("outer", "inner"):
+        kind_edges, _vertices = _printed_wall_edges(moves, kind)
+        edges.extend(kind_edges)
+    grid = _PrintedEdgeGrid(edges) if edges else None
+
+    def usable(path):
+        return (
+            path is not None
+            and len(path) >= 2
+            and not _path_hits_grid(path, grid)
+            and _path_stays_in_zone(path, zone, zone_prep)
+        )
+
+    # Already inside this layer and clear of every bead. Nothing to lift.
+    if usable([start, end]):
+        return [start, end]
+    routed = _route_belt_lift(start, end, zone, zone_prep, grid)
+    if usable(routed):
+        return routed
+    outers = _wall_loops(moves, "outer")
+    inners = _wall_loops(moves, "inner")
+    home = _assign_wall_loop(start, outers)
+    dest = _assign_wall_loop(end, outers)
+    if home is not None and home is dest:
+        routed = _CorridorCache(outers, inners, grid).for_loop(home).route(start, end)
+        if usable(routed):
+            return routed
+    routed = _route_zero_cross(start, end, outers, inners, grid)
+    if usable(routed):
+        return routed
+    return None
+
+
 def _layer_entry(prev, moves, plan):
     """Non-extruding travel from the previous nozzle point to this layer's seam."""
     if prev is None:
@@ -6226,6 +6326,7 @@ def build_gcode(
             modifiers = modifiers[skip:]
     moves_by_layer = []
     prev = None
+    prev_plan = None
     first_printed = False
     first_printed_index = None
     # A coarser spacing field can be short enough to slow the walls while the
@@ -6291,6 +6392,21 @@ def build_gcode(
             first_printed = True
             first_printed_index = len(moves_by_layer)
         entry = _layer_entry(prev, moves, plan)
+        # A belt-line entry that would cross a gap of this outline is emitted
+        # on the previous layer, whose outline still contains both ends.
+        # After the advance the same chord is an unrouted leak.
+        if (
+            entry is not None
+            and moves_by_layer
+            and prev_plan is not None
+            and _belt_entry_leaves_layer(entry[1], plan)
+        ):
+            parked = _route_belt_gap_before_advance(
+                entry[1][0], entry[1][-1], moves_by_layer[-1], prev_plan
+            )
+            if parked is not None:
+                moves_by_layer[-1].append(("travel", parked, None, PROD_TRAVEL, "interior"))
+                entry = None
         if entry is not None:
             moves = [entry] + moves
         # Finish on this layer's seam. The next belt advance then starts on the
@@ -6319,6 +6435,7 @@ def build_gcode(
             )
         moves_by_layer.append(moves)
         prev = _end_point(moves) or prev
+        prev_plan = plan
     out = _Out()
     if profile is not None:
         out.retract_mm = profile.retract_mm
