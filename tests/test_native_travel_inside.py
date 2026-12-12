@@ -58,14 +58,10 @@ FIRST_EXTRUSION = {
         "light": "G1 X128.454 Y0.090 E0.33941 F600",
     },
 }
-# In-layer 1.5 mm retracts with production retract-optimize on. A travel
-# over 2 mm retracts even when it stays inside the inner-wall comb.
-# Core still retracts travels over 2 mm. The count dropped when zero-cross
-# replaced long wall-hugging combs with shorter inset paths. ApexLight's
-# selective retract emits none of these on this one-island sample; the
-# light numbers are the old pump count, and the test only checks that the
-# new count is lower.
-RETRACT_15 = {
+# In-layer 1.5 mm retracts before open-air retracts applied to every
+# material. This one-island sample kept the filament down on travels that
+# stay inside, so the new count is far below these baselines.
+RETRACT_15_BEFORE = {
     ("left", "core"): 4895,
     ("left", "light"): 5354,
     ("right", "core"): 4895,
@@ -259,10 +255,11 @@ class TravelInsideTest(unittest.TestCase):
             self.assertEqual(_extrusion_sha(row["text"]), EXTRUSION_SHA[(foot, material)], label)
             family = "light" if material == "apex_light" else "core"
             self.assertEqual(_first_extrusion(row["text"]), FIRST_EXTRUSION[foot][family], label)
-            limit = 40.0 if material == "apex_light" else 30.0
-            self.assertLess(row["elapsed"], limit, label)
+            # Production refuses a native slice that takes longer than 25 s.
+            self.assertLess(row["elapsed"], 25.0, label)
+            self.assertTrue(opt.get("selective_retract"), label)
 
-    def test_retract_on_long_travels_and_layer_changes(self):
+    def test_open_air_retracts_only_on_the_single_island_sample(self):
         for (foot, material), row in self.slices.items():
             feed = 1440 if material == "apex_bounce" else 1800
             family = "light" if material == "apex_light" else "core"
@@ -272,24 +269,15 @@ class TravelInsideTest(unittest.TestCase):
             self.assertEqual(pair, text.count(f"G1 E1.50 F{feed}"), label)
             layers = text.count(";LAYER_CHANGE")
             self.assertEqual(text.count("G1 E-1 ; Retract 1mm"), 1, label)
-            if material == "apex_light":
-                # Selective retract is on for foaming filament. A travel that
-                # stays inside one island does not take the 1.5 mm pair, and
-                # a layer change that stays inside skips the 0.5 mm pair.
-                self.assertLess(pair, RETRACT_15[(foot, family)], label)
-                self.assertEqual(text.count(f"G1 E-0.5 F{feed}"), text.count(f"G1 E0.50 F{feed}"), label)
-                self.assertLessEqual(text.count(f"G1 E-0.5 F{feed}"), layers - 1, label)
-                self.assertNotIn("G1 E-1.5 F1440", text, label)
-                self.assertNotIn("G1 E-0.5 F1440", text, label)
-                continue
-            self.assertEqual(pair, RETRACT_15[(foot, family)], label)
-            self.assertEqual(text.count(f"G1 E-0.5 F{feed}"), layers - 1, label)
-            self.assertEqual(text.count(f"G1 E0.50 F{feed}"), layers - 1, label)
+            # Inside one island the filament stays down. The baseline is the
+            # old retract-every-long-travel count.
+            self.assertLess(pair, RETRACT_15_BEFORE[(foot, family)] // 10, label)
+            down = text.count(f"G1 E-0.5 F{feed}")
+            self.assertEqual(down, text.count(f"G1 E0.50 F{feed}"), label)
+            self.assertLess(down, layers - 1, label)
             audit = _retract_audit(text, feed)
-            self.assertEqual(audit["long_retracted"], audit["long_travels"], label)
             self.assertGreater(audit["long_travels"], 0, label)
-            self.assertEqual(audit["z_paired"], audit["z_lines"] - 1, label)
-            # The other feed must not appear. Bounce stays at 0.8 of F1800.
+            self.assertLess(audit["long_retracted"], audit["long_travels"], label)
             other = 1800 if feed == 1440 else 1440
             self.assertNotIn(f"G1 E-1.5 F{other}", text, label)
             self.assertNotIn(f"G1 E-0.5 F{other}", text, label)

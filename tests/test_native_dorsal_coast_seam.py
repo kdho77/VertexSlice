@@ -24,6 +24,7 @@ def _clear_flags() -> None:
     for name in (
         "VERTEXSLICE_ZERO_CROSS",
         "VERTEXSLICE_APEXLIGHT_ZERO_CROSS",
+        "VERTEXSLICE_SELECTIVE_RETRACT",
         "VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT",
     ):
         os.environ.pop(name, None)
@@ -355,9 +356,11 @@ class SyntheticArch(unittest.TestCase):
         self._assert_invariants(self.rows["apex_light-on"])
         self._assert_invariants(self.rows["apex_core-on"])
 
-    def test_light_does_not_retract_inside_one_island(self):
-        text = self.rows["apex_light-on"]["text"]
-        self.assertEqual(text.count("G1 E-1.5 F1800"), 0)
+    def test_both_materials_skip_inside_retracts(self):
+        for material in ("apex_light", "apex_core"):
+            text = self.rows[f"{material}-on"]["text"]
+            self.assertEqual(text.count("G1 E-1.5 F1800"), 0, material)
+            self.assertEqual(text.count("G1 E-0.5 F1800"), 0, material)
 
     def test_belt_seam_is_centered_on_the_first_contact(self):
         text = self.rows["apex_light-on"]["text"]
@@ -378,6 +381,7 @@ class SyntheticArch(unittest.TestCase):
         # center of that span, not the left corner.
         self.assertGreater(seam[0], 152.0)
         self.assertLess(seam[0], 160.0)
+        print(f"belt seam machine X {seam[0]:.3f} (span center 156)", flush=True)
 
     def test_midfoot_travels_stay_off_the_dorsal_wall(self):
         for material in ("apex_light", "apex_core"):
@@ -416,6 +420,7 @@ class SyntheticArch(unittest.TestCase):
                         walked += step
             self.assertGreater(checked, 0, material)
             self.assertGreaterEqual(worst, 2.5 - 0.2, f"{material} clearance {worst:.2f}")
+            print(f"{material} midfoot dorsal clearance {worst:.2f} mm samples={checked}", flush=True)
 
 
 def _midfoot_travel(text: str) -> tuple[int, float]:
@@ -452,6 +457,91 @@ def _midfoot_travel(text: str) -> tuple[int, float]:
             mm += math.hypot(nx - x, ny - y)
         x, y = nx, ny
     return travels, mm
+
+
+class FullSizeThreeMf(unittest.TestCase):
+    """The composed production path: belt-place the 3MF, then the native slice.
+
+    The mesh is the public OrthoCAD sample packed as a mesh-only 3MF.
+    """
+
+    def test_public_sample_3mf_slices_under_25s(self):
+        import os
+        import time
+        from check_travel_wall_crossings import analyze, apply_production_flags
+        from server.chains.apex_core import run_apex_core
+
+        apply_production_flags()
+        _clear_flags()
+        os.environ["VS_APEX_CORE_NATIVE"] = "1"
+        sample = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                packed = Path(tmp) / "sample.3mf"
+                _stl_as_3mf(sample, packed)
+                started = time.perf_counter()
+                final, stats = run_apex_core(packed, work_dir=Path(tmp) / "work", material="apex_core")
+                elapsed = time.perf_counter() - started
+                text = final.read_text(encoding="utf-8")
+        finally:
+            os.environ.pop("VS_APEX_CORE_NATIVE", None)
+        self.assertLess(stats["elapsed_s"], 25.0)
+        self.assertLess(elapsed, 25.0)
+        wall = analyze(text)
+        self.assertEqual(wall["totals"]["perimeter_crossings"], 0)
+        self.assertEqual(wall["totals"]["inner_crossings"], 0)
+        self.assertEqual(text.count("G1 E-1.5 F1800"), 0)
+        self.assertEqual(text.count("G1 E-0.5 F1800"), 0)
+        self.assertIn("F600", text)
+        self.assertIn("; print_direction = toe_first", text)
+        self.assertEqual(stats.get("native_layers"), 438)
+        print(
+            f"3mf elapsed={elapsed:.2f}s slice={stats['elapsed_s']}s "
+            f"layers={stats.get('native_layers')}",
+            flush=True,
+        )
+
+
+def _stl_as_3mf(stl: Path, dest: Path) -> None:
+    """Mesh-only 3MF. The production placer reads 3D/3dmodel.model."""
+    import struct
+    import zipfile
+
+    data = stl.read_bytes()
+    count = struct.unpack_from("<I", data, 80)[0]
+    index = {}
+    verts = []
+    triangles = []
+
+    def vid(x, y, z):
+        key = (round(x, 5), round(y, 5), round(z, 5))
+        found = index.get(key)
+        if found is None:
+            found = len(verts)
+            index[key] = found
+            verts.append(key)
+        return found
+
+    for tri in range(count):
+        nums = struct.unpack_from("<12fH", data, 84 + tri * 50)
+        corners = []
+        for corner in range(3):
+            corners.append(vid(nums[3 + 3 * corner], nums[4 + 3 * corner], nums[5 + 3 * corner]))
+        triangles.append(corners)
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<model unit="millimeter" xml:lang="en-US" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">',
+        "<resources><object id=\"1\" type=\"model\"><mesh><vertices>",
+    ]
+    for x, y, z in verts:
+        lines.append(f'<vertex x="{x}" y="{y}" z="{z}"/>')
+    lines.append("</vertices><triangles>")
+    for a, b, c in triangles:
+        lines.append(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>')
+    lines.append("</triangles></mesh></object></resources><build><item objectid=\"1\"/></build></model>")
+    with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("3D/3dmodel.model", "\n".join(lines))
 
 
 def _seg_dist(px, py, ax, ay, bx, by) -> float:

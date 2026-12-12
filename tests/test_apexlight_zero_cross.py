@@ -71,6 +71,7 @@ def _append_boxes(src: Path, dest: Path, boxes) -> None:
 def _clear_new_flags() -> None:
     os.environ.pop("VERTEXSLICE_ZERO_CROSS", None)
     os.environ.pop("VERTEXSLICE_APEXLIGHT_ZERO_CROSS", None)
+    os.environ.pop("VERTEXSLICE_SELECTIVE_RETRACT", None)
     os.environ.pop("VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT", None)
 
 
@@ -193,6 +194,7 @@ class FlagDefaults(unittest.TestCase):
         _clear_new_flags()
         self.assertTrue(native_orthotic.zero_cross_enabled())
         self.assertTrue(native_orthotic.apexlight_zero_cross_enabled())
+        self.assertTrue(native_orthotic.selective_retract_enabled())
         self.assertTrue(native_orthotic.apexlight_selective_retract_enabled())
         os.environ["VERTEXSLICE_ZERO_CROSS"] = "0"
         self.assertFalse(native_orthotic.zero_cross_enabled())
@@ -201,7 +203,11 @@ class FlagDefaults(unittest.TestCase):
         os.environ["VERTEXSLICE_APEXLIGHT_ZERO_CROSS"] = "0"
         os.environ["VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT"] = "0"
         self.assertFalse(native_orthotic.zero_cross_enabled())
+        self.assertFalse(native_orthotic.selective_retract_enabled())
         self.assertFalse(native_orthotic.apexlight_selective_retract_enabled())
+        os.environ["VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT"] = "1"
+        os.environ["VERTEXSLICE_SELECTIVE_RETRACT"] = "0"
+        self.assertFalse(native_orthotic.selective_retract_enabled())
 
 
 class SelectiveRetractRule(unittest.TestCase):
@@ -314,6 +320,7 @@ class ApexLightIslandSlice(unittest.TestCase):
                 ("light-plain-on", placed, "apex_light", True, None),
                 ("light-island-off", island, "apex_light", False, None),
                 ("light-island-on", island, "apex_light", True, None),
+                ("core-island-on", island, "apex_core", True, _core_emit("apex_core")),
                 ("core-off", placed, "apex_core", False, _core_emit("apex_core")),
                 ("core-on", placed, "apex_core", True, _core_emit("apex_core")),
             )
@@ -394,6 +401,17 @@ class ApexLightIslandSlice(unittest.TestCase):
         self.assertEqual(self.rows["core-off"]["stats"]["zhop"], 0)
         self.assertIn("F600", self.rows["core-on"]["first"])
         self.assertTrue(self.rows["core-on"]["report"]["ok"])
+        # One island: no in-layer and no layer-change retract. The kill switch
+        # restores them. A second body (the island fixture) still retracts.
+        self.assertEqual(self.rows["core-on"]["r15"], 0)
+        self.assertEqual(self.rows["core-on"]["r05"], 0)
+        self.assertGreater(self.rows["core-off"]["r15"], 0)
+        island = self.rows["core-island-on"]
+        self.assertEqual(island["wall"]["totals"]["perimeter_crossings"], 0)
+        self.assertEqual(island["wall"]["totals"]["inner_crossings"], 0)
+        self.assertGreater(island["r15"], 0)
+        self.assertEqual(island["r15"], island["text"].count("G1 E1.50 F1800"))
+        self.assertTrue(island["report"]["ok"])
 
 
 def _y_mirror(src: Path, dest: Path) -> None:

@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import nearest_points, unary_union
 from shapely.prepared import prep
@@ -185,14 +186,31 @@ def zero_cross_enabled() -> bool:
     return True
 
 
-def apexlight_selective_retract_enabled() -> bool:
-    """ApexLight retracts only when a travel leaves the part or hops islands.
+def selective_retract_enabled() -> bool:
+    """Retract only when a travel leaves the part or crosses open air.
 
-    Default on. A travel that stays inside one island, at any length, keeps
-    the filament down. ``VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT=0`` restores
-    the old retract-every-travel path. ApexCore does not read this switch.
+    Default on for every native material. A travel that stays inside one
+    island, at any length, keeps the filament down, including the 0.5 mm
+    layer-change pair. ``VERTEXSLICE_SELECTIVE_RETRACT=0`` or
+    ``VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT=0`` restores the old
+    retract-every-long-travel path.
     """
-    return os.environ.get("VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT", "").strip() != "0"
+    for name in ("VERTEXSLICE_SELECTIVE_RETRACT", "VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT"):
+        raw = os.environ.get(name)
+        if raw is None:
+            continue
+        if raw.strip() == "0":
+            return False
+    return True
+
+
+def apexlight_selective_retract_enabled() -> bool:
+    """Same switch as ``selective_retract_enabled``.
+
+    The ApexLight name remains so existing callers and the older kill switch
+    keep working. ApexCore, Comfort, Forge, Bounce, and ApexLight all read it.
+    """
+    return selective_retract_enabled()
 
 
 def hardness_multiplier(percent: int) -> float:
@@ -3306,9 +3324,14 @@ class _Out:
             home = _assign_wall_loop(seq[0], self.travel_outers or [])
             dest = _assign_wall_loop(seq[-1], self.travel_outers or [])
             if home is not None and home is dest:
-                alt = _DorsalCorridor(
-                    home, _inner_for_outer(home, self.travel_inners), self.travel_grid
-                ).route(seq[0], seq[-1])
+                # One lattice per wall loop per layer. Rebuilding it on every
+                # repaired travel repeated the inset and the node grid.
+                if getattr(self, "_corridor_grid", None) is not self.travel_grid:
+                    self._corridor_cache = _CorridorCache(
+                        self.travel_outers, self.travel_inners, self.travel_grid
+                    )
+                    self._corridor_grid = self.travel_grid
+                alt = self._corridor_cache.for_loop(home).route(seq[0], seq[-1])
             if alt is None or _path_hits_grid(alt, self.travel_grid):
                 alt = _route_zero_cross(
                     seq[0], seq[-1], self.travel_outers, self.travel_inners, self.travel_grid
@@ -4203,6 +4226,17 @@ def _crosses_printed(start, end, edges) -> bool:
     return False
 
 
+def _printed_segment_hits(grid, start, end) -> bool:
+    """Same answer as ``_crosses_printed`` against the edges stored in ``grid``."""
+    if grid is None:
+        return False
+    ax, ay = float(start[0]), float(start[1])
+    bx, by = float(end[0]), float(end[1])
+    if ax == bx and ay == by:
+        return False
+    return grid.hits(ax, ay, bx, by)
+
+
 def _printed_wall_edges(moves, kind: str):
     """Edges and vertices of one wall feature, at the millimetre the G-code prints."""
     edges = []
@@ -4264,7 +4298,8 @@ def _seat_travel_doors(moves):
     if not inner_edges:
         return moves
     outer_edges, _outer_vertices = _printed_wall_edges(moves, "outer")
-    walls = inner_edges + outer_edges
+    inner_grid = _PrintedEdgeGrid(inner_edges)
+    wall_grid = _PrintedEdgeGrid(inner_edges + outer_edges)
     grid = {}
     for vertex in inner_vertices:
         grid.setdefault((int(math.floor(vertex[0])), int(math.floor(vertex[1]))), []).append(vertex)
@@ -4284,8 +4319,8 @@ def _seat_travel_doors(moves):
                 door = _printed_point(points[index])
                 right = _printed_point(points[index + 1])
                 if not (
-                    _crosses_printed(left, door, inner_edges)
-                    or _crosses_printed(door, right, inner_edges)
+                    _printed_segment_hits(inner_grid, left, door)
+                    or _printed_segment_hits(inner_grid, door, right)
                 ):
                     continue
                 cx, cy = int(math.floor(door[0])), int(math.floor(door[1]))
@@ -4298,7 +4333,7 @@ def _seat_travel_doors(moves):
                                 continue
                             if vertex == left or vertex == right:
                                 continue
-                            if _crosses_printed(left, vertex, walls) or _crosses_printed(vertex, right, walls):
+                            if _printed_segment_hits(wall_grid, left, vertex) or _printed_segment_hits(wall_grid, vertex, right):
                                 continue
                             if best is None or dist < best[0]:
                                 best = (dist, vertex)
@@ -4350,12 +4385,29 @@ class _PrintedEdgeGrid:
     def hits(self, x0, y0, x1, y1) -> bool:
         self._stamp += 1
         stamp = self._stamp
+        abx = x1 - x0
+        aby = y1 - y0
+        eps = 1e-7
         for key in self._touched(x0, y0, x1, y1, 1):
             for index in self.cells.get(key, ()):
                 if self._seen[index] == stamp:
                     continue
                 self._seen[index] = stamp
                 ex0, ey0, ex1, ey1 = self.edges[index]
+                # Same side of the travel, or the travel is the same side of
+                # the wall: no crossing. The full predicate runs only for a
+                # pair that might meet, which is the same answer as calling
+                # it on every edge.
+                o1 = abx * (ey0 - y0) - aby * (ex0 - x0)
+                o2 = abx * (ey1 - y0) - aby * (ex1 - x0)
+                if (o1 > eps and o2 > eps) or (o1 < -eps and o2 < -eps):
+                    continue
+                cdx = ex1 - ex0
+                cdy = ey1 - ey0
+                o3 = cdx * (y0 - ey0) - cdy * (x0 - ex0)
+                o4 = cdx * (y1 - ey0) - cdy * (x1 - ex0)
+                if (o3 > eps and o4 > eps) or (o3 < -eps and o4 < -eps):
+                    continue
                 if _segment_crosses_printed(x0, y0, x1, y1, ex0, ey0, ex1, ey1):
                     return True
         return False
@@ -4953,9 +5005,10 @@ class _ClearanceGraph:
         self.neighbors = []
         self._seen = []
         self.rings = []
+        self.ring_meta = []
         self.doors = []
         loops = [loop for loop in list(outers or []) + list(inners or []) if loop is not None and not loop.is_empty]
-        for loop in loops:
+        for loop_index, loop in enumerate(loops):
             length = float(loop.exterior.length)
             step = 1.3 if length < 90.0 else 2.8
             samples = _boundary_samples(loop, step)
@@ -4977,9 +5030,10 @@ class _ClearanceGraph:
                     node = self._add(ox, oy)
                     self._link(door, node)
                     side_nodes[(dist, sign)].append(node)
-            for ring in side_nodes.values():
+            for (dist, sign), ring in side_nodes.items():
                 if len(ring) >= 4:
                     self.rings.append(ring)
+                    self.ring_meta.append((loop_index, dist, sign))
         for ring in self.rings:
             count = len(ring)
             for index, node in enumerate(ring):
@@ -4992,7 +5046,7 @@ class _ClearanceGraph:
         self._bridge_rings()
         self.interior = []
         if self.zone is not None:
-            self._add_interior()
+            self._add_interior(voids)
 
     def _add(self, x, y):
         self.coords.append((float(x), float(y)))
@@ -5015,6 +5069,24 @@ class _ClearanceGraph:
         self._seen[right].add(left)
         return True
 
+    def _bridge_representatives(self):
+        """One inward and one outward ring per wall, not every offset.
+
+        Each sample already links to its own door, so the six offsets of one
+        wall are one graph. Bridging every offset of every wall to every
+        other offset rebuilt the same gap thousands of times. The deepest
+        clear offset is the one that can cross that gap.
+        """
+        best = {}
+        for index, (loop_index, dist, sign) in enumerate(self.ring_meta):
+            kind = "in" if sign > 0 else "out"
+            score = abs(float(dist) - 0.55)
+            key = (loop_index, kind)
+            prev = best.get(key)
+            if prev is None or score < prev[0]:
+                best[key] = (score, index)
+        return [item[1] for item in best.values()]
+
     def _bridge_rings(self):
         """Join rings wherever a short gap is open.
 
@@ -5024,8 +5096,14 @@ class _ClearanceGraph:
         reach = 18.0
         cell = 4.0
         span = int(math.ceil(reach / cell))
-        for index, ring in enumerate(self.rings):
-            for other in self.rings[index + 1:]:
+        chosen = self._bridge_representatives()
+        for pos, left_i in enumerate(chosen):
+            left_loop = self.ring_meta[left_i][0]
+            ring = self.rings[left_i]
+            for right_i in chosen[pos + 1 :]:
+                if self.ring_meta[right_i][0] == left_loop:
+                    continue
+                other = self.rings[right_i]
                 buckets = {}
                 for node in other:
                     x, y = self.coords[node]
@@ -5047,17 +5125,9 @@ class _ClearanceGraph:
                         if self._link(node, candidate):
                             break
 
-    def _add_interior(self):
-        """Points in the open section, so a path can leave a letter pocket.
-
-        Wall rings sit on the beads. The open side of a letter is empty of
-        those rings, and a single segment to the far wall crosses the letter.
-        A coarse lattice inside the outline walks that open side.
-        """
-        minx, miny, maxx, maxy = self.zone.bounds
-        # Narrower than the gap beside a letter stroke, or the pocket never joins.
-        step = 0.7
-        inside = prep(self.zone)
+    def _fill_lattice(self, bounds, step, inside):
+        """Nodes inside ``bounds`` that the outline covers, linked to grid neighbours."""
+        minx, miny, maxx, maxy = bounds
         rows = []
         y = miny + step * 0.5
         while y < maxy - 0.05:
@@ -5084,6 +5154,48 @@ class _ClearanceGraph:
                     other = rows[rr][cc]
                     if other is not None:
                         self._link(node, other)
+        return rows
+
+    def _add_interior(self, voids):
+        """Points in the open section, so a path can leave a letter pocket.
+
+        Wall rings sit on the beads. The open side of a letter is empty of
+        those rings, and a single segment to the far wall crosses the letter.
+        A 0.7 mm lattice is only built around a letter. The rest of the
+        section uses a 2 mm lattice, which is enough to cross the foot and
+        does not rebuild a sub-millimetre grid on every hard layer.
+        """
+        inside = prep(self.zone)
+        boxes = []
+        for loop in voids or []:
+            if loop is None or loop.is_empty:
+                continue
+            minx, miny, maxx, maxy = loop.bounds
+            boxes.append((minx - 8.0, miny - 8.0, maxx + 8.0, maxy + 8.0))
+        fine_at = len(self.coords)
+        for box in boxes:
+            # Narrower than the gap beside a letter stroke, or the pocket never joins.
+            self._fill_lattice(box, 0.7, inside)
+        fine_ids = list(range(fine_at, len(self.coords)))
+        coarse_at = len(self.coords)
+        self._fill_lattice(self.zone.bounds, 2.0, inside)
+        if not fine_ids:
+            return
+        # The letter grid and the foot grid are separate rasters. A short
+        # link joins a pocket to the path that crosses the rest of the section.
+        buckets = {}
+        for node in range(coarse_at, len(self.coords)):
+            x, y = self.coords[node]
+            buckets.setdefault((int(math.floor(x / 2.0)), int(math.floor(y / 2.0))), []).append(node)
+        for node in fine_ids:
+            x, y = self.coords[node]
+            cx, cy = int(math.floor(x / 2.0)), int(math.floor(y / 2.0))
+            for ix in range(cx - 2, cx + 3):
+                for iy in range(cy - 2, cy + 3):
+                    for other in buckets.get((ix, iy), ()):
+                        ox, oy = self.coords[other]
+                        if math.hypot(ox - x, oy - y) <= 3.0:
+                            self._link(node, other)
 
     def _attach(self, node):
         """Link a travel end to the nearest clear ring points and doors.
@@ -5673,6 +5785,8 @@ class _DorsalCorridor:
         self.neighbors = []
         self._seen = []
         self._built = False
+        self._buckets = {}
+        self._step = 2.0
 
     def _build(self):
         self._built = True
@@ -5686,17 +5800,23 @@ class _DorsalCorridor:
         step = 2.0
         while (width / step) * (height / step) > 2200.0 and step < 3.2:
             step *= 1.25
-        nodes = []
+        self._step = step
+        xs = []
+        ys = []
         y = miny + step * 0.5
         while y < maxy:
             x = minx + step * 0.5
-            row = []
             while x < maxx:
-                if self.ready.covers(Point(x, y)):
-                    row.append((float(x), float(y)))
+                xs.append(x)
+                ys.append(y)
                 x += step
-            nodes.extend(row)
             y += step
+        nodes = []
+        if xs:
+            # One covers() for the whole lattice. The point test is the same
+            # predicate the per-point loop used.
+            covered = shapely.covers(self.region, shapely.points(xs, ys))
+            nodes = [(float(xs[i]), float(ys[i])) for i, flag in enumerate(covered) if flag]
         # No wall vertices in the graph. Linking those would let the search
         # ride the dorsal bead. A travel enters on one segment to the nearest
         # lattice node, then stays in the inset.
@@ -5705,10 +5825,11 @@ class _DorsalCorridor:
         self.n_fixed = self.n_lattice
         self.neighbors = [[] for _ in self.coords]
         self._seen = [set() for _ in self.coords]
+        self._buckets = {}
         if self.n_lattice < 2:
             return
         cell = step
-        buckets = {}
+        buckets = self._buckets
         for index, (x, y) in enumerate(self.coords[: self.n_lattice]):
             buckets.setdefault((int(math.floor(x / cell)), int(math.floor(y / cell))), []).append(index)
         for index in range(self.n_lattice):
@@ -5754,19 +5875,29 @@ class _DorsalCorridor:
 
     def _attach(self, node):
         x, y = self.coords[node]
-        ranked = sorted(
-            range(self.n_lattice),
-            key=lambda item: (self.coords[item][0] - x) ** 2 + (self.coords[item][1] - y) ** 2,
-        )
+        step = self._step or 2.0
+        cx = int(math.floor(x / step))
+        cy = int(math.floor(y / step))
         kept = 0
-        for candidate in ranked[:48]:
-            dist = math.hypot(self.coords[candidate][0] - x, self.coords[candidate][1] - y)
-            if dist > 14.0 and kept:
+        # Cells expand outward, so the first links are the nearest lattice
+        # nodes. Sorting every node on every travel was the same search.
+        for radius in range(0, 8):
+            if radius * step > 14.0 and kept:
                 break
-            if self._link(node, candidate, corridor_only=False):
-                kept += 1
-                if kept >= 4:
-                    break
+            for ix in range(cx - radius, cx + radius + 1):
+                for iy in range(cy - radius, cy + radius + 1):
+                    if radius and max(abs(ix - cx), abs(iy - cy)) != radius:
+                        continue
+                    for candidate in self._buckets.get((ix, iy), ()):
+                        dist = math.hypot(self.coords[candidate][0] - x, self.coords[candidate][1] - y)
+                        if dist > 14.0:
+                            continue
+                        if self._link(node, candidate, corridor_only=False):
+                            kept += 1
+                            if kept >= 4:
+                                return True
+            if kept and radius >= 1:
+                return True
         if kept:
             return True
         # The inner wall sits between the outer bead and the inset. Cross it
@@ -5783,10 +5914,19 @@ class _DorsalCorridor:
                 break
             if _path_hits_grid([(x, y), (vx, vy)], self.grid):
                 continue
-            for candidate in ranked[:20]:
+            near = []
+            vcx = int(math.floor(vx / step))
+            vcy = int(math.floor(vy / step))
+            for ix in range(vcx - 4, vcx + 5):
+                for iy in range(vcy - 4, vcy + 5):
+                    for candidate in self._buckets.get((ix, iy), ()):
+                        cx, cy = self.coords[candidate]
+                        dist = math.hypot(cx - vx, cy - vy)
+                        if dist <= 8.0:
+                            near.append((dist, candidate))
+            near.sort()
+            for _dist, candidate in near[:20]:
                 cx, cy = self.coords[candidate]
-                if math.hypot(cx - vx, cy - vy) > 8.0:
-                    continue
                 if _path_hits_grid([(vx, vy), (cx, cy)], self.grid):
                     continue
                 door = self._add(vx, vy)
@@ -6099,11 +6239,11 @@ def build_gcode(
     wall_tol = resolve_wall_simplify_mm(wall_simplify_mm)
     retract_on = resolve_flag(retract_optimize, "VERTEXSLICE_RETRACT_OPTIMIZE")
     motion_on = resolve_flag(motion_optimize, "VERTEXSLICE_MOTION_OPTIMIZE")
-    # Zero-cross is on for every native material unless a kill switch is set.
-    # Selective retract stays ApexLight-only: foaming filament must not pump
-    # on travels that stay inside one island. ApexCore keeps its 1.5 mm rule.
+    # Zero-cross and open-air retracts are on for every native material
+    # unless a kill switch is set. A travel that stays inside one island
+    # does not retract, on ApexCore or on ApexLight.
     avoid_walls = zero_cross_enabled()
-    light_selective = profile is not None and apexlight_selective_retract_enabled()
+    selective = selective_retract_enabled()
     filament_flow = 1.0 if profile is None else float(profile.filament_flow)
     wall_stats = {
         "walls": 0,
@@ -6187,10 +6327,10 @@ def build_gcode(
     elif core_emit is not None:
         out.feed_scale = core_emit["feed_scale"]
     out.retract_optimize = retract_on
-    out.selective_retract = light_selective
+    out.selective_retract = selective
     out.motion_optimize = motion_on
     out.comb_max_factor = resolve_comb_max_factor()
-    if retract_on or light_selective or retract_log_enabled():
+    if retract_on or selective or retract_log_enabled():
         out.retract_log = []
     region_percents = sorted({int(region["percent"]) for region in (regions or [])})
     minutes = _print_minutes(moves_by_layer, sections) if profile is not None else None
@@ -6234,9 +6374,9 @@ def build_gcode(
         if out.motion_optimize and out.z is not None and f"{section['c']:.3f}" == f"{out.z:.3f}":
             out.motion_dropped += 1
             emit_z = False
-        # The 0.5 mm pair stays on every later layer unless ApexLight selective
-        # retract is on. Then it is emitted only when the layer-entry travel
-        # leaves the part or hops to another island.
+        # The 0.5 mm pair stays on every later layer unless selective retract
+        # is on. Then it is emitted only when the layer-entry travel leaves
+        # the part or hops to another island.
         layer_retract = layer_change and emit_z
         if layer_retract and out.selective_retract and not _layer_change_needs_retract(moves, plan):
             layer_retract = False
@@ -6320,7 +6460,8 @@ def build_gcode(
         if avoid_walls:
             toolpath_opt["zero_cross"] = True
             toolpath_opt["apexlight_zero_cross"] = True
-        if light_selective:
+        if selective:
+            toolpath_opt["selective_retract"] = True
             toolpath_opt["apexlight_selective_retract"] = True
         report["toolpath_opt"] = toolpath_opt
     return text, report

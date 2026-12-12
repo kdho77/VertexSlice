@@ -268,10 +268,16 @@ class FlagOffIdentityTest(unittest.TestCase):
         )
         # Coast, the centered seam, and gyroid chaining stay on when the
         # older opt flags are off, so extrusion bytes are not the parent
-        # engine. Those flags still stay out of the report.
+        # engine. Open-air retracts are on by default and are the only
+        # switch the report names. Wall simplify, retract-optimize, and
+        # motion-optimize stay off.
         self.assertIn("E0.00000", current)
         self.assertIn("Y0.090", current)
-        self.assertNotIn("toolpath_opt", report)
+        opt = report.get("toolpath_opt") or {}
+        self.assertTrue(opt.get("selective_retract"))
+        self.assertFalse(opt.get("retract_optimize"))
+        self.assertFalse(opt.get("motion_optimize"))
+        self.assertEqual(opt.get("wall_simplify_mm"), 0)
         self.assertTrue(report["ok"])
         print("flags-off sha256", hashlib.sha256(current.encode()).hexdigest(), flush=True)
 
@@ -298,10 +304,17 @@ class FlagOffIdentityTest(unittest.TestCase):
         self.assertLessEqual(report["toolpath_opt"]["wall"]["max_deviation_mm"], 0.025 + 1e-6)
         self.assertLess(report["toolpath_opt"]["wall"]["max_volume_deviation_pct"], 0.5)
         self.assertTrue(report["toolpath_opt"]["retract_optimize"])
-        # Retract-optimize no longer drops the 1.5 mm pair on a long inside travel.
-        self.assertGreaterEqual(text.count("\nG1 E-1.5 "), base_text.count("\nG1 E-1.5 "))
+        self.assertTrue(report["toolpath_opt"]["selective_retract"])
+        # Both slices use open-air retracts. Retract-optimize does not add
+        # a 1.5 mm pair on a travel that stays inside the part, and it does
+        # not drop one that leaves the part.
+        self.assertEqual(text.count("\nG1 E-1.5 "), base_text.count("\nG1 E-1.5 "))
         self.assertIn("; print_direction = toe_first", text)
-        self.assertNotIn("toolpath_opt", base)
+        base_opt = base.get("toolpath_opt") or {}
+        self.assertTrue(base_opt.get("selective_retract"))
+        self.assertFalse(base_opt.get("retract_optimize"))
+        self.assertFalse(base_opt.get("motion_optimize"))
+        self.assertEqual(base_opt.get("wall_simplify_mm"), 0)
 
 
 def _gcode_words(line):

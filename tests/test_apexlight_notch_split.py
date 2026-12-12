@@ -302,6 +302,7 @@ class SyntheticNotchFoot(unittest.TestCase):
                 )
         os.environ.pop("VERTEXSLICE_ZERO_CROSS", None)
         os.environ.pop("VERTEXSLICE_APEXLIGHT_ZERO_CROSS", None)
+        os.environ.pop("VERTEXSLICE_SELECTIVE_RETRACT", None)
         os.environ.pop("VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT", None)
 
     def test_flags_on_passes_and_crosses_nothing(self):
