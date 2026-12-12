@@ -6567,6 +6567,38 @@ class _DorsalCorridor:
                 return True
         return False
 
+    def _bridge_inset(self, node) -> bool:
+        """Step from a dorsal shelf into the inset, then stay inside it.
+
+        The 14 mm attach misses a start that sits on a shelf thinner than the
+        2.5 mm inset. One wall-free chord reaches the nearest inset point.
+        From there only chords that stay inside the inset are linked, so the
+        search cannot ride back along the bead.
+        """
+        if not self.deep_ok or self.region is None or self.region.is_empty or self.n_lattice < 2:
+            return False
+        x, y = self.coords[node]
+        gap = float(Point(x, y).distance(self.region))
+        if gap < 0.3 or gap > 40.0:
+            return False
+        nearest = self.region.boundary.interpolate(self.region.boundary.project(Point(x, y)))
+        door = (float(nearest.x), float(nearest.y))
+        if _path_hits_grid([(x, y), door], self.grid):
+            return False
+        did = self._add(door[0], door[1])
+        if not self._link(node, did, corridor_only=False):
+            return False
+        kept = 0
+        for index in range(self.n_lattice):
+            cx, cy = self.coords[index]
+            if math.hypot(cx - door[0], cy - door[1]) > 32.0:
+                continue
+            if self._link(did, index, corridor_only=True):
+                kept += 1
+                if kept >= 4:
+                    break
+        return kept > 0
+
     def route(self, start, end):
         if not self._built:
             self._build()
@@ -6585,7 +6617,13 @@ class _DorsalCorridor:
             return [start, end]
         sid = self._add(*start)
         eid = self._add(*end)
-        linked = self._attach(sid) and self._attach(eid)
+        self._attach(sid)
+        self._attach(eid)
+        if not self.neighbors[sid]:
+            self._bridge_inset(sid)
+        if not self.neighbors[eid]:
+            self._bridge_inset(eid)
+        linked = bool(self.neighbors[sid]) and bool(self.neighbors[eid])
         # A chord that only misses the beads can still ride the dorsal wall.
         # Keep that shortcut only when it already lies in the inset.
         self._link(sid, eid, corridor_only=self.deep_ok)

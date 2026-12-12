@@ -266,6 +266,53 @@ class DorsalCorridor(unittest.TestCase):
         self.assertGreaterEqual(worst, 2.5 - 0.15, f"middle clearance {worst:.2f} path={len(travel)}")
         self.assertEqual(next(item[4] for item in routed if item[0] == "travel"), "inside")
 
+    def test_shelf_graze_enters_the_inset(self):
+        """A start on a shelf thinner than 5 mm is more than 14 mm from the inset.
+
+        The travel used to stay on the dorsal bead because the lattice attach
+        gave up. The middle of the replacement has to sit in the inset.
+        """
+        from shapely.geometry import LineString, Polygon
+
+        import native_orthotic
+
+        ring = [
+            (0.0, 6.0),
+            (28.0, 6.0),
+            (28.0, 0.09),
+            (170.0, 0.09),
+            (170.0, 18.0),
+            (28.0, 18.0),
+            (28.0, 9.0),
+            (0.0, 9.0),
+        ]
+        outer = Polygon(ring)
+        inner = outer.buffer(-0.8)
+        if inner.geom_type != "Polygon":
+            inner = max(inner.geoms, key=lambda geom: geom.area)
+        coords = [(4.0, 7.6)]
+        x = 16.0
+        while x < 160.0:
+            coords.append((x, 16.6))
+            x += 8.0
+        coords.append((164.0, 16.2))
+        moves = [
+            ("outer", list(outer.exterior.coords), 1.0, 26.0, "extrude"),
+            ("inner", list(inner.exterior.coords), 1.0, 42.0, "extrude"),
+            ("travel", coords, None, 212.0, "inside"),
+        ]
+        routed = native_orthotic._enforce_apexlight_zero_cross(moves, {"index": 80, "c": 120.0}, outer)
+        travel = next(item[1] for item in routed if item[0] == "travel")
+        self.assertEqual(travel[0], coords[0])
+        self.assertEqual(travel[-1], coords[-1])
+        line = LineString(travel)
+        length = float(line.length)
+        worst = 99.0
+        for frac in (0.35, 0.5, 0.65):
+            point = line.interpolate(length * frac)
+            worst = min(worst, float(point.distance(outer.boundary)))
+        self.assertGreaterEqual(worst, 2.5 - 0.15, f"shelf clearance {worst:.2f} path={len(travel)}")
+
 
 def _arch_mesh(path: Path) -> None:
     """Long asymmetric insole with a concave dorsal dip. Not a patient scan."""
