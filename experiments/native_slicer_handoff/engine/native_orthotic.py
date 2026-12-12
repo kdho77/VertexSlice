@@ -2718,18 +2718,64 @@ def _shared_loop(cache, start, end, tol=0.55):
     return best
 
 
+# A point constructed on a slanted edge is not a stored vertex. GEOS then
+# reports that whole edge as outside the raw polygon. The edge still lies in
+# a 0.0001 mm sliver of the outline. A notch is millimetres off it.
+_BOUNDARY_EPS_MM = 1e-4
+
+
+def _motion_buffer(cache):
+    """Prepared 0.6 mm outline, the same buffer ``motion_defects`` uses."""
+    if cache is None:
+        return None
+    if cache.get("_motion_buffer_ready"):
+        return cache.get("_motion_buffer")
+    material = cache.get("material")
+    cache["_motion_buffer_ready"] = True
+    if material is None or material.is_empty:
+        cache["_motion_buffer"] = None
+        return None
+    ready = prep(material.buffer(0.6))
+    cache["_motion_buffer"] = ready
+    return ready
+
+
+def _lies_on_outline(start, end, material, sliver=None) -> bool:
+    """True when the chord rides the outline and a raw difference is numerical.
+
+    Samples of a long chord miss a short bite, so the test is the chord
+    against the outline grown by ``_BOUNDARY_EPS_MM``. A notch of a few
+    millimetres is still outside that sliver. The grown outline is computed
+    once per walk and passed in.
+    """
+    line = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+    if line.length <= 1e-9:
+        return True
+    cover = sliver if sliver is not None else material.buffer(_BOUNDARY_EPS_MM)
+    leaked = line.difference(cover)
+    return leaked.is_empty or float(leaked.length) <= 1e-6
+
+
 def _walk_raw_notch(start, end, cache):
     """Walk the shared foot when the straight chord leaves the raw outline.
 
-    An island-hop return never reaches the notch walk: the two ends are owned
-    by two counters, so the hop is left straight. The 0.15 mm cover does the
-    same for a thin stroke. The outline that matters is the raw section, the
-    polygon `motion_defects` is given, not that cover.
+    Island hops reach this walk from `_seal_raw_segments`. The two ends are
+    owned by two counters, and both still lie on one foot. The outline that
+    matters is the raw section, the polygon `motion_defects` is given, not
+    the 0.15 mm cover.
     """
     material = None if cache is None else cache.get("material")
     if material is None or material.is_empty:
         return None
     if _outside_mm([start, end], material) <= RIM_OUTSIDE_MM:
+        return None
+    # A slanted edge that only fails difference() is already inside the
+    # 0.6 mm buffer. Walking it replaces that edge with a lap of the outline.
+    # Only a chord motion_defects would reject is worth the walk.
+    if _segment_stays_in_zone(
+        float(start[0]), float(start[1]), float(end[0]), float(end[1]),
+        material, _motion_buffer(cache),
+    ):
         return None
     loop = _shared_loop(cache, start, end)
     if loop is None:
@@ -2738,11 +2784,20 @@ def _walk_raw_notch(start, end, cache):
     routed = _route_segment(start, end, loop, grown)
     if routed is None:
         return None
-    # The stubs from a counter onto the foot are short. A single segment
-    # longer than the rim is the notch the walk failed to go around.
+    # A counter stub under the rim stays. A segment that leaves the outline
+    # by more than the rim is the notch the walk failed to go around, and
+    # the straight chord has to be kept so the slice still fails. A slanted
+    # edge whose intersection is not a vertex is not that notch: difference()
+    # returns the whole edge while the edge stays in the 0.0001 mm sliver.
+    # Rejecting it used to keep the counter-to-counter chord, one segment a
+    # few millimetres outside the raw outline and inside the 0.6 mm buffer.
+    sliver = material.buffer(_BOUNDARY_EPS_MM)
     for left, right in zip(routed, routed[1:]):
-        if _outside_mm([left, right], material) > RIM_OUTSIDE_MM:
-            return None
+        if _outside_mm([left, right], material) <= RIM_OUTSIDE_MM:
+            continue
+        if _lies_on_outline(left, right, material, sliver):
+            continue
+        return None
     return routed
 
 
