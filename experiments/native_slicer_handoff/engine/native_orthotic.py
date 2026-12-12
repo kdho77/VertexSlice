@@ -7776,6 +7776,29 @@ def build_gcode(
     return text, report
 
 
+def _export_printer(text: str, printer: str, material: str, emit) -> str:
+    """Machine bookends and X placement. The slice itself is already done."""
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from server.printers import UnknownPrinter, export_gcode
+
+    nozzle = TEMP_C
+    bed = 0
+    if emit:
+        nozzle = int(emit["temp_c"])
+        bed = int(emit.get("bed_c") or 0)
+    else:
+        from server.profile_registry import resolve_material
+
+        spec = resolve_material(material)
+        nozzle = spec.nozzle_c
+        bed = spec.bed_c
+    try:
+        return export_gcode(text, printer, nozzle_c=nozzle, material_bed_c=bed)
+    except UnknownPrinter as exc:
+        raise NativeUnsupported(str(exc)) from exc
+
+
 def slice_stl(
     path: Path,
     *,
@@ -7787,12 +7810,13 @@ def slice_stl(
     retract_optimize=None,
     motion_optimize=None,
     emit=None,
+    printer: str | None = None,
 ) -> tuple[str, dict]:
     try:
         triangles = read_stl(Path(path))
     except (OSError, ValueError, struct.error) as exc:
         raise NativeUnsupported(f"unreadable mesh: {exc}") from exc
-    return build_gcode(
+    text, report = build_gcode(
         triangles,
         x_offset=x_offset,
         density_percent=density_percent,
@@ -7803,3 +7827,7 @@ def slice_stl(
         motion_optimize=motion_optimize,
         emit=emit,
     )
+    # Omitted and apex_v2 leave the sliced text untouched.
+    if printer is None or str(printer).strip() == "" or str(printer).strip().lower() == "apex_v2":
+        return text, report
+    return _export_printer(text, printer, material, emit), report

@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from server.printers import DEFAULT_PRINTER_ID
+
 DEFAULT_RETENTION_S = 60 * 60
 _PREFIX = "vertexslice:slice_jobs"
 _FIFO_KEY = f"{_PREFIX}:fifo"
@@ -87,7 +89,8 @@ CREATE TABLE IF NOT EXISTS vertexslice_slice_jobs (
     timeout_s integer NOT NULL,
     model_bytes bytea,
     gcode text,
-    headers_json text
+    headers_json text,
+    printer_id text NOT NULL DEFAULT 'apex_v2'
 )
 """
 
@@ -111,7 +114,7 @@ WHERE job.job_id = (
 )
 RETURNING job_id, status, queued_at, started_at, finished_at, error, claim_token,
           profile_id, material_id, suffix, filename, overrides_json, belt_insole_place,
-          timeout_s, model_bytes, gcode, headers_json
+          timeout_s, model_bytes, gcode, headers_json, printer_id
 """
 
 
@@ -173,6 +176,7 @@ class StoredJob:
     overrides: dict[str, Any] = field(default_factory=dict)
     belt_insole_place: bool = True
     timeout_s: int = 260
+    printer_id: str = DEFAULT_PRINTER_ID
     model_bytes: bytes | None = None
     gcode: str | None = None
     headers: dict[str, str] | None = None
@@ -193,6 +197,7 @@ class StoredJob:
             "overrides_json": json.dumps(self.overrides, separators=(",", ":"), sort_keys=True),
             "belt_insole_place": "1" if self.belt_insole_place else "0",
             "timeout_s": str(int(self.timeout_s)),
+            "printer_id": self.printer_id or DEFAULT_PRINTER_ID,
             "model_b64": base64.b64encode(self.model_bytes or b"").decode("ascii"),
             "gcode": self.gcode or "",
             "headers_json": json.dumps(self.headers or {}, separators=(",", ":"), sort_keys=True),
@@ -220,6 +225,7 @@ class StoredJob:
             overrides=json.loads(overrides_raw),
             belt_insole_place=fields.get("belt_insole_place") == "1",
             timeout_s=int(fields.get("timeout_s") or "260"),
+            printer_id=fields.get("printer_id") or DEFAULT_PRINTER_ID,
             model_bytes=model,
             gcode=fields.get("gcode") or None,
             headers={str(key): str(value) for key, value in headers.items()} if headers else None,
@@ -606,8 +612,9 @@ class PostgresJobStore(JobStore):
                     """
                     INSERT INTO vertexslice_slice_jobs (
                         job_id, status, queued_at, profile_id, material_id, suffix, filename,
-                        overrides_json, belt_insole_place, timeout_s, model_bytes, gcode, headers_json
-                    ) VALUES (%s, 'queued', %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL)
+                        overrides_json, belt_insole_place, timeout_s, model_bytes, gcode, headers_json,
+                        printer_id
+                    ) VALUES (%s, 'queued', %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s)
                     """,
                     (
                         job.job_id,
@@ -620,6 +627,7 @@ class PostgresJobStore(JobStore):
                         job.belt_insole_place,
                         int(job.timeout_s),
                         job.model_bytes,
+                        job.printer_id or DEFAULT_PRINTER_ID,
                     ),
                 )
                 row = self._conn.execute(
@@ -694,7 +702,7 @@ class PostgresJobStore(JobStore):
                     """
                     SELECT job_id, status, queued_at, started_at, finished_at, error, claim_token,
                            profile_id, material_id, suffix, filename, overrides_json, belt_insole_place,
-                           timeout_s, model_bytes, gcode, headers_json
+                           timeout_s, model_bytes, gcode, headers_json, printer_id
                     FROM vertexslice_slice_jobs WHERE job_id = %s
                     """,
                     (job_id,),
@@ -768,6 +776,10 @@ class PostgresJobStore(JobStore):
         self._conn = psycopg.connect(self._url)
         self._conn.execute(_CREATE_SQL)
         self._conn.execute(_CREATE_INDEX_SQL)
+        self._conn.execute(
+            "ALTER TABLE vertexslice_slice_jobs "
+            "ADD COLUMN IF NOT EXISTS printer_id text NOT NULL DEFAULT 'apex_v2'"
+        )
         self._conn.commit()
         self._ready = True
 
@@ -796,7 +808,8 @@ def _job_from_row(row: tuple) -> StoredJob:
         job_id, status, queued_at, started_at, finished_at, error, claim_token,
         profile_id, material_id, suffix, filename, overrides_json, belt, timeout_s,
         model_bytes, gcode, headers_json,
-    ) = row
+    ) = row[:17]
+    printer_id = row[17] if len(row) > 17 and row[17] else DEFAULT_PRINTER_ID
     if isinstance(model_bytes, memoryview):
         model_bytes = bytes(model_bytes)
     headers = json.loads(headers_json) if headers_json else None
@@ -815,6 +828,7 @@ def _job_from_row(row: tuple) -> StoredJob:
         overrides=json.loads(overrides_json or "{}"),
         belt_insole_place=bool(belt),
         timeout_s=int(timeout_s),
+        printer_id=str(printer_id),
         model_bytes=model_bytes,
         gcode=gcode,
         headers={str(key): str(value) for key, value in headers.items()} if headers else None,

@@ -1,0 +1,516 @@
+"""Machine profiles for Vertex Apex V2 and Apex V1.
+
+Both printers share the existing slicing profiles and material profiles.
+Apex V2 export is the slicer's own text. Apex V1 changes only the machine
+bookends, firmware commands, build-volume check, and a constant X shift
+onto the 270 mm belt. Geometry, E values, speeds, and the Y start are not
+recomputed.
+
+No iFactory / RepRapFirmware config and no Apex V1 sample G-code were found
+in this repo. ``M140`` / ``M190`` are emitted as specified. On a physical
+Apex V1, confirm the heated belt is the heater those commands address. If
+the belt stays cold, check the firmware heater index (``M140 H0`` versus
+``P0``) and the Repetier Server heater map before changing this file.
+"""
+from __future__ import annotations
+
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+_REPO = Path(__file__).resolve().parents[1]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+from validation.apex_bed_placement import APEX_INSOLE_X_CENTER_MM  # noqa: E402
+
+DEFAULT_PRINTER_ID = "apex_v2"
+
+# Apex V1 configured width. Nothing in the repo narrows the usable X range
+# inside 0..270, so the travel check uses that full width. Nominal center is
+# the middle of that width. The slicer still places the part on the Apex V2
+# reference (140 mm). V1 applies one translation so the same part sits on 135.
+APEX_V1_X_MIN_MM = 0.0
+APEX_V1_X_MAX_MM = 270.0
+APEX_V1_X_CENTER_MM = 135.0
+APEX_V1_X_TRANSLATION_MM = APEX_V1_X_CENTER_MM - APEX_INSOLE_X_CENTER_MM
+APEX_V1_Y_TRAVEL_FLOOR_MM = 0.090
+APEX_V1_DEFAULT_BED_C = 60
+APEX_V2_BED_X_MM = 250.0
+
+# Commands the Apex V1 RepRapFirmware / Repetier path must not execute.
+# PRINT_START / PRINT_END are Klipper macros on the Apex V2 machine profile.
+KLIPPER_COMMANDS = frozenset(
+    {
+        "SET_PRINT_STATS_INFO",
+        "SET_PRESSURE_ADVANCE",
+        "SET_GCODE_OFFSET",
+        "SET_VELOCITY_LIMIT",
+        "SET_HEATER_TEMPERATURE",
+        "SET_FAN_SPEED",
+        "SET_GCODE_VARIABLE",
+        "PRINT_START",
+        "PRINT_END",
+        "START_PRINT",
+        "END_PRINT",
+        "TURN_OFF_HEATERS",
+        "BED_MESH_CALIBRATE",
+        "BED_MESH_PROFILE",
+        "QUAD_GANTRY_LEVEL",
+        "EXCLUDE_OBJECT",
+        "EXCLUDE_OBJECT_DEFINE",
+        "RESPOND",
+    }
+)
+
+_MOTION = frozenset({"G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03"})
+_WORD_RE = re.compile(r"([A-Za-z])([+-]?(?:\d+(?:\.\d*)?|\.\d+))")
+_G92_Y_OFFSET_RE = re.compile(r"(?m)^(?!\s*;).*G92\s+Y0\.25\b")
+
+# Reference start. {bed_temp} and {nozzle_temp} come from the printer default
+# and the shared material profile. No G92 Y0.25 and no extra Y offset.
+APEX_V1_START_GCODE = """\
+M140 S{bed_temp}
+M104 S{nozzle_temp}
+M190 S{bed_temp}
+M109 S{nozzle_temp}
+
+T0
+G90
+M82
+G21
+M107
+
+G92 X0 Y0 Z0 E0
+G28 Y F1000
+G28 X F1000
+
+G0 X20 F1000
+G0 Y10 F2000
+G0 Y0 F200
+
+G1 E10
+G1 Z30 E40 F200
+
+G91
+G0 Z0.18
+G90
+
+G92 Z0
+G92 E0
+G1 E-1 F3900
+G1 E0
+
+M117 Apex V1 Printing
+M83\
+"""
+
+# One shutdown. The Apex V2 end block is not appended after this.
+APEX_V1_END_GCODE = """\
+M83
+G1 E-1 F1800
+
+M107
+M106 P1 S0
+
+G90
+G28 Y
+G28 X
+
+M104 S0
+M140 S0
+
+G92 Z0
+G92 E0
+M82
+
+M117 Print Complete\
+"""
+
+
+class UnknownPrinter(ValueError):
+    """The request named a printer this server does not export."""
+
+
+class PrinterLimitError(ValueError):
+    """An extruding move falls outside the selected machine after placement."""
+
+    def __init__(self, detail: str):
+        super().__init__(f"printer limit: {detail}")
+
+
+@dataclass(frozen=True)
+class PrinterSpec:
+    printer_id: str
+    display_name: str
+    firmware: str
+    bed_x_mm: float
+    x_min_mm: float
+    x_max_mm: float
+    x_center_mm: float
+    x_translation_mm: float
+    default_bed_c: int
+    heated_belt: bool
+    extrusion_mode: str
+    belt_angle_deg: float
+    y_travel_floor_mm: float | None
+
+
+_PRINTERS: dict[str, PrinterSpec] = {
+    "apex_v2": PrinterSpec(
+        printer_id="apex_v2",
+        display_name="Apex V2",
+        firmware="klipper",
+        bed_x_mm=APEX_V2_BED_X_MM,
+        x_min_mm=0.0,
+        x_max_mm=APEX_V2_BED_X_MM,
+        x_center_mm=APEX_INSOLE_X_CENTER_MM,
+        x_translation_mm=0.0,
+        default_bed_c=0,
+        heated_belt=False,
+        extrusion_mode="relative",
+        belt_angle_deg=45.0,
+        y_travel_floor_mm=None,
+    ),
+    "apex_v1": PrinterSpec(
+        printer_id="apex_v1",
+        display_name="Apex V1",
+        firmware="reprapfirmware",
+        bed_x_mm=APEX_V1_X_MAX_MM,
+        x_min_mm=APEX_V1_X_MIN_MM,
+        x_max_mm=APEX_V1_X_MAX_MM,
+        x_center_mm=APEX_V1_X_CENTER_MM,
+        x_translation_mm=APEX_V1_X_TRANSLATION_MM,
+        default_bed_c=APEX_V1_DEFAULT_BED_C,
+        heated_belt=True,
+        extrusion_mode="relative",
+        belt_angle_deg=45.0,
+        y_travel_floor_mm=APEX_V1_Y_TRAVEL_FLOOR_MM,
+    ),
+}
+
+
+def resolve_printer(printer: str | None) -> str:
+    """Return a known printer id. Omitted or blank stays on Apex V2."""
+    if printer is None or str(printer).strip() == "":
+        return DEFAULT_PRINTER_ID
+    key = str(printer).strip().lower()
+    if key not in _PRINTERS:
+        allowed = ", ".join(_PRINTERS)
+        raise UnknownPrinter(f"Unknown printer: {printer}. Expected one of: {allowed}")
+    return key
+
+
+def get_printer(printer_id: str) -> PrinterSpec:
+    return _PRINTERS[resolve_printer(printer_id)]
+
+
+def bed_temperature_c(printer_id: str, material_bed_c: int) -> int:
+    """Material bed wins when the material heats. Otherwise the machine default.
+
+    ApexCore stores bed 0 because Apex V2 does not heat the belt. Apex V1's
+    heated belt still defaults to 60 C for that material. ApexBounce's 70 C
+    is the material setting and is kept.
+    """
+    spec = get_printer(printer_id)
+    bed = int(material_bed_c)
+    if bed > 0:
+        return bed
+    return int(spec.default_bed_c)
+
+
+def list_printers() -> dict:
+    """Supported machines. Materials and slicing profiles are not per-printer."""
+    from server.profile_registry import DEFAULT_MATERIAL_ID, list_materials
+
+    printers = []
+    for spec in _PRINTERS.values():
+        row = {
+            "id": spec.printer_id,
+            "display_name": spec.display_name,
+            "firmware": spec.firmware,
+            "bed_x_mm": spec.bed_x_mm,
+            "x_min_mm": spec.x_min_mm,
+            "x_max_mm": spec.x_max_mm,
+            "x_center_mm": spec.x_center_mm,
+            "x_translation_mm": spec.x_translation_mm,
+            "default_bed_c": spec.default_bed_c,
+            "heated_belt": spec.heated_belt,
+            "extrusion_mode": spec.extrusion_mode,
+            "belt_angle_deg": spec.belt_angle_deg,
+            "y_axis": "nozzle-to-belt clearance",
+            "z_axis": "belt advancement",
+        }
+        if spec.y_travel_floor_mm is not None:
+            row["y_travel_floor_mm"] = spec.y_travel_floor_mm
+        printers.append(row)
+    return {
+        "default": DEFAULT_PRINTER_ID,
+        "materials_shared": True,
+        "slicing_profiles_shared": True,
+        "default_material": DEFAULT_MATERIAL_ID,
+        "materials": list_materials(),
+        "printers": printers,
+    }
+
+
+def export_gcode(
+    gcode: str,
+    printer: str | None,
+    *,
+    nozzle_c: int,
+    material_bed_c: int = 0,
+) -> str:
+    """Return export text for ``printer``.
+
+    Apex V2 returns the same string object. Callers that skip this function
+    on the default printer get the same bytes either way.
+    """
+    printer_id = resolve_printer(printer)
+    if printer_id == DEFAULT_PRINTER_ID:
+        return gcode
+    bed = bed_temperature_c(printer_id, material_bed_c)
+    return _adapt_apex_v1(gcode, nozzle_c=int(nozzle_c), bed_c=bed)
+
+
+def _command_token(line: str) -> str:
+    code = line.split(";", 1)[0].strip()
+    if not code:
+        return ""
+    return code.split()[0].upper()
+
+
+def _words(line: str) -> dict[str, float]:
+    code = line.split(";", 1)[0]
+    found: dict[str, float] = {}
+    for match in _WORD_RE.finditer(code):
+        found[match.group(1).upper()] = float(match.group(2))
+    return found
+
+
+def _replace_axis(code: str, letter: str, value: float) -> str:
+    pattern = re.compile(rf"({letter})([+-]?(?:\d+(?:\.\d*)?|\.\d+))", re.IGNORECASE)
+    replaced, count = pattern.subn(lambda match: f"{match.group(1)}{value:.3f}", code, count=1)
+    if count != 1:
+        raise PrinterLimitError(f"could not rewrite {letter} on move {code.strip()!r}")
+    return replaced
+
+
+def _find_line(lines: list[str], predicate, *, last: bool = False) -> int | None:
+    found = None
+    for index, line in enumerate(lines):
+        if predicate(line):
+            found = index
+            if not last:
+                return found
+    return found
+
+
+def _shutdown_index(lines: list[str]) -> int | None:
+    """First line of the machine shutdown, so it can be replaced once."""
+    filament = _find_line(
+        lines,
+        lambda line: line.strip().startswith("; filament end gcode"),
+        last=True,
+    )
+    if filament is not None:
+        index = filament
+        while index > 0:
+            prev = lines[index - 1]
+            token = _command_token(prev)
+            if prev.strip() == "" or prev.strip().startswith(";") or token in {"M106", "M107"}:
+                index -= 1
+                continue
+            break
+        return index
+    end = _find_line(lines, lambda line: _command_token(line) == "PRINT_END", last=True)
+    if end is None:
+        return None
+    index = end
+    while index > 0:
+        prev = lines[index - 1]
+        token = _command_token(prev)
+        words = _words(prev)
+        pure_e = token in _MOTION and "X" not in words and "Y" not in words and "Z" not in words
+        if (
+            prev.strip() == ""
+            or prev.strip().startswith(";")
+            or token
+            in {
+                "M104",
+                "M106",
+                "M107",
+                "M109",
+                "M140",
+                "M141",
+                "M73",
+                "M82",
+                "M83",
+                "M84",
+                "G28",
+                "G90",
+                "G91",
+                "G92",
+                "PRINT_END",
+                "PRINT_START",
+            }
+            or pure_e
+        ):
+            index -= 1
+            continue
+        break
+    return index
+
+
+def _model_start(lines: list[str], header_end: int) -> int | None:
+    for index in range(header_end, len(lines)):
+        if lines[index].strip() == ";LAYER_CHANGE":
+            return index
+    for index in range(header_end, len(lines)):
+        if _command_token(lines[index]) in _MOTION and ({"X", "Y"} & set(_words(lines[index]))):
+            return index
+    return None
+
+
+def _shift_model_line(line: str, x: float | None, y: float | None) -> tuple[str | None, float | None, float | None]:
+    """Shift one model line. ``None`` drops a firmware command that V1 must not keep."""
+    token = _command_token(line)
+    if token in KLIPPER_COMMANDS:
+        return None, x, y
+    if token == "G92" and "Y" in _words(line):
+        # A Y origin reset would override the printer's stored lastY calibration.
+        return None, x, y
+    if token not in _MOTION:
+        return line, x, y
+
+    words = _words(line)
+    code, sep, comment = line.partition(";")
+    extruding = "E" in words and words["E"] > 1e-9 and ("X" in words or "Y" in words)
+    if "X" in words:
+        x = round(words["X"] + APEX_V1_X_TRANSLATION_MM, 3)
+        code = _replace_axis(code, "X", x)
+    if "Y" in words:
+        y_value = words["Y"]
+        if not extruding and y_value < 0.0:
+            y_value = APEX_V1_Y_TRAVEL_FLOOR_MM
+            code = _replace_axis(code, "Y", y_value)
+        y = y_value
+    if extruding:
+        if x is None or y is None:
+            raise PrinterLimitError("extrusion move has no X/Y position to check against Apex V1")
+        if x < APEX_V1_X_MIN_MM - 1e-9 or x > APEX_V1_X_MAX_MM + 1e-9 or y < -1e-9:
+            raise PrinterLimitError(
+                f"translated extrusion at X{x:.3f} Y{y:.3f} exceeds Apex V1 build volume "
+                f"(X [{APEX_V1_X_MIN_MM:.0f}, {APEX_V1_X_MAX_MM:.0f}], Y >= 0)"
+            )
+    rewritten = code + (sep + comment if sep else "")
+    return rewritten, x, y
+
+
+def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
+    newline = "\r\n" if "\r\n" in gcode else "\n"
+    lines = gcode.splitlines()
+    exec_at = _find_line(lines, lambda line: line.strip() == "; EXECUTABLE_BLOCK_START")
+    if exec_at is None:
+        header_end = _find_line(lines, lambda line: _command_token(line) == "PRINT_START")
+        if header_end is None:
+            header_end = 0
+    else:
+        header_end = exec_at
+    model_at = _model_start(lines, header_end)
+    shut_at = _shutdown_index(lines)
+    if model_at is None or shut_at is None or model_at >= shut_at:
+        raise PrinterLimitError("could not separate the model toolpath from start and end gcode")
+
+    fans = [
+        lines[index]
+        for index in range(header_end, model_at)
+        if _command_token(lines[index]) == "M106"
+    ]
+    model: list[str] = []
+    position_x: float | None = None
+    position_y: float | None = None
+    for line in lines[model_at:shut_at]:
+        rewritten, position_x, position_y = _shift_model_line(line, position_x, position_y)
+        if rewritten is not None:
+            model.append(rewritten)
+
+    trailer_at = _find_line(lines, lambda line: line.strip() == "; EXECUTABLE_BLOCK_END")
+    if trailer_at is None:
+        trailer: list[str] = []
+    else:
+        trailer = [line for line in lines[trailer_at:] if _command_token(line) not in KLIPPER_COMMANDS]
+
+    start = APEX_V1_START_GCODE.format(bed_temp=int(bed_c), nozzle_temp=int(nozzle_c)).splitlines()
+    end = APEX_V1_END_GCODE.splitlines()
+    out: list[str] = []
+    out.extend(lines[:header_end])
+    out.append("; printer_id = apex_v1")
+    out.append(f"; machine_x_translation_mm = {APEX_V1_X_TRANSLATION_MM:.3f}")
+    out.append(f"; machine_x_center_mm = {APEX_V1_X_CENTER_MM:.3f}")
+    out.append("; EXECUTABLE_BLOCK_START")
+    out.extend(start)
+    out.extend(fans)
+    out.extend(model)
+    out.extend(end)
+    if not trailer or trailer[0].strip() != "; EXECUTABLE_BLOCK_END":
+        out.append("; EXECUTABLE_BLOCK_END")
+    out.extend(trailer)
+    text = newline.join(out) + newline
+    leaked = sorted({_command_token(line) for line in text.splitlines()} & KLIPPER_COMMANDS)
+    if leaked:
+        raise PrinterLimitError("Apex V1 export still contains " + ", ".join(leaked))
+    if _G92_Y_OFFSET_RE.search(text):
+        raise PrinterLimitError("refusing to emit G92 Y0.25")
+    return text
+
+
+def motion_summary(gcode: str) -> dict:
+    """Bounds and totals used to compare an Apex V1 export with Apex V2."""
+    x = y = None
+    extrude_x: list[float] = []
+    extrude_y: list[float] = []
+    travel_y: list[float] = []
+    e_total = 0.0
+    negative_y_travels = 0
+    klipper = 0
+    layers = 0
+    first_extrude_y = None
+    for line in gcode.splitlines():
+        if line.strip() == ";LAYER_CHANGE":
+            layers += 1
+        token = _command_token(line)
+        if token in KLIPPER_COMMANDS:
+            klipper += 1
+        if token not in _MOTION:
+            continue
+        words = _words(line)
+        if "X" in words:
+            x = words["X"]
+        if "Y" in words:
+            y = words["Y"]
+        extruding = "E" in words and words["E"] > 1e-9 and ("X" in words or "Y" in words)
+        if extruding and y is not None and x is not None:
+            extrude_x.append(x)
+            extrude_y.append(y)
+            e_total += words["E"]
+            if first_extrude_y is None:
+                first_extrude_y = y
+        elif y is not None and ("X" in words or "Y" in words):
+            travel_y.append(y)
+            if y < 0.0:
+                negative_y_travels += 1
+    return {
+        "layers": layers,
+        "extrusion_e": e_total,
+        "extrusion_count": len(extrude_x),
+        "x_min": min(extrude_x) if extrude_x else None,
+        "x_max": max(extrude_x) if extrude_x else None,
+        "y_min": min(extrude_y) if extrude_y else None,
+        "y_max": max(extrude_y) if extrude_y else None,
+        "first_extrusion_y": first_extrude_y,
+        "klipper_commands": klipper,
+        "negative_y_travels": negative_y_travels,
+        "travel_y_min": min(travel_y) if travel_y else None,
+    }
