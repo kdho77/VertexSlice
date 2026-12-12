@@ -7,6 +7,7 @@ on:
     branches:
       - cursor/docker-native-engine-1204
       - cursor/native-soft-zone-1204
+      - cursor/ghcr-native-patch-trigger-d426
     paths:
       - 'Dockerfile.server-native-patch'
       - 'scripts/native_smoke.py'
