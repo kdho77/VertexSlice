@@ -1,4 +1,4 @@
-"""Dorsal-safe travels, centered belt seam, wall coast, and gyroid chaining.
+"""Dorsal-safe travels, centered belt seam, butt-joint walls, and gyroid chaining.
 
 Synthetic geometry only. No patient mesh.
 """
@@ -51,48 +51,143 @@ class SeamCenter(unittest.TestCase):
         self.assertAlmostEqual(spun[0][1], 0.0, places=3)
 
 
-class WallCoast(unittest.TestCase):
-    def test_closed_wall_coasts_wipes_and_steps_inward(self):
+def _g1_xyef(line: str):
+    if not line.startswith("G1 ") or " X" not in line:
+        return None
+    parts = line.split()
+    x = float(next(part[1:] for part in parts if part.startswith("X")))
+    y = float(next(part[1:] for part in parts if part.startswith("Y")))
+    e_word = next((part for part in parts if part.startswith("E")), None)
+    feed = next((part[1:] for part in parts if part.startswith("F")), None)
+    e_value = None if e_word is None else float(e_word[1:])
+    return x, y, e_value, feed
+
+
+class ButtJoint(unittest.TestCase):
+    def _assert_butt(self, lines, *, wall_feed: str, wipe_feed: str, slow: bool):
+        positive = []
+        dry = []
+        for line in lines:
+            parsed = _g1_xyef(line)
+            if parsed is None or parsed[2] is None:
+                continue
+            x, y, e_value, feed = parsed
+            if e_value == 0.0:
+                dry.append((x, y, feed))
+            elif e_value > 0:
+                positive.append((x, y, e_value, feed))
+        self.assertGreaterEqual(len(positive), 4)
+        # The extruded loop ends on its own start. The stop-short gap is 0.
+        self.assertAlmostEqual(positive[-1][0], 0.0, places=3)
+        self.assertAlmostEqual(positive[-1][1], 0.0, places=3)
+        walked = 0.0
+        x = y = 0.0
+        spans = []
+        for px, py, _e, feed in positive:
+            step = math.hypot(px - x, py - y)
+            spans.append((walked, walked + step, feed, step))
+            walked += step
+            x, y = px, py
+        self.assertGreater(walked, 10.0)
+        for start, end, feed, step in spans:
+            self.assertGreater(step, 1e-6)
+            mid = 0.5 * (start + end)
+            if slow and (mid < 10.0 or mid > walked - 10.0 or walked < 20.0):
+                self.assertLessEqual(int(feed), 1200)
+            elif slow:
+                self.assertEqual(feed, wall_feed)
+            else:
+                self.assertEqual(feed, wall_feed)
+        self.assertGreaterEqual(len(dry), 2)
+        self.assertTrue(all(feed == wipe_feed for _x, _y, feed in dry))
+        # Dry wipe is 0.70 mm along the perimeter, then 0.50 mm inward.
+        # The next travel leaves from that inward point.
+        self.assertAlmostEqual(dry[0][0], 0.70, delta=0.02)
+        self.assertAlmostEqual(dry[0][1], 0.0, delta=0.02)
+        self.assertAlmostEqual(dry[1][0], 0.70, delta=0.05)
+        self.assertGreater(dry[1][1], 0.40)
+        self.assertLess(dry[1][1], 0.60)
+        self.assertEqual(len(dry), 2)
+
+    def test_closed_outer_butts_slows_and_wipes(self):
         import native_orthotic
 
         out = native_orthotic._Out()
         square = [(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0), (0.0, 0.0)]
         out.extrude(square, 1.0, 26.0, "Outer wall")
-        coasts = []
-        last_positive = None
+        self._assert_butt(out.lines, wall_feed="1560", wipe_feed="936", slow=True)
+        # The 30 mm first edge is split at 10 mm. The return edge splits 10 mm out.
+        self.assertIn("G1 X10.000 Y0.000", "\n".join(out.lines))
+        self.assertIn("G1 X0.000 Y10.000", "\n".join(out.lines))
+
+    def test_overhang_matches_the_outer_butt(self):
+        import native_orthotic
+
+        out = native_orthotic._Out()
+        square = [(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0), (0.0, 0.0)]
+        out.extrude(square, 1.0, 26.0, "Overhang wall")
+        self._assert_butt(out.lines, wall_feed="1560", wipe_feed="936", slow=True)
+
+    def test_short_loop_is_slow_the_whole_way(self):
+        import native_orthotic
+
+        out = native_orthotic._Out()
+        loop = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0), (0.0, 0.0)]
+        out.extrude(loop, 1.0, 26.0, "Outer wall")
+        feeds = []
+        end = None
         for line in out.lines:
-            if not line.startswith("G1 ") or " X" not in line:
+            parsed = _g1_xyef(line)
+            if parsed is None or parsed[2] is None or parsed[2] <= 0:
                 continue
-            parts = line.split()
-            x = float(next(part[1:] for part in parts if part.startswith("X")))
-            y = float(next(part[1:] for part in parts if part.startswith("Y")))
-            e_word = next((part for part in parts if part.startswith("E")), None)
-            if e_word is None:
+            end = (parsed[0], parsed[1])
+            feeds.append(int(parsed[3]))
+        self.assertEqual(end, (0.0, 0.0))
+        self.assertTrue(feeds)
+        self.assertTrue(all(feed <= 1200 for feed in feeds))
+
+    def test_slower_than_1200_is_kept_and_not_split(self):
+        import native_orthotic
+
+        out = native_orthotic._Out()
+        square = [(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0), (0.0, 0.0)]
+        # 800 mm/min is already under the seam cap, so the 30 mm edge stays one move.
+        out.extrude(square, 1.0, 800.0 / 60.0, "Outer wall")
+        text = "\n".join(out.lines)
+        self.assertIn("G1 X30.000 Y0.000", text)
+        self.assertNotIn("G1 X10.000 Y0.000", text)
+        self.assertNotIn("F1200", text)
+        self.assertIn("F800", text)
+
+    def test_inner_wall_closes_without_slowing_the_ends(self):
+        import native_orthotic
+
+        out = native_orthotic._Out()
+        square = [(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0), (0.0, 0.0)]
+        out.extrude(square, 1.0, 42.0, "Inner wall")
+        self._assert_butt(out.lines, wall_feed="2520", wipe_feed="1512", slow=False)
+        self.assertNotIn("F1200", "\n".join(out.lines))
+
+    def test_retract_primes_the_same_length(self):
+        import native_orthotic
+
+        out = native_orthotic._Out()
+        out.x, out.y = 0.0, 0.0
+        out.travel([(0.0, 0.0), (12.0, 0.0)], "island")
+        text = "\n".join(out.lines)
+        self.assertIn("G1 E-1.5 F1800", text)
+        self.assertIn("G1 E1.50 F1800", text)
+        retracts = []
+        primes = []
+        for line in out.lines:
+            if not line.startswith("G1 E"):
                 continue
-            if e_word == "E0.00000":
-                feed = next(part[1:] for part in parts if part.startswith("F"))
-                coasts.append((x, y, feed))
-            elif float(e_word[1:]) > 0:
-                last_positive = (x, y)
-        self.assertGreaterEqual(len(coasts), 2)
-        self.assertIsNotNone(last_positive)
-        self.assertTrue(all(feed == "936" for _x, _y, feed in coasts))
-        # Coast is the E=0 run from the last extruded point through the seam,
-        # plus the 0.2 mm wipe. The last point steps inward, off the perimeter.
-        length = math.hypot(coasts[0][0] - last_positive[0], coasts[0][1] - last_positive[1])
-        for (x0, y0, _f0), (x1, y1, _f1) in zip(coasts, coasts[1:-1]):
-            length += math.hypot(x1 - x0, y1 - y0)
-        self.assertAlmostEqual(length, 1.40, delta=0.08)
-        inward = coasts[-2]
-        back = coasts[-1]
-        # The step leaves the perimeter, then returns to the wipe so the
-        # next travel starts on the wall.
-        self.assertAlmostEqual(inward[0], 0.2, delta=0.05)
-        self.assertGreater(inward[1], 0.3)
-        self.assertAlmostEqual(back[0], 0.2, delta=0.05)
-        self.assertAlmostEqual(back[1], 0.0, delta=0.05)
-        positive = [line for line in out.lines if line.startswith("G1") and " E" in line and "E0.00000" not in line and "E-" not in line]
-        self.assertGreater(len(positive), 0)
+            value = float(line.split()[1][1:])
+            if value < 0:
+                retracts.append(-value)
+            elif value > 0:
+                primes.append(value)
+        self.assertEqual(retracts, primes)
 
 
 class GyroidChain(unittest.TestCase):
@@ -361,6 +456,70 @@ class SyntheticArch(unittest.TestCase):
             text = self.rows[f"{material}-on"]["text"]
             self.assertEqual(text.count("G1 E-1.5 F1800"), 0, material)
             self.assertEqual(text.count("G1 E-0.5 F1800"), 0, material)
+
+    def test_outer_walls_butt_on_the_composed_path(self):
+        """Closed outers on the synthetic arch extrude to their start, then wipe."""
+        text = self.rows["apex_light-on"]["text"]
+        checked = 0
+        worst_gap = 0.0
+        typ = ""
+        x = y = None
+        chain = []
+        dry = []
+
+        def finish():
+            nonlocal checked, worst_gap
+            positive = [item for item in chain if item[2] > 0]
+            if len(positive) < 4:
+                return
+            sx, sy = positive[0][3]
+            ex, ey = positive[-1][0], positive[-1][1]
+            gap = math.hypot(ex - sx, ey - sy)
+            if gap > 0.05:
+                return
+            length = sum(item[4] for item in positive)
+            if length < 20.0:
+                return
+            checked += 1
+            worst_gap = max(worst_gap, gap)
+            walked = 0.0
+            for px, py, _e, _origin, step, feed in positive:
+                mid = walked + step * 0.5
+                if mid < 10.0 or mid > length - 10.0:
+                    self.assertLessEqual(feed, 1200.0)
+                walked += step
+            self.assertGreaterEqual(len(dry), 1)
+            wipe = math.hypot(dry[0][0] - ex, dry[0][1] - ey)
+            self.assertAlmostEqual(wipe, 0.70, delta=0.05)
+
+        for line in text.splitlines():
+            if line.startswith(";TYPE:"):
+                finish()
+                chain, dry = [], []
+                typ = line.split(":", 1)[1].strip()
+                continue
+            parsed = _g1_xyef(line)
+            if parsed is None:
+                continue
+            nx, ny, e_value, feed = parsed
+            if typ != "Outer wall" or e_value is None:
+                if chain:
+                    finish()
+                    chain, dry = [], []
+                x, y = nx, ny
+                continue
+            if e_value == 0.0 and chain:
+                dry.append((nx, ny))
+            elif e_value > 0 and x is not None:
+                if dry:
+                    finish()
+                    chain, dry = [], []
+                chain.append((nx, ny, e_value, (x, y), math.hypot(nx - x, ny - y), float(feed)))
+            x, y = nx, ny
+        finish()
+        self.assertGreater(checked, 10)
+        self.assertLessEqual(worst_gap, 0.02)
+        print(f"butt joints checked={checked} worst gap={worst_gap:.4f} mm", flush=True)
 
     def test_belt_seam_is_centered_on_the_first_contact(self):
         text = self.rows["apex_light-on"]["text"]

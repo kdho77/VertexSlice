@@ -33,20 +33,21 @@ sys.path.insert(0, str(REPO / "scripts" / "g2b_heelmod"))
 
 SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
 
-# Positive-E fingerprint after the centered belt seam, the 0.7 mm coast,
-# and gyroid chaining. Travel and retract lines are not in the hash.
+# Positive-E fingerprint after the centered belt seam, the butt joint
+# (closed walls extrude to their start, then a 0.70 mm dry wipe), and
+# gyroid chaining. Travel and retract lines are not in the hash.
 # Comfort and Forge share Core.
 EXTRUSION_SHA = {
-    ("left", "apex_core"): "8c352e723534733a7edf35c76fc461742a9425bd1921f3c7c22eae28e142b9bc",
-    ("left", "apex_comfort"): "8c352e723534733a7edf35c76fc461742a9425bd1921f3c7c22eae28e142b9bc",
-    ("left", "apex_forge"): "8c352e723534733a7edf35c76fc461742a9425bd1921f3c7c22eae28e142b9bc",
-    ("left", "apex_bounce"): "9a6b0541110d147b24c6e04ca167dc4f7351611995dd5a14eeddbfd32207d268",
-    ("left", "apex_light"): "1a592ddfb7322efb67cb7ef30833b34d9833ab4a8c2b132c29c17915cb1cb9c8",
-    ("right", "apex_core"): "d98846f4288cf9cadd9c530feb8b56cede0fe34f39aef7f76ea3f0b7fa5dd484",
-    ("right", "apex_comfort"): "d98846f4288cf9cadd9c530feb8b56cede0fe34f39aef7f76ea3f0b7fa5dd484",
-    ("right", "apex_forge"): "d98846f4288cf9cadd9c530feb8b56cede0fe34f39aef7f76ea3f0b7fa5dd484",
-    ("right", "apex_bounce"): "39216ef4eaba0ad4557ef96f25a996b6d642fb50e4291a399961d0d812acf9b6",
-    ("right", "apex_light"): "4723a69e34dee07b76c5819b6eb242247d91dc347ed6dedd29c86d155c1dd62e",
+    ("left", "apex_core"): "54efd21036eb6acbc63c7ba7d1051ed79181647ebbc2517a3188d54330601fa4",
+    ("left", "apex_comfort"): "54efd21036eb6acbc63c7ba7d1051ed79181647ebbc2517a3188d54330601fa4",
+    ("left", "apex_forge"): "54efd21036eb6acbc63c7ba7d1051ed79181647ebbc2517a3188d54330601fa4",
+    ("left", "apex_bounce"): "94a04db9958617b4be54b0e321d4e45dd32f065c4c8fbf6556d5805cfe05b3cd",
+    ("left", "apex_light"): "1a10a7eab7b3abd2ca24b8518796c2270c791b381df220ed137ae79ad573be2c",
+    ("right", "apex_core"): "15c4fee6d2d3d748ad8ffab3011e22859933b95e95a834d65b5c4446282d2443",
+    ("right", "apex_comfort"): "15c4fee6d2d3d748ad8ffab3011e22859933b95e95a834d65b5c4446282d2443",
+    ("right", "apex_forge"): "15c4fee6d2d3d748ad8ffab3011e22859933b95e95a834d65b5c4446282d2443",
+    ("right", "apex_bounce"): "0f0cb78c4d0fcd19794cb5061ad551e3a7504e56cf45389452091f25352a183d",
+    ("right", "apex_light"): "8dd7443131049cc340d18ce31dea8cb3a726c71d1634df72f452bb9d64c3ad81",
 }
 FIRST_EXTRUSION = {
     "left": {

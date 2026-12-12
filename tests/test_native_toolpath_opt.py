@@ -243,7 +243,7 @@ class EmitRetractTest(unittest.TestCase):
 
 
 class FlagOffIdentityTest(unittest.TestCase):
-    """Older opt flags stay off the report. Coast and the centered seam stay on."""
+    """Older opt flags stay off the report. The dry wipe and the centered seam stay on."""
 
     def test_sample_keeps_coast_when_older_flags_are_off(self):
         for name in (
@@ -266,11 +266,11 @@ class FlagOffIdentityTest(unittest.TestCase):
             retract_optimize=False,
             motion_optimize=False,
         )
-        # Coast, the centered seam, and gyroid chaining stay on when the
-        # older opt flags are off, so extrusion bytes are not the parent
-        # engine. Open-air retracts are on by default and are the only
-        # switch the report names. Wall simplify, retract-optimize, and
-        # motion-optimize stay off.
+        # The post-close dry wipe, the centered seam, and gyroid chaining
+        # stay on when the older opt flags are off, so extrusion bytes are
+        # not the parent engine. Open-air retracts are on by default and
+        # are the only switch the report names. Wall simplify,
+        # retract-optimize, and motion-optimize stay off.
         self.assertIn("E0.00000", current)
         self.assertIn("Y0.090", current)
         opt = report.get("toolpath_opt") or {}
@@ -353,7 +353,10 @@ def outer_wall_crossings(text, tol=0.05):
             geom = Polygon(loop)
             if not geom.is_valid:
                 geom = geom.buffer(0)
-            if geom.geom_type == "Polygon" and geom.area > 1.0:
+            # A small separate shell (a short leader tip) is still a wall.
+            # Ignoring it made the dry wipe on that shell look like a travel
+            # outside the foot. Degenerate slivers stay out.
+            if geom.geom_type == "Polygon" and geom.area > 0.05:
                 polys.append(geom)
         if not polys:
             continue

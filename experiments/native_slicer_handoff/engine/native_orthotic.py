@@ -69,12 +69,20 @@ TRAVEL_LIMIT_MM = 2.0
 # is wider than NARROW_SPAN_MM. Narrow tips fall back to the inner interior.
 DORSAL_INSET_MM = 2.5
 NARROW_SPAN_MM = 5.0
-# Closed-wall pressure relief. The last COAST_MM is E=0 at this fraction of
-# the wall feed, then a short wipe and an inward step off the perimeter.
-COAST_MM = 0.70
-WIPE_MM = 0.20
+# Closed outer and overhang walls butt: extrusion runs to the loop start.
+# The first and last SEAM_SLOW_MM of that loop run at F<=SEAM_SLOW_F unless
+# the feed was already slower. A loop shorter than 20 mm is slow the whole
+# way. After the joint, a dry wipe of WIPE_MM at this fraction of the wall
+# feed, then an inward step. Inner walls close the same way, without the
+# slow ends. Nothing is left unextruded before the joint.
+SEAM_SLOW_MM = 10.0
+SEAM_SLOW_F = 1200
+WIPE_MM = 0.70
 INWARD_MM = 0.50
-COAST_FEED_FRAC = 0.60
+WIPE_FEED_FRAC = 0.60
+# Outer, overhang, and inner. Overhang is accepted when a caller names it.
+_BUTT_FEATURES = ("Outer wall", "Inner wall", "Overhang wall")
+_SLOW_SEAM_FEATURES = ("Outer wall", "Overhang wall")
 # Isolated gyroid pieces shorter than this are dropped after clip splits weld.
 GYROID_STUB_MM = 1.0
 MIN_LAYER_S = 4.0
@@ -1455,12 +1463,23 @@ def _belt_bond_material(material, wall_w):
         delta = y0 + wall_w / 2.0 - BELT_Y
         if delta <= 0:
             continue
+        # Adjacent bottom edges are one rectangle. A gap stays a gap, so the
+        # union is the same shape as one polygon per mesh edge.
+        spans = []
         coords = list(part.exterior.coords)
         for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
             if abs(y1 - y0) > 1e-6 or abs(y2 - y0) > 1e-6 or abs(x2 - x1) < 1e-6:
                 continue
-            strips.append(Polygon([(x1, y0), (x2, y0),
-                                   (x2, y0 - delta), (x1, y0 - delta)]))
+            spans.append((min(x1, x2), max(x1, x2)))
+        spans.sort()
+        merged = []
+        for start, end in spans:
+            if merged and start <= merged[-1][1] + 1e-6:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end])
+        for start, end in merged:
+            strips.append(Polygon([(start, y0), (end, y0), (end, y0 - delta), (start, y0 - delta)]))
     return unary_union([material, *strips]) if strips else material
 
 
@@ -1633,11 +1652,44 @@ def _apply_fixed_flow(chains, zones, bond, default: float):
     return flowed
 
 
+def _point_at_distance(chain, vertex_d, distance):
+    """Point at an arc length. Vertices stay the chain's own coordinates."""
+    if distance <= vertex_d[0] + 1e-12:
+        return chain[0]
+    if distance >= vertex_d[-1] - 1e-12:
+        return chain[-1]
+    lo = 0
+    hi = len(vertex_d) - 1
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if vertex_d[mid] <= distance:
+            lo = mid
+        else:
+            hi = mid
+    span = vertex_d[hi] - vertex_d[lo]
+    if span <= 1e-12:
+        return chain[lo]
+    frac = (distance - vertex_d[lo]) / span
+    x0, y0 = chain[lo]
+    x1, y1 = chain[hi]
+    return (x0 + frac * (x1 - x0), y0 + frac * (y1 - y0))
+
+
+def _chain_distances(chain) -> list[float]:
+    """Arc length at each vertex. The same value ``LineString.project`` returns
+    on these chains: a vertex lies on the polyline in order, so the closest
+    point is the vertex itself.
+    """
+    distances = [0.0]
+    px, py = chain[0]
+    for x, y in chain[1:]:
+        distances.append(distances[-1] + math.hypot(x - px, y - py))
+        px, py = x, y
+    return distances
+
+
 def _split_flow_chain(chain, line, zones, bond, soft_cover, soft_boundary, bond_boundary, default: float = 1.0):
-    vertex_d = [0.0]
-    for point in chain[1:-1]:
-        vertex_d.append(float(line.project(Point(point))))
-    vertex_d.append(float(line.length))
+    vertex_d = _chain_distances(chain)
     for index in range(1, len(vertex_d)):
         if vertex_d[index] < vertex_d[index - 1]:
             vertex_d[index] = vertex_d[index - 1]
@@ -1667,7 +1719,6 @@ def _split_flow_chain(chain, line, zones, bond, soft_cover, soft_boundary, bond_
     else:
         ordered[-1] = float(line.length)
     points = []
-    flows = []
     originals = {round(distance, 5): point for distance, point in zip(vertex_d, chain)}
 
     def at(distance):
@@ -1677,15 +1728,33 @@ def _split_flow_chain(chain, line, zones, bond, soft_cover, soft_boundary, bond_
         point = line.interpolate(distance)
         return (q3(point.x), q3(point.y))
 
+    mids = []
     for start, end in zip(ordered, ordered[1:]):
         nxt = at(end)
         if not points:
             points.append(at(start))
         if nxt == points[-1]:
             continue
-        mid = line.interpolate((start + end) / 2.0)
-        flows.append(_flow_at(mid, zones, bond, default))
+        mids.append(_point_at_distance(chain, vertex_d, (start + end) / 2.0))
         points.append(nxt)
+    flows = []
+    if mids:
+        # One covers of every midpoint. The same predicate as ``bond.covers``
+        # on the interpolated point ``_flow_at`` used to test.
+        if bond is not None and not bond.is_empty:
+            inside = shapely.covers(
+                bond,
+                shapely.points([point[0] for point in mids], [point[1] for point in mids]),
+            )
+        else:
+            inside = [False] * len(mids)
+        for mid, flag in zip(mids, inside):
+            if flag:
+                flows.append(1.0)
+            elif not zones:
+                flows.append(float(default))
+            else:
+                flows.append(_body_multiplier(Point(mid), zones, default))
     if len(points) < 2 or len(flows) != len(points) - 1:
         return chain
     if points == list(chain) and all(abs(mult - 1.0) <= 1e-12 for mult in flows):
@@ -1736,9 +1805,17 @@ def _plan_layer(
         walls.append(("outer", _rotate_bottom(_pin_belt_edge(poly.exterior.coords, touching)), wall_w, outer_mm_s))
         for hole in poly.interiors:
             walls.append(("inner", _HoleRing(_rotate_bottom(hole.coords)), wall_w, inner_mm_s))
-    for part in _components(material):
-        if _rings(part.buffer(-outer_inset)):
-            continue
+    # A single polygon was already inset above. Buffering it again asks the
+    # same question: did the half-bead inset leave a wall.
+    if material.geom_type == "Polygon":
+        thin_parts = [] if outers else [material]
+    else:
+        thin_parts = []
+        for part in _components(material):
+            if _rings(part.buffer(-outer_inset)):
+                continue
+            thin_parts.append(part)
+    for part in thin_parts:
         for bead in _belt_beads(part):
             walls.append(("outer", bead, wall_w, outer_mm_s))
     for poly in inners:
@@ -1884,6 +1961,34 @@ def _inside(line: LineString, cache) -> bool:
     return bool(ready.covers(line))
 
 
+def _chord_notches(line: LineString, cache) -> bool:
+    """A long chord the 0.15 mm rim covers but the raw outline does not.
+
+    The letter notch is narrower than that rim, so the interior shortcut
+    used to cut it. The validator counts that cut. A sample that lies
+    outside the raw outline is the only chord that pays for the full test.
+    """
+    if cache is None or line.length < 8.0:
+        return False
+    material = cache.get("material")
+    if material is None or material.is_empty:
+        return False
+    ready = cache.get("material_ready")
+    if ready is None:
+        ready = prep(material)
+        cache["material_ready"] = ready
+    outside = False
+    for frac in (0.25, 0.5, 0.75):
+        if not ready.covers(line.interpolate(frac, normalized=True)):
+            outside = True
+            break
+    if not outside:
+        return False
+    from native_validate import _raw_same_island_notch
+
+    return _raw_same_island_notch(line, material)
+
+
 def _owner(cache, point):
     """Loop that holds a point. A bead center within 0.55 mm still belongs to it.
 
@@ -1969,9 +2074,17 @@ def _plan_cache(plan):
     return cached
 
 
+def _milli(value: float) -> float:
+    """Three-decimal millimetre, the same rounding as ``%.3f`` on slice coordinates."""
+    value = float(value)
+    if value >= 0.0:
+        return math.floor(value * 1000.0 + 0.5) / 1000.0
+    return math.ceil(value * 1000.0 - 0.5) / 1000.0
+
+
 def _printed_point(point):
     """The XY the G1 line will contain. ``%.3f`` is what the grader parses."""
-    return (float(f"{float(point[0]):.3f}"), float(f"{float(point[1]):.3f}"))
+    return (_milli(point[0]), _milli(point[1]))
 
 
 def _printed_line(start, end) -> LineString:
@@ -1987,23 +2100,157 @@ def _printed_path_blocked(path, walls, margin: float = 1e-4) -> bool:
     return False
 
 
+class _WallEdgeIndex:
+    """Segment index for one wall geometry.
+
+    A chord is tested against the few edges whose bounds it meets. The
+    predicate on that subset is the same intersection the full wall uses:
+    an edge the tree misses cannot meet the chord.
+    """
+
+    def __init__(self, walls):
+        chunks = []
+        for part in shapely.get_parts(walls):
+            coords = np.asarray(shapely.get_coordinates(part), dtype=float)
+            if len(coords) < 2:
+                continue
+            start, end = coords[:-1], coords[1:]
+            keep = np.hypot(end[:, 0] - start[:, 0], end[:, 1] - start[:, 1]) > 1e-12
+            if not np.any(keep):
+                continue
+            seg = np.empty((int(keep.sum()), 2, 2), dtype=float)
+            seg[:, 0, :] = start[keep]
+            seg[:, 1, :] = end[keep]
+            chunks.append(seg)
+        self.coords = np.concatenate(chunks) if chunks else np.zeros((0, 2, 2))
+        if len(self.coords) == 0:
+            self.lines = None
+            self.tree = None
+        else:
+            self.lines = shapely.linestrings(self.coords)
+            self.tree = shapely.STRtree(self.lines)
+
+
+_WALL_INDEX: dict = {}
+# Wall loops whose inward step would trap the next travel. Emit stays on the wipe.
+_SKIP_INWARD: set = set()
+# Polygon for a wall point list. The id is checked so a recycled id cannot
+# reuse a dead loop.
+_LOOP_POLY: dict = {}
+
+
+def _loop_polygon(pts):
+    key = id(pts)
+    found = _LOOP_POLY.get(key)
+    if found is not None and found[0] is pts:
+        return found[1]
+    ring = [(float(point[0]), float(point[1])) for point in pts]
+    loop = Polygon(ring)
+    if not loop.is_valid:
+        loop = loop.buffer(0)
+    if len(_LOOP_POLY) > 4000:
+        _LOOP_POLY.clear()
+    _LOOP_POLY[key] = (pts, loop)
+    return loop
+
+
+def _wall_index(walls) -> _WallEdgeIndex:
+    key = id(walls)
+    found = _WALL_INDEX.get(key)
+    if found is None or found[0] is not walls:
+        if len(_WALL_INDEX) > 2000:
+            _WALL_INDEX.clear()
+        found = (walls, _WallEdgeIndex(walls))
+        _WALL_INDEX[key] = found
+    return found[1]
+
+
+def _edge_blocks_chord(ax, ay, bx, by, length, ex0, ey0, ex1, ey1, margin: float) -> tuple[bool, float]:
+    """How chord AB meets wall edge CD.
+
+    Returns (blocked, collinear overlap length). A crossing or a touch in the
+    open middle of the chord is blocked. A collinear overlap is blocked only
+    once the summed length passes 0.05 mm, which is the same cut GEOS uses
+    for a line-like hit. The caller adds the overlap across every edge,
+    because GEOS reports that sum as one length.
+    """
+    o1 = _orient_xy(ax, ay, bx, by, ex0, ey0)
+    o2 = _orient_xy(ax, ay, bx, by, ex1, ey1)
+    o3 = _orient_xy(ex0, ey0, ex1, ey1, ax, ay)
+    o4 = _orient_xy(ex0, ey0, ex1, ey1, bx, by)
+    eps = 1e-7
+    abx, aby = bx - ax, by - ay
+    ab2 = abx * abx + aby * aby
+    if ab2 <= eps:
+        return False, 0.0
+    if abs(o1) <= eps and abs(o2) <= eps:
+        def proj(px, py) -> float:
+            return ((px - ax) * abx + (py - ay) * aby) / ab2
+
+        lo, hi = sorted((proj(ex0, ey0), proj(ex1, ey1)))
+        left = max(0.0, lo)
+        right = min(1.0, hi)
+        if right - left <= 1e-9:
+            # GEOS reports a point touch. Block it only in the open middle.
+            dist = min(max(left, 0.0), 1.0) * length
+            return (margin < dist < length - margin), 0.0
+        # A line-like hit blocks on its full length, including the ends.
+        # The 0.05 mm cut does not apply the endpoint margin.
+        return False, (right - left) * length
+    if o1 * o2 < -eps and o3 * o4 < -eps:
+        den = abx * (ey0 - ey1) - aby * (ex0 - ex1)
+        if abs(den) <= eps:
+            return False, 0.0
+        t = ((ex0 - ax) * (ey0 - ey1) - (ey0 - ay) * (ex0 - ex1)) / den
+        dist = t * length
+        return (margin < dist < length - margin), 0.0
+
+    def interior_touch(px, py) -> bool:
+        t = ((px - ax) * abx + (py - ay) * aby) / ab2
+        if t <= eps or t >= 1.0 - eps:
+            return False
+        if math.hypot(px - (ax + t * abx), py - (ay + t * aby)) > 1e-5:
+            return False
+        dist = t * length
+        return margin < dist < length - margin
+
+    if abs(o1) <= eps and interior_touch(ex0, ey0):
+        return True, 0.0
+    if abs(o2) <= eps and interior_touch(ex1, ey1):
+        return True, 0.0
+    return False, 0.0
+
+
 def _blocked_by_wall(line: LineString, walls, margin: float = 0.2) -> bool:
     """A chord that meets a wall away from its endpoints is a crossing."""
     if walls is None or walls.is_empty or line.length < 1e-3:
         return False
-    hit = line.intersection(walls)
-    if hit.is_empty:
+    index = _wall_index(walls)
+    if index.tree is None:
         return False
-
-    def interior(point) -> bool:
-        dist = float(line.project(point))
-        return margin < dist < line.length - margin
-
-    if hit.geom_type == "Point":
-        return interior(hit)
-    if hit.geom_type == "MultiPoint":
-        return any(interior(point) for point in hit.geoms)
-    return float(getattr(hit, "length", 0.0)) > 0.05
+    idxs = np.asarray(index.tree.query(line, predicate="intersects"), dtype=int).ravel()
+    if idxs.size == 0:
+        return False
+    ax, ay = float(line.coords[0][0]), float(line.coords[0][1])
+    bx, by = float(line.coords[-1][0]), float(line.coords[-1][1])
+    # A travel chord is one segment. A longer linestring is still tested as
+    # the straight span between its ends, which is the chord every caller builds.
+    length = math.hypot(bx - ax, by - ay)
+    if length < 1e-9:
+        return False
+    overlap = 0.0
+    for index_i in idxs:
+        ex0, ey0 = index.coords[index_i, 0]
+        ex1, ey1 = index.coords[index_i, 1]
+        blocked, extra = _edge_blocks_chord(
+            ax, ay, bx, by, length, float(ex0), float(ey0), float(ex1), float(ey1), margin
+        )
+        if blocked:
+            return True
+        overlap += extra
+        if overlap > 0.05:
+            return True
+    return False
 
 
 def _hole_rings(cache):
@@ -2513,6 +2760,25 @@ def _seal_notches(path, cache):
     return _dedupe_path(sealed)
 
 
+def _raw_cover_flags(path, material):
+    """True for each segment that lies entirely in the raw outline.
+
+    One covers() for the path. A covered segment has no outside length, so
+    the rim test can skip ``difference`` on it. The answer matches
+    ``LineString(segment).difference(material).length == 0``.
+    """
+    count = len(path) - 1
+    if count <= 0 or material is None or material.is_empty:
+        return None
+    coords = np.empty((count, 2, 2), dtype=float)
+    for index, (start, end) in enumerate(zip(path, path[1:])):
+        coords[index, 0, 0] = float(start[0])
+        coords[index, 0, 1] = float(start[1])
+        coords[index, 1, 0] = float(end[0])
+        coords[index, 1, 1] = float(end[1])
+    return shapely.covers(material, shapely.linestrings(coords))
+
+
 def _seal_raw_segments(path, cache):
     """Replace any segment that leaves the raw outline by more than the rim.
 
@@ -2523,10 +2789,11 @@ def _seal_raw_segments(path, cache):
     material = None if cache is None else cache.get("material")
     if material is None or not path or len(path) < 2:
         return None
+    inside = _raw_cover_flags(path, material)
     out = [path[0]]
     changed = False
-    for start, end in zip(path, path[1:]):
-        if _outside_mm([start, end], material) <= RIM_OUTSIDE_MM:
+    for index, (start, end) in enumerate(zip(path, path[1:])):
+        if (inside is not None and bool(inside[index])) or _outside_mm([start, end], material) <= RIM_OUTSIDE_MM:
             out.append(end)
             continue
         walked = _walk_raw_notch(start, end, cache)
@@ -2869,11 +3136,26 @@ def _split_door_at_loop(points, loop):
     return _dedupe_path(points)
 
 
+def _cached_loop_buffer(cache, loop, distance: float, *, boundary: bool = False):
+    """One buffer per loop. Comb tries several depths against the same wall."""
+    store = None if cache is None else cache.setdefault("loop_buffers", {})
+    key = (id(loop), round(float(distance), 3), boundary)
+    if store is not None:
+        found = store.get(key)
+        if found is not None and found[0] is loop:
+            return found[1]
+    source = loop.boundary if boundary else loop
+    geom = source.buffer(float(distance))
+    if store is not None:
+        store[key] = (loop, geom)
+    return geom
+
+
 def _doors_only_outside(points, loop, cache) -> bool:
     """Only the first and last segments may leave the innermost wall, and only briefly."""
     cover = _inner_cover(cache, loop)
     last = len(points) - 2
-    grown = loop.buffer(0.02)
+    grown = _cached_loop_buffer(cache, loop, 0.02)
     for index, (start, end) in enumerate(zip(points, points[1:])):
         segment = LineString([start, end])
         if segment.length < 1e-6 or cover.covers(segment):
@@ -2884,7 +3166,7 @@ def _doors_only_outside(points, loop, cache) -> bool:
         leaked_len = 0.0 if leaked.is_empty else float(leaked.length)
         if leaked_len > _NORMAL_STUB_MM:
             # A long exit to a bottom tip is radial. A gap lap stays beside the wall.
-            near = leaked.intersection(loop.boundary.buffer(0.35))
+            near = leaked.intersection(_cached_loop_buffer(cache, loop, 0.35, boundary=True))
             if float(getattr(near, "length", 0.0)) > 0.45 * leaked_len:
                 return False
     return True
@@ -3010,6 +3292,12 @@ def _comb(start, end, poly, cache):
 def _connect(start, end, cache, outer_poly=None):
     path, kind = _connect_raw(start, end, cache, outer_poly)
     path, kind = _finish_travel(path, kind, cache)
+    # The comb may snap the start onto a vertex. The nozzle is still at the
+    # requested point, and the gap is a segment the wall check never saw.
+    if path:
+        sx, sy = float(start[0]), float(start[1])
+        if math.hypot(float(path[0][0]) - sx, float(path[0][1]) - sy) > 1e-6:
+            path = [(sx, sy), *list(path)]
     # A travel that meets a wall in the middle of a segment retracts even
     # when it is shorter than 2 mm. Arriving on the seam is an endpoint,
     # and that still follows the 2 mm rule.
@@ -3057,7 +3345,7 @@ def _connect_raw(start, end, cache, outer_poly=None):
         # The 0.2 mm test above misses a nick of the printed inner wall.
         # That nick is a crossing, so the chord is not an interior move.
         inner_lines = None if cache is None else cache.get("inner_walls")
-        if not _printed_path_blocked([start, end], inner_lines):
+        if not _printed_path_blocked([start, end], inner_lines) and not _chord_notches(line, cache):
             return [start, end], "interior"
     home = _owner(cache, start)
     dest = _owner(cache, end)
@@ -3111,16 +3399,37 @@ def _wall_is_closed(pts) -> bool:
 
 def _point_along(pts, distance: float):
     """Point ``distance`` mm from the start of ``pts``. Stays on the polyline."""
+    chain = _wipe_chain(pts, distance)
+    if not chain:
+        return (float(pts[-1][0]), float(pts[-1][1]))
+    return chain[-1]
+
+
+def _wipe_chain(pts, distance: float):
+    """Vertices covering the first ``distance`` mm of ``pts``, on the polyline.
+
+    A single chord to the end point cuts a rounded corner and leaves the
+    wall centerline. The dry wipe follows these vertices instead.
+    """
     walked = 0.0
+    chain = []
     for start, end in zip(pts, pts[1:]):
         seg = math.hypot(end[0] - start[0], end[1] - start[1])
         if seg < 1e-9:
             continue
-        if walked + seg >= distance:
-            frac = (distance - walked) / seg
-            return (start[0] + (end[0] - start[0]) * frac, start[1] + (end[1] - start[1]) * frac)
+        if walked + seg >= distance - 1e-9:
+            frac = 0.0 if seg < 1e-9 else (distance - walked) / seg
+            frac = min(1.0, max(0.0, frac))
+            chain.append((
+                start[0] + (end[0] - start[0]) * frac,
+                start[1] + (end[1] - start[1]) * frac,
+            ))
+            return chain
+        chain.append((float(end[0]), float(end[1])))
         walked += seg
-    return (float(pts[-1][0]), float(pts[-1][1]))
+    if pts:
+        chain.append((float(pts[-1][0]), float(pts[-1][1])))
+    return chain
 
 
 def _loop_area2(pts) -> float:
@@ -3142,8 +3451,24 @@ def _inward_point(pts, origin, distance: float):
     The belt face is the low-Y side: stepping toward the centroid stays above
     the belt instead of leaving the part.
     """
-    start, nxt = pts[0], pts[1]
-    tx, ty = nxt[0] - start[0], nxt[1] - start[1]
+    # The wipe sits 0.70 mm along the loop, often on a later edge. The
+    # normal has to be that edge's, or the step runs along a letter stroke
+    # and the return overlaps the wall.
+    tx = ty = 0.0
+    best = None
+    for left, right in zip(pts, pts[1:]):
+        ex, ey = right[0] - left[0], right[1] - left[1]
+        span = ex * ex + ey * ey
+        if span < 1e-12:
+            continue
+        t = ((origin[0] - left[0]) * ex + (origin[1] - left[1]) * ey) / span
+        t = min(1.0, max(0.0, t))
+        qx = left[0] + ex * t
+        qy = left[1] + ey * t
+        dist = math.hypot(origin[0] - qx, origin[1] - qy)
+        if best is None or dist < best:
+            best = dist
+            tx, ty = ex, ey
     norm = math.hypot(tx, ty) or 1.0
     tx, ty = tx / norm, ty / norm
     lx, ly = -ty, tx
@@ -3159,10 +3484,7 @@ def _inward_point(pts, origin, distance: float):
         lx, ly = -lx, -ly
     # A thin stroke (an engraved letter) can have its centroid in the void.
     # Shorten the step until it stays on the material side of this loop.
-    ring = [(float(point[0]), float(point[1])) for point in pts]
-    loop = Polygon(ring)
-    if not loop.is_valid:
-        loop = loop.buffer(0)
+    loop = _loop_polygon(pts)
     hole = into_void
 
     def on_material(px, py) -> bool:
@@ -3171,7 +3493,7 @@ def _inward_point(pts, origin, distance: float):
         point = Point(px, py)
         if hole:
             return not loop.covers(point)
-        return loop.covers(point)
+        return bool(loop.covers(point))
 
     for step in (distance, distance * 0.6, distance * 0.3):
         px = origin[0] + lx * step
@@ -3182,27 +3504,36 @@ def _inward_point(pts, origin, distance: float):
 
 
 def _wall_wipe_point(pts):
-    """Point on the perimeter after the 0.2 mm wipe. None when the loop is not coasted.
+    """Point on the perimeter after the post-close dry wipe.
 
-    The next travel is planned from here, on the wall, so the route is the
-    same one that already misses every bead. The inward step is only the
-    nozzle's last move; the travel then comes straight back to this point.
+    None when the loop is open or too short for a 0.70 mm wipe. The wipe
+    stays on the wall. The next travel leaves from the inward step, so a
+    chord does not cut the corner outside the centerline.
     """
-    if not _wall_is_closed(pts) or _length(pts) < COAST_MM + 1.2:
+    if not _wall_is_closed(pts) or _length(pts) < WIPE_MM + 1.2:
         return None
     return _point_along(pts, WIPE_MM)
 
 
 def _wall_departure(pts):
-    """Nozzle position after coast, the perimeter wipe, and the inward step.
+    """Nozzle position after the dry wipe and the inward step.
 
-    None when the loop is open or too short to coast without opening a gap.
-    The coast still reaches the seam; only the last COAST_MM is unextruded.
+    None when the loop is open or too short to wipe. The loop itself is
+    extruded all the way to its start before either move.
     """
     wipe = _wall_wipe_point(pts)
     if wipe is None:
         return None
     return _inward_point(pts, wipe, INWARD_MM)
+
+
+def _seam_slow_zone(arc0: float, arc1: float, total: float) -> bool:
+    """True when this extruded span is a seam end that must run at F<=1200."""
+    if total < 2.0 * SEAM_SLOW_MM:
+        return True
+    if arc1 <= SEAM_SLOW_MM + 1e-6:
+        return True
+    return arc0 >= total - SEAM_SLOW_MM - 1e-6
 
 
 def _emit_paths(section, plan, infill_mm_s: float | None = None, *, retract_optimize: bool = False):
@@ -3240,17 +3571,16 @@ def _emit_paths(section, plan, infill_mm_s: float | None = None, *, retract_opti
         items = order_disconnected(items, _hop_inside)
     moves = []
     cursor = None
+    # After a closed wall the nozzle sits on the inward step, inside the
+    # loop. The next travel is planned from there. A chord that started on
+    # the wipe cuts the corner outside the centerline.
     for feature, pts, width, speed in items:
         if cursor is not None:
             path, kind = _connect(cursor, pts[0], cache, outer)
             moves.append(("travel", path, None, PROD_TRAVEL, kind))
         moves.append((feature, pts, width, speed, "extrude"))
-        # The next travel leaves from the inward step, not from the seam,
-        # so the nozzle does not drag back along the wall it just closed.
-        # Plan the next travel from the wipe, which sits on the wall. The
-        # nozzle is one inward step off that point and comes straight back.
-        wipe = _wall_wipe_point(pts) if feature in ("outer", "inner") else None
-        cursor = wipe if wipe is not None else pts[-1]
+        departure = _wall_departure(pts) if feature in ("outer", "inner") else None
+        cursor = departure if departure is not None else pts[-1]
     return moves
 
 
@@ -3519,32 +3849,49 @@ class _Out:
         cap = feature == "Sparse infill" and self.cap_sparse
         belt = belt_mm_s is not None and feature == "Outer wall"
         feeds = {}
-        # Closed walls coast the last 0.7 mm (E=0, 60% of the wall feed) so
-        # residual pressure finishes the seam, then wipe 0.2 mm along the
-        # perimeter and step inward. The path still reaches the seam, so the
-        # loop is closed. Open beads and short loops extrude the whole way.
-        coast_wall = feature in ("Outer wall", "Inner wall") and _wall_departure(pts) is not None
-        coast_at = (_length(pts) - COAST_MM) if coast_wall else None
-        coast_speed = float(speed) * COAST_FEED_FRAC
+        # Closed outer and overhang loops extrude to their own start. The
+        # first and last 10 mm run at F<=1200 when that stretch is faster.
+        # A feed already at or below 1200 stays, and a loop shorter than
+        # 20 mm is slow the whole way. After the joint, a 0.70 mm dry wipe
+        # at 60% of the wall feed and a 0.50 mm inward step are E=0. Inner
+        # walls close and wipe the same way, at their own feed. Open beads
+        # extrude the whole path. Nothing stops short of the seam.
+        closed = feature in _BUTT_FEATURES and _wall_is_closed(pts)
+        slow_seam = feature in _SLOW_SEAM_FEATURES and closed
+        wipe_after = closed and _wall_departure(pts) is not None
+        loop_len = _length(pts) if slow_seam else 0.0
+        slow_bounds = ()
+        if slow_seam and loop_len + 1e-9 >= 2.0 * SEAM_SLOW_MM:
+            slow_bounds = [SEAM_SLOW_MM]
+            if abs(loop_len - SEAM_SLOW_MM - SEAM_SLOW_MM) > 1e-6:
+                slow_bounds.append(loop_len - SEAM_SLOW_MM)
+        wipe_speed = float(speed) * WIPE_FEED_FRAC
         if self.feed_scale != 1.0 and not self.protect_first_extrude:
-            coast_speed *= self.feed_scale
-        coast_feed = str(feed(coast_speed))
+            wipe_speed *= self.feed_scale
+        wipe_feed = str(feed(wipe_speed))
+        slow_mm_s = SEAM_SLOW_F / 60.0
         walked = 0.0
-        coasting = False
 
-        def emit_extrude(px, py, dist_mm, mult):
+        def nominal_speed(y_start, py, mult):
+            base_speed = float(speed)
+            if cap:
+                base_speed = float(capped_sparse_speed(mult, speed))
+            elif belt and y_start is not None and max(y_start, py) <= 0.1:
+                base_speed = float(belt_mm_s)
+            segment_speed = base_speed
+            if self.feed_scale != 1.0 and not self.protect_first_extrude:
+                segment_speed *= self.feed_scale
+            # The seam split follows the unscaled feed. Bounce's 0.8 scale
+            # must not drop a split that ApexCore still emits, or the two
+            # toolpaths stop matching once F words are ignored.
+            return segment_speed, base_speed
+
+        def emit_extrude(px, py, dist_mm, mult, segment_speed):
             nonlocal x0, y0, filament
             e = dist_mm * area / FILAMENT_AREA
             if scale_flow:
                 e *= filament_flow
             e *= mult
-            segment_speed = speed
-            if cap:
-                segment_speed = capped_sparse_speed(mult, speed)
-            elif belt and y0 is not None and max(y0, py) <= 0.1:
-                segment_speed = belt_mm_s
-            if self.feed_scale != 1.0 and not self.protect_first_extrude:
-                segment_speed *= self.feed_scale
             feed_text = feeds.get(segment_speed)
             if feed_text is None:
                 feed_text = str(feed(segment_speed))
@@ -3553,11 +3900,11 @@ class _Out:
             x0, y0 = px, py
             filament += e
 
-        def emit_coast(px, py):
+        def emit_wipe(px, py):
             nonlocal x0, y0
             if x0 is not None and abs(px - x0) < 5e-4 and abs(py - y0) < 5e-4:
                 return
-            add("G1 X%.3f Y%.3f E0.00000 F%s" % (px, py, coast_feed))
+            add("G1 X%.3f Y%.3f E0.00000 F%s" % (px, py, wipe_feed))
             x0, y0 = px, py
 
         for index, (x, y) in enumerate(pts):
@@ -3576,35 +3923,59 @@ class _Out:
             mult = 1.0
             if flow is not None and index > 0:
                 mult = float(flow[index - 1])
-            if coast_at is not None and not coasting and walked + dist >= coast_at - 1e-9:
-                remain = coast_at - walked
-                if remain > 5e-4:
-                    frac = remain / dist
-                    # Split on the printed chord. A full-precision point rounded
-                    # to 0.001 mm kinks the wall, and a travel that cleared the
-                    # straight edge then clips the kink.
-                    ax, ay = _printed_point((x0, y0))
-                    bx, by = _printed_point((x, y))
-                    emit_extrude(ax + (bx - ax) * frac, ay + (by - ay) * frac, remain, mult)
-                coasting = True
-                emit_coast(x, y)
-                walked += dist
-                continue
-            if coasting:
-                emit_coast(x, y)
-                walked += dist
-                continue
-            emit_extrude(x, y, dist, mult)
+            segment_speed, base_speed = nominal_speed(y0, y, mult)
+            fracs = [0.0, 1.0]
+            if slow_bounds and feed(base_speed) > SEAM_SLOW_F:
+                cuts = [0.0]
+                for bound in slow_bounds:
+                    if walked + 1e-6 < bound < walked + dist - 1e-6:
+                        cuts.append((bound - walked) / dist)
+                cuts.append(1.0)
+                fracs = cuts
+            # A split sits on the printed chord. Rounding a full-precision
+            # point to 0.001 mm kinks the wall, and a travel that cleared
+            # the straight edge then clips the kink. The segment end stays
+            # the loop vertex, so the butt lands on the start.
+            printed = len(fracs) > 2
+            if printed:
+                ax, ay = _printed_point((x0, y0))
+                bx, by = _printed_point((x, y))
+            pending = 0.0
+            for left, right in zip(fracs, fracs[1:]):
+                piece = dist * (right - left)
+                arc0 = walked + dist * left
+                arc1 = walked + dist * right
+                piece_speed = segment_speed
+                if slow_seam and _seam_slow_zone(arc0, arc1, loop_len) and feed(base_speed) > SEAM_SLOW_F:
+                    # Cap in unscaled mm/s, then apply the material scale.
+                    # Bounce stays at 0.8 of ApexCore, and that feed is still
+                    # at or under F1200. A feed already under the cap is kept.
+                    capped = slow_mm_s
+                    if self.feed_scale != 1.0 and not self.protect_first_extrude:
+                        capped *= self.feed_scale
+                    if capped < piece_speed:
+                        piece_speed = capped
+                if right >= 1.0 - 1e-12:
+                    px, py = x, y
+                else:
+                    px = ax + (bx - ax) * right
+                    py = ay + (by - ay) * right
+                if x0 is not None and abs(px - x0) < 5e-4 and abs(py - y0) < 5e-4:
+                    pending += piece
+                    continue
+                emit_extrude(px, py, piece + pending, mult, piece_speed)
+                pending = 0.0
             walked += dist
-        if coast_wall:
-            wipe = _point_along(pts, WIPE_MM)
-            inward = _wall_departure(pts)
-            emit_coast(wipe[0], wipe[1])
-            emit_coast(inward[0], inward[1])
-            # Back along the same normal. The travel is planned from the wipe,
-            # so this return is not a chord across the wall. E=0 keeps it a
-            # wall move, same as the coast.
-            emit_coast(wipe[0], wipe[1])
+        if wipe_after:
+            # Follow the perimeter. A chord to the 0.70 mm point cuts a
+            # rounded corner and the travel then sits outside the centerline.
+            for px, py in _wipe_chain(pts, WIPE_MM):
+                emit_wipe(px, py)
+            # A trapped letter keeps the nozzle on the wipe. The inward step
+            # would make the following route cross the stroke.
+            if id(pts) not in _SKIP_INWARD:
+                inward = _wall_departure(pts)
+                emit_wipe(inward[0], inward[1])
         self.x, self.y = x0, y0
         self.filament = filament
 
@@ -4233,19 +4604,44 @@ def _seam_point(plan, point=None, cache=None):
     return foot[0]
 
 
+def _wipe_back_to_seam(moves, end, seam):
+    """True when the nozzle is already inside, beside this wall's seam.
+
+    The butt joint closed on the start, then the dry wipe and inward step
+    left the nozzle inside the loop. A free chord from there back to the
+    start cuts outside the centerline wherever the wall turns.
+    """
+    if end is None or seam is None:
+        return None
+    for kind, pts, _w, _s, _tag in reversed(moves):
+        if not pts:
+            continue
+        if kind not in ("outer", "inner"):
+            return None
+        departure = _wall_departure(pts)
+        if departure is None:
+            return None
+        if math.hypot(departure[0] - end[0], departure[1] - end[1]) > 0.05:
+            return None
+        if math.hypot(pts[0][0] - seam[0], pts[0][1] - seam[1]) > 0.05:
+            return None
+        return [departure, (float(seam[0]), float(seam[1]))]
+    return None
+
+
 def _end_point(moves):
     """Where the nozzle actually is after the last move.
 
-    A closed wall finishes on the inward step, not on the seam. Planning the
-    next travel from the seam would drag the nozzle back across that wall.
+    A closed wall finishes on the inward step, inside the loop. Planning
+    the next travel from the wipe would cut the corner outside the wall.
     """
     for kind, pts, _w, _s, _tag in reversed(moves):
         if not pts:
             continue
         if kind in ("outer", "inner"):
-            wipe = _wall_wipe_point(pts)
-            if wipe is not None:
-                return wipe
+            departure = _wall_departure(pts)
+            if departure is not None:
+                return departure
         return pts[-1]
     return None
 
@@ -4426,31 +4822,34 @@ def _printed_wall_edges(moves, kind: str):
     return edges, vertices
 
 
-def _retarget_departures(moves):
-    """Start the next travel at the wipe point on the simplified wall.
+def _retarget_departures(moves, plan):
+    """Start the next travel at the inward step on the simplified wall.
 
-    Simplify runs after the travels are planned. The coast, wipe, and inward
-    step finish by returning the nozzle to that wipe, so a travel that still
-    starts at the pre-simplify point draws a chord across the wall.
+    Simplify runs after the travels are planned. Splicing the new inward
+    point onto the old path draws a chord across a letter notch, so the
+    travel is routed again from where the nozzle now sits.
     """
+    cache = _plan_cache(plan)
+    outers = plan.get("outers") or []
+    outer = max(outers, key=lambda geom: geom.area) if outers else plan.get("material")
     updated = [tuple(item) for item in moves]
     for index, (kind, pts, _width, _speed, _tag) in enumerate(moves):
         if kind not in ("outer", "inner"):
             continue
-        wipe = _wall_wipe_point(pts)
-        if wipe is None:
+        departure = _wall_departure(pts)
+        if departure is None:
             continue
         for nxt in range(index + 1, len(moves)):
-            nkind, npts, nwidth, nspeed, ntag = moves[nxt]
+            nkind, npts, nwidth, nspeed, _ntag = moves[nxt]
             if nkind in ("outer", "inner"):
                 break
             if nkind != "travel" or not npts or len(npts) < 2:
                 continue
-            start = npts[0]
-            if math.hypot(float(start[0]) - wipe[0], float(start[1]) - wipe[1]) < 1e-6:
+            start = npts[-1]
+            if math.hypot(float(npts[0][0]) - departure[0], float(npts[0][1]) - departure[1]) < 1e-6:
                 break
-            points = [wipe, *[(float(point[0]), float(point[1])) for point in npts[1:]]]
-            updated[nxt] = (nkind, points, nwidth, nspeed, ntag)
+            path, route_kind = _connect(departure, (float(start[0]), float(start[1])), cache, outer)
+            updated[nxt] = (nkind, path, nwidth, nspeed, route_kind)
             break
     return updated
 
@@ -5876,17 +6275,28 @@ def _corridor_region(outer, inner):
     return region, (safe if deep_ok else Polygon()), deep_ok
 
 
-def _segment_in_geom(geom_prep, ax, ay, bx, by) -> bool:
-    if geom_prep is None:
+def _segment_in_geom(geom, ax, ay, bx, by) -> bool:
+    """Five samples of the chord, the same points the prepared point test used.
+
+    One covers() on the array. A miss is the same miss as any sample outside.
+    """
+    if geom is None or geom.is_empty:
         return False
-    samples = (
-        (ax, ay),
-        (bx, by),
-        ((ax + bx) * 0.5, (ay + by) * 0.5),
-        (ax * 0.75 + bx * 0.25, ay * 0.75 + by * 0.25),
-        (ax * 0.25 + bx * 0.75, ay * 0.25 + by * 0.75),
+    xs = (
+        ax,
+        bx,
+        (ax + bx) * 0.5,
+        ax * 0.75 + bx * 0.25,
+        ax * 0.25 + bx * 0.75,
     )
-    return all(geom_prep.covers(Point(px, py)) for px, py in samples)
+    ys = (
+        ay,
+        by,
+        (ay + by) * 0.5,
+        ay * 0.75 + by * 0.25,
+        ay * 0.25 + by * 0.75,
+    )
+    return bool(shapely.covers(geom, shapely.points(xs, ys)).all())
 
 
 def _astar_biased(coords, neighbors, start, end, ymin, yspan):
@@ -6003,6 +6413,8 @@ class _DorsalCorridor:
         buckets = self._buckets
         for index, (x, y) in enumerate(self.coords[: self.n_lattice]):
             buckets.setdefault((int(math.floor(x / cell)), int(math.floor(y / cell))), []).append(index)
+        pairs = []
+        reach = step * 1.55
         for index in range(self.n_lattice):
             x, y = self.coords[index]
             cx, cy = int(math.floor(x / cell)), int(math.floor(y / cell))
@@ -6011,9 +6423,24 @@ class _DorsalCorridor:
                     for other in buckets.get((ix, iy), ()):
                         if other <= index:
                             continue
-                        if math.hypot(self.coords[other][0] - x, self.coords[other][1] - y) > step * 1.55:
+                        if math.hypot(self.coords[other][0] - x, self.coords[other][1] - y) > reach:
                             continue
-                        self._link(index, other, corridor_only=True)
+                        pairs.append((index, other))
+        inside = None
+        if pairs and self.region is not None and not self.region.is_empty:
+            xs = []
+            ys = []
+            for left, right in pairs:
+                ax, ay = self.coords[left]
+                bx, by = self.coords[right]
+                xs.extend((ax, bx, (ax + bx) * 0.5, ax * 0.75 + bx * 0.25, ax * 0.25 + bx * 0.75))
+                ys.extend((ay, by, (ay + by) * 0.5, ay * 0.75 + by * 0.25, ay * 0.25 + by * 0.75))
+            inside = shapely.covers(self.region, shapely.points(xs, ys))
+        for pair_index, (left, right) in enumerate(pairs):
+            known = inside is not None and bool(inside[pair_index * 5:(pair_index + 1) * 5].all())
+            if inside is not None and not known:
+                continue
+            self._link(left, right, corridor_only=True, known_inside=known)
 
     def _add(self, x, y):
         self.coords.append((float(x), float(y)))
@@ -6021,7 +6448,7 @@ class _DorsalCorridor:
         self._seen.append(set())
         return len(self.coords) - 1
 
-    def _link(self, left, right, corridor_only: bool):
+    def _link(self, left, right, corridor_only: bool, known_inside: bool = False):
         if left == right or right in self._seen[left]:
             return left != right and right in self.neighbors[left]
         # Doors are not chained to each other. That walk is the dorsal graze.
@@ -6034,7 +6461,7 @@ class _DorsalCorridor:
         bx, by = self.coords[right]
         if math.hypot(bx - ax, by - ay) < 1e-6:
             return False
-        if corridor_only and not _segment_in_geom(self.ready, ax, ay, bx, by):
+        if corridor_only and not known_inside and not _segment_in_geom(self.region, ax, ay, bx, by):
             return False
         if _path_hits_grid([(ax, ay), (bx, by)], self.grid):
             return False
@@ -6151,8 +6578,8 @@ class _DorsalCorridor:
             return [start, end]
         if (
             self.deep_ok
-            and self.ready is not None
-            and _segment_in_geom(self.ready, start[0], start[1], end[0], end[1])
+            and self.region is not None
+            and _segment_in_geom(self.region, start[0], start[1], end[0], end[1])
             and not _path_hits_grid([start, end], self.grid)
         ):
             return [start, end]
@@ -6282,6 +6709,236 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         dest = _assign_wall_loop(routed[-1], outers)
         new_tag = "island" if home is not None and dest is not None and home is not dest else tag
         updated.append((kind, routed, width, speed, new_tag))
+    return _rescue_wall_fallbacks(updated, outers, inners, grid, zone, zone_prep, corridors)
+
+
+def _split_on_printed_edges(start, end, grid, zone, zone_prep):
+    """Stop on a printed vertex of every wall the straight hop crosses.
+
+    The G-code rounds to 0.001 mm, so the geometric intersection is no longer
+    on the edge and the crossing stays in the interior of the rounded segment.
+    An edge vertex is already a printed point. A segment that ends on that
+    vertex only touches the wall at its endpoint, which is not a crossing.
+    The vertex nearer the intersection is tried first. A long edge can put
+    that vertex off the chord, so the other vertex is tried when the first
+    path still hits.
+    """
+    if grid is None or not getattr(grid, "edges", None):
+        return None
+    ax, ay = float(start[0]), float(start[1])
+    bx, by = float(end[0]), float(end[1])
+    rx, ry = bx - ax, by - ay
+    crossed = []
+    for edge in grid.edges:
+        ex0, ey0, ex1, ey1 = edge
+        if _segment_crosses_printed(ax, ay, bx, by, ex0, ey0, ex1, ey1):
+            crossed.append((ex0, ey0, ex1, ey1))
+    if not crossed or len(crossed) > 8:
+        return None
+
+    def nearer_bit(edge) -> int:
+        ex0, ey0, ex1, ey1 = edge
+        sx, sy = ex1 - ex0, ey1 - ey0
+        den = rx * sy - ry * sx
+        if abs(den) < 1e-12:
+            return 0
+        u = ((ex0 - ax) * ry - (ey0 - ay) * rx) / den
+        return 0 if u <= 0.5 else 1
+
+    preferred = [nearer_bit(edge) for edge in crossed]
+    start_p = _printed_point((ax, ay))
+    end_p = _printed_point((bx, by))
+
+    def build(bits):
+        doors = []
+        for edge, bit in zip(crossed, bits):
+            door = (edge[0], edge[1]) if bit == 0 else (edge[2], edge[3])
+            if _printed_point(door) == start_p or _printed_point(door) == end_p:
+                continue
+            doors.append(door)
+        doors.sort(key=lambda point: (point[0] - ax) * rx + (point[1] - ay) * ry)
+        cand = [(ax, ay)]
+        for door in doors:
+            if math.hypot(door[0] - cand[-1][0], door[1] - cand[-1][1]) > 1e-4:
+                cand.append(door)
+        if math.hypot(bx - cand[-1][0], by - cand[-1][1]) > 1e-4:
+            cand.append((bx, by))
+        return cand
+
+    def accept(cand):
+        return (
+            len(cand) >= 3
+            and not _path_hits_grid(cand, grid)
+            and _path_stays_in_zone(cand, zone, zone_prep)
+        )
+
+    seen = set()
+
+    def consider(bits):
+        key = tuple(bits)
+        if key in seen:
+            return None
+        seen.add(key)
+        cand = build(bits)
+        if accept(cand):
+            return cand
+        return None
+
+    found = consider(preferred)
+    if found is not None:
+        return found
+    for index in range(len(crossed)):
+        bits = preferred[:]
+        bits[index] ^= 1
+        found = consider(bits)
+        if found is not None:
+            return found
+    span = len(crossed)
+    for mask in range(1 << span):
+        bits = [(mask >> index) & 1 for index in range(span)]
+        found = consider(bits)
+        if found is not None:
+            return found
+    return None
+
+
+def _exit_through_wall(start, end, inners, grid, zone, zone_prep):
+    """Leave a closed stroke at the far wall, then hop.
+
+    A segment that only touches a wall at its own endpoint is not a crossing.
+    The exit is the boundary hit nearest the destination.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    line = LineString([start, end])
+    if line.length < 1e-6:
+        return None
+    for loop in inners or []:
+        if loop is None or loop.is_empty or loop.geom_type != "Polygon":
+            continue
+        if float(Point(start).distance(loop.boundary)) > 1.0:
+            continue
+        hit = line.intersection(loop.boundary)
+        if hit.is_empty:
+            continue
+        exits = []
+        geoms = list(hit.geoms) if hasattr(hit, "geoms") else [hit]
+        for geom in geoms:
+            if geom.geom_type == "Point":
+                exits.append((float(geom.x), float(geom.y)))
+            elif geom.geom_type == "LineString" and len(geom.coords):
+                exits.append((float(geom.coords[0][0]), float(geom.coords[0][1])))
+        if not exits:
+            continue
+        # Every boundary hit becomes a waypoint, in travel order. Each piece
+        # then meets the wall only at an endpoint, which is not a crossing.
+        ordered = sorted(exits, key=lambda point: line.project(Point(point)))
+        cand = [start, *ordered, end]
+        if _path_hits_grid(cand, grid) or not _path_stays_in_zone(cand, zone, zone_prep):
+            continue
+        return cand
+    return None
+
+
+def _route_inset_inner(start, end, inners, grid, zone, zone_prep):
+    """Walk 0.2 mm inside the inner wall when the straight hop crosses it.
+
+    The 2.5 mm dorsal corridor does not exist in a letter stroke. This inset
+    still clears the bead, so the hop is not a crossing.
+    """
+    from comb_travel import route_in_polygon
+
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    for loop in inners or []:
+        if loop is None or loop.is_empty or loop.geom_type != "Polygon":
+            continue
+        if float(Point(start).distance(loop)) > 1.0 and float(Point(end).distance(loop)) > 1.0:
+            continue
+        inset = loop.buffer(-0.2)
+        if inset.is_empty:
+            continue
+        if inset.geom_type == "MultiPolygon":
+            inset = max(inset.geoms, key=lambda geom: geom.area)
+        if inset.geom_type != "Polygon":
+            continue
+        cand = route_in_polygon(start, end, inset)
+        if not cand or len(cand) < 2:
+            continue
+        if _path_hits_grid(cand, grid) or not _path_stays_in_zone(cand, zone, zone_prep):
+            continue
+        return [(float(point[0]), float(point[1])) for point in cand]
+    return None
+
+
+def _rescue_wall_fallbacks(moves, outers, inners, grid, zone, zone_prep, corridors=None):
+    """Route a failed departure from the wipe when the inward point is trapped.
+
+    A thin letter has no 2.5 mm corridor. The 0.50 mm inward step then sits
+    in the stroke, and every route from there crosses the stroke. The wipe
+    is a wall vertex, which the door route can leave. The nozzle is still at
+    the inward step, so the rescued path starts at the wipe and the first
+    move steps back along that normal.
+    """
+    updated = []
+    last_wall = None
+    for kind, pts, width, speed, tag in moves:
+        if kind in ("outer", "inner"):
+            last_wall = pts
+            updated.append((kind, pts, width, speed, tag))
+            continue
+        if kind != "travel" or tag != "fallback" or last_wall is None or not pts or len(pts) < 2:
+            if kind != "travel":
+                last_wall = None
+            updated.append((kind, pts, width, speed, tag))
+            continue
+        if not _path_hits_grid(pts, grid):
+            updated.append((kind, pts, width, speed, tag))
+            last_wall = None
+            continue
+        inset_path = _split_on_printed_edges(pts[0], pts[-1], grid, zone, zone_prep)
+        if inset_path is None:
+            inset_path = _route_inset_inner(pts[0], pts[-1], inners, grid, zone, zone_prep)
+        if inset_path is None:
+            inset_path = _exit_through_wall(pts[0], pts[-1], inners, grid, zone, zone_prep)
+        if inset_path is not None:
+            updated.append((kind, inset_path, width, speed, "interior"))
+            last_wall = None
+            continue
+        wipe = _wall_wipe_point(last_wall)
+        end = (float(pts[-1][0]), float(pts[-1][1]))
+        routed = None
+        if wipe is not None:
+            candidates = []
+            # Leaving from the wipe itself is not an interior crossing. The
+            # straight hop is legal when it only touches that wall at the start.
+            candidates.append([(float(wipe[0]), float(wipe[1])), end])
+            home = _assign_wall_loop(wipe, outers)
+            dest_loop = _assign_wall_loop(end, outers)
+            if corridors is not None and home is not None and home is dest_loop:
+                candidates.append(corridors.for_loop(home).route(wipe, end))
+            candidates.append(_route_zero_cross(wipe, end, outers, inners, grid))
+            candidates.append(_route_notch_channel(wipe, end, outers, inners, grid, zone, zone_prep))
+            for cand in candidates:
+                if cand and not _path_hits_grid(cand, grid) and _path_stays_in_zone(cand, zone, zone_prep):
+                    routed = cand
+                    break
+        departure = None if wipe is None else _wall_departure(last_wall)
+        step_back_hits = (
+            departure is not None
+            and wipe is not None
+            and _path_hits_grid([departure, wipe], grid)
+        )
+        if routed and not _path_hits_grid(routed, grid) and _path_stays_in_zone(routed, zone, zone_prep):
+            if step_back_hits:
+                # The step back onto the wipe would cross. Stay on the wipe
+                # and leave from there, so the nozzle and the route agree.
+                _SKIP_INWARD.add(id(last_wall))
+            path = [(float(wipe[0]), float(wipe[1])), *list(routed)[1:]]
+            updated.append((kind, path, width, speed, "interior"))
+        else:
+            updated.append((kind, pts, width, speed, tag))
+        last_wall = None
     return updated
 
 
@@ -6351,6 +7008,9 @@ def build_gcode(
     motion_optimize=None,
     emit=None,
 ) -> tuple[str, dict]:
+    _WALL_INDEX.clear()
+    _SKIP_INWARD.clear()
+    _LOOP_POLY.clear()
     profile = None
     core_emit = None
     if material == "apex_light":
@@ -6485,7 +7145,15 @@ def build_gcode(
         end = _end_point(moves)
         cache = _plan_cache(plan)
         seam = _seam_point(plan, end, cache)
-        if seam is not None and end is not None and math.hypot(seam[0] - end[0], seam[1] - end[1]) > 0.05:
+        # The butt joint already closed on this wall's start, and the nozzle
+        # is on the inward step. A chord back to that start leaves the
+        # centerline. The next layer begins inside the loop.
+        if (
+            seam is not None
+            and end is not None
+            and math.hypot(seam[0] - end[0], seam[1] - end[1]) > 0.05
+            and _wipe_back_to_seam(moves, end, seam) is None
+        ):
             outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else plan["material"]
             path, kind = _connect(end, seam, cache, outer)
             moves.append(("travel", path, None, PROD_TRAVEL, kind))
@@ -6494,7 +7162,7 @@ def build_gcode(
             # Simplify moves the inner wall after the comb was built. Seat the
             # door on the printed vertex so the stub does not clip the chord.
             moves = _seat_travel_doors(moves)
-            moves = _retarget_departures(moves)
+            moves = _retarget_departures(moves, plan)
             for key in wall_stats:
                 if key.startswith("max_"):
                     wall_stats[key] = max(wall_stats[key], layer_stats[key])
@@ -6579,9 +7247,16 @@ def build_gcode(
         if profile is not None and index != first_printed_index:
             belt_mm_s = profile.belt_mm_s
         if out.retract_optimize:
-            out.comb_zones = build_comb_zones(_comb_source_polygons(plan), plan["wall_w"])
+            # The travel uses the inner comb when this layer has an inner
+            # wall, and the outer comb only when it does not. Building both
+            # insets the same bead twice.
             inners = _polygon_parts(plan.get("inners"))
-            out.inner_comb_zones = build_comb_zones(inners, plan["wall_w"]) if inners else None
+            if inners:
+                out.inner_comb_zones = build_comb_zones(inners, plan["wall_w"])
+                out.comb_zones = None
+            else:
+                out.comb_zones = build_comb_zones(_comb_source_polygons(plan), plan["wall_w"])
+                out.inner_comb_zones = None
         if out.selective_retract:
             out.layer_plan = plan
         if avoid_walls:

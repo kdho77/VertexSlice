@@ -382,7 +382,7 @@ class ApexLightIslandSlice(unittest.TestCase):
         self.assertEqual(on["wall"]["totals"]["inner_crossings"], 0)
         self.assertEqual(
             on["fp"],
-            "1a592ddfb7322efb67cb7ef30833b34d9833ab4a8c2b132c29c17915cb1cb9c8",
+            "1a10a7eab7b3abd2ca24b8518796c2270c791b381df220ed137ae79ad573be2c",
         )
         self.assertEqual(on["first"], "G1 X146.004 Y0.090 E0.34840 F600")
         self.assertEqual(on["r15"], 0)
@@ -391,7 +391,7 @@ class ApexLightIslandSlice(unittest.TestCase):
         self.assertTrue(on["report"]["ok"])
 
     def test_apexcore_routes_by_default(self):
-        # Coast, seam, and gyroid order are not behind the kill switch, so
+        # Butt joint, seam, and gyroid order are not behind the kill switch, so
         # the positive-E fingerprint matches. The travel text does not:
         # ApexCore now takes the same zero-cross router as ApexLight.
         self.assertEqual(self.rows["core-on"]["fp"], self.rows["core-off"]["fp"])

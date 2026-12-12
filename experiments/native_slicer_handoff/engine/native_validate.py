@@ -190,7 +190,7 @@ def _scan_gcode(text: str, *, hand: bool = True) -> dict:
             for word in code_raw.split():
                 if word.startswith("E"):
                     value = float(word[1:])
-                    # E=0 is a coast or wipe on a wall. A negative E on an XY
+                    # E=0 is the post-close dry wipe on a wall. A negative E on an XY
                     # move is still a retract that should have been its own line.
                     if value < 0 or value > 20:
                         bad_e += 1
