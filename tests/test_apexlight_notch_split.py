@@ -300,7 +300,10 @@ class SyntheticNotchFoot(unittest.TestCase):
                     f"first={cls.rows[name]['first']}",
                     flush=True,
                 )
-        _set_flags(False)
+        os.environ.pop("VERTEXSLICE_ZERO_CROSS", None)
+        os.environ.pop("VERTEXSLICE_APEXLIGHT_ZERO_CROSS", None)
+        os.environ.pop("VERTEXSLICE_SELECTIVE_RETRACT", None)
+        os.environ.pop("VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT", None)
 
     def test_flags_on_passes_and_crosses_nothing(self):
         on = self.rows["on"]
