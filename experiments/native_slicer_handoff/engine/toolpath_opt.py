@@ -206,15 +206,63 @@ def _point_segment_distance(point, start, end) -> float:
     return abs(dy * point[0] - dx * point[1] + bx * ay - by * ax) / span
 
 
-def max_deviation(original, simplified) -> float:
-    """Greatest distance from an original vertex to the simplified polyline."""
-    if len(simplified) < 2:
-        return 0.0
+def _max_deviation_scan(original, simplified) -> float:
     worst = 0.0
+    segments = list(zip(simplified, simplified[1:]))
     for point in original:
-        nearest = min(_point_segment_distance(point, a, b) for a, b in zip(simplified, simplified[1:]))
+        nearest = min(_point_segment_distance(point, start, end) for start, end in segments)
         if nearest > worst:
             worst = nearest
+    return worst
+
+
+def max_deviation(original, simplified) -> float:
+    """Greatest distance from an original vertex to the simplified polyline.
+
+    Douglas-Peucker keeps an ordered subsequence of the original vertices, so
+    each original vertex is measured against the one chord that spans it.
+    A point that is not on that subsequence falls back to the full scan.
+    The number is the same either way.
+    """
+    if len(simplified) < 2:
+        return 0.0
+    first = {}
+    closing = (
+        len(original) >= 2
+        and original[0][0] == original[-1][0]
+        and original[0][1] == original[-1][1]
+    )
+    for index, point in enumerate(original):
+        key = (point[0], point[1])
+        if key in first:
+            if not (closing and index == len(original) - 1 and first[key] == 0):
+                return _max_deviation_scan(original, simplified)
+        else:
+            first[key] = index
+    positions = []
+    for point in simplified:
+        key = (point[0], point[1])
+        found = first.get(key)
+        if found is None:
+            return _max_deviation_scan(original, simplified)
+        positions.append(found)
+    for prev, nxt in zip(positions, positions[1:]):
+        if nxt > prev or nxt == 0:
+            continue
+        return _max_deviation_scan(original, simplified)
+    worst = 0.0
+    count = len(original)
+    for (start, end), (left, right) in zip(zip(simplified, simplified[1:]), zip(positions, positions[1:])):
+        if right > left:
+            span = range(left + 1, right)
+        else:
+            # The chord wraps the closed ring. The duplicated close is an endpoint.
+            stop = count - 1 if closing else count
+            span = list(range(left + 1, stop)) + list(range(0, right))
+        for index in span:
+            dist = _point_segment_distance(original[index], start, end)
+            if dist > worst:
+                worst = dist
     return worst
 
 
