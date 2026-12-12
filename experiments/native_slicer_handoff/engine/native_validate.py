@@ -399,6 +399,7 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, sc
     outside_mm = 0.0
     lead_ins = 0
     lead_outside = 0
+    first_layer = None
     if len(layers) != len(zones):
         return {
             "outside": len(zones) + 1,
@@ -445,6 +446,8 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, sc
             # raw outline through the foot's notches.
             notch = (not extruding) and _raw_same_island_notch(seg, raw_zone)
             if not hop or notch:
+                if first_layer is None:
+                    first_layer = layer_i
                 outside += 1
                 outside_mm += float(leaked[index]) if not hop else float(seg.difference(raw_zone).length)
                 if was_z and extruding:
@@ -458,6 +461,8 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, sc
             seg = LineString([(moves[index][0], moves[index][1]), (moves[index][2], moves[index][3])])
             if not _raw_same_island_notch(seg, raw_zone):
                 continue
+            if first_layer is None:
+                first_layer = layer_i
             outside += 1
             outside_mm += float(seg.difference(raw_zone).length)
         if paths is not None and not paths.is_empty:
@@ -472,11 +477,15 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, sc
                     )
                     gap = float(Point(mid).distance(paths))
                     if gap > 0.35:
+                        if first_layer is None:
+                            first_layer = layer_i
                         lead_ins += 1
         else:
             for move, length in zip(moves, lengths):
                 extruding, was_z = move[4], move[5]
                 if was_z and extruding and length > 0.2:
+                    if first_layer is None:
+                        first_layer = layer_i
                     lead_ins += 1
     return {
         "outside": outside,
@@ -486,6 +495,7 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, sc
         "detail": (
             f"segments_outside={outside} mm={outside_mm:.2f} "
             f"extruding_lead_ins={lead_ins} lead_ins_outside={lead_outside}"
+            + ("" if first_layer is None else f" layer={first_layer}")
         ),
     }
 

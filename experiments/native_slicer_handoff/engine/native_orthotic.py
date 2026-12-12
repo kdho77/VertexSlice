@@ -136,7 +136,8 @@ class NativeValidationError(RuntimeError):
         details = [
             str(item["detail"])
             for item in failed
-            if item.get("check") in ("slice_reaches_end", "travel_wall_crossing") and item.get("detail")
+            if item.get("check") in ("slice_reaches_end", "travel_wall_crossing", "travel_inside")
+            and item.get("detail")
         ]
         if details:
             message += ": " + "; ".join(details)
@@ -4950,6 +4951,103 @@ def _route_belt_gap_before_advance(start, end, moves, plan):
     return None
 
 
+def _point_near_zone(point, zone, pad=0.6) -> bool:
+    """True when ``point`` lies inside the outline or within ``pad`` of it."""
+    if zone is None or zone.is_empty or point is None:
+        return False
+    return float(Point(float(point[0]), float(point[1])).distance(zone)) <= pad
+
+
+def _entry_leaves_outline(path, plan) -> bool:
+    """A layer entry the travel check would reject on this layer's outline.
+
+    Same predicate as ``motion_defects``: inside the 0.6 mm rim, or a real
+    island hop that is not a same-island notch. Belt-to-belt gaps are one
+    case. A seam that has lifted off Y 0.090 is the other.
+    """
+    if not path or len(path) < 2:
+        return False
+    zone, zone_prep = _layer_zone_prep(plan)
+    if zone is None:
+        return False
+    return not _path_stays_in_zone(path, zone, zone_prep)
+
+
+def _previous_wall_grid(moves):
+    edges = []
+    for kind in ("outer", "inner"):
+        kind_edges, _vertices = _printed_wall_edges(moves, kind)
+        edges.extend(kind_edges)
+    return _PrintedEdgeGrid(edges) if edges else None
+
+
+def _park_offbelt_entry(start, end, prev_moves, prev_plan):
+    """Walk a lifted-seam entry while the nozzle is still inside the previous layer.
+
+    ``_route_belt_gap_before_advance`` only accepts ends on Y 0.090. After a
+    heel cup or an arch overhang the next seam is above that line, and the
+    old belt face is more than 0.6 mm outside the new outline. The previous
+    outline still holds both ends. Emitting the chord after the advance is
+    an unrouted leak. The straight move is kept when it already stays in
+    this outline and off the beads. Otherwise the same routers the belt gap
+    uses walk it here.
+    """
+    zone, zone_prep = _layer_zone_prep(prev_plan)
+    if zone is None:
+        return None
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-3:
+        return None
+    # The new seam has to sit in this outline. A part that grew past it
+    # cannot be finished before the advance.
+    if not _point_near_zone(end, zone):
+        return None
+    grid = _previous_wall_grid(prev_moves)
+
+    def usable(path):
+        return (
+            path is not None
+            and len(path) >= 2
+            and not _path_hits_grid(path, grid)
+            and _path_stays_in_zone(path, zone, zone_prep)
+        )
+
+    if usable([start, end]):
+        return [start, end]
+    cache = _plan_cache(prev_plan)
+    material = prev_plan.get("material")
+    outer = max(prev_plan["outers"], key=lambda geom: geom.area) if prev_plan.get("outers") else material
+    if outer is not None and getattr(outer, "geom_type", "") != "Polygon":
+        rings = _rings(outer)
+        outer = max(rings, key=lambda geom: geom.area) if rings else material
+    path, kind = _connect(start, end, cache, outer)
+    if kind != "unrouted" and usable(path):
+        parked = [(float(point[0]), float(point[1])) for point in path]
+        parked[0] = start
+        parked[-1] = end
+        if usable(parked):
+            return parked
+    outers = _wall_loops(prev_moves, "outer")
+    inners = _wall_loops(prev_moves, "inner")
+    home = _assign_wall_loop(start, outers)
+    dest = _assign_wall_loop(end, outers)
+    routed = None
+    if home is not None and home is dest:
+        routed = _CorridorCache(outers, inners, grid).for_loop(home).route(start, end)
+    if not usable(routed):
+        routed = _route_zero_cross(start, end, outers, inners, grid)
+    if not usable(routed):
+        routed = _route_belt_lift(start, end, zone, zone_prep, grid)
+    if usable(routed):
+        routed = [(float(point[0]), float(point[1])) for point in routed]
+        routed[0] = start
+        routed[-1] = end
+        if usable(routed):
+            return routed
+    return None
+
+
 def _layer_entry(prev, moves, plan):
     """Non-extruding travel from the previous nozzle point to this layer's seam."""
     if prev is None:
@@ -7108,17 +7206,22 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         hits = _path_hits_grid(path, grid)
         graze = same_island and not hits and corridors.for_loop(home).grazes(path)
         if not hits and not graze:
-            updated.append((kind, _pin_travel_ends(_drop_collinear_travel(path, grid), grid), width, speed, tag))
-            continue
+            kept_path = _pin_travel_ends(_drop_collinear_travel(path, grid), grid)
+            # A chord can miss every bead and still leave the outline. The
+            # travel check rejects that. A dorsal graze is not that case:
+            # the chord is inside, and only the inset route may replace it.
+            leaves = zone is not None and not _path_stays_in_zone(kept_path, zone, zone_prep)
+            if not leaves:
+                updated.append((kind, kept_path, width, speed, tag))
+                continue
         routed = corridors.for_loop(home).route(path[0], path[-1]) if same_island else None
-        if not hits:
+        if not hits and graze and not usable(routed):
             # The chord already misses every bead. A shallow boundary walk
             # would put it back on the dorsal wall, so only the inset route
             # is allowed to replace it.
-            if not usable(routed):
-                updated.append((kind, _pin_travel_ends(_drop_collinear_travel(path, grid), grid), width, speed, tag))
-                continue
-        elif not usable(routed):
+            updated.append((kind, _pin_travel_ends(_drop_collinear_travel(path, grid), grid), width, speed, tag))
+            continue
+        if not usable(routed):
             routed = _route_zero_cross(path[0], path[-1], outers, inners, grid)
         if not usable(routed):
             routed = _route_belt_lift(path[0], path[-1], zone, zone_prep, grid)
@@ -7147,6 +7250,9 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         home = _assign_wall_loop(routed[0], outers)
         dest = _assign_wall_loop(routed[-1], outers)
         new_tag = "island" if home is not None and dest is not None and home is not dest else tag
+        # A replacement that stays in the outline is no longer an unrouted leak.
+        if new_tag == "unrouted":
+            new_tag = "interior"
         updated.append((kind, routed, width, speed, new_tag))
     return _rescue_wall_fallbacks(updated, outers, inners, grid, zone, zone_prep, corridors)
 
@@ -7562,18 +7668,21 @@ def build_gcode(
             first_printed = True
             first_printed_index = len(moves_by_layer)
         entry = _layer_entry(prev, moves, plan)
-        # A belt-line entry that would cross a gap of this outline is emitted
-        # on the previous layer, whose outline still contains both ends.
-        # After the advance the same chord is an unrouted leak.
-        if (
-            entry is not None
-            and moves_by_layer
-            and prev_plan is not None
-            and _belt_entry_leaves_layer(entry[1], plan)
-        ):
-            parked = _route_belt_gap_before_advance(
-                entry[1][0], entry[1][-1], moves_by_layer[-1], prev_plan
-            )
+        # An entry that would leave this outline is walked on the previous
+        # layer, whose outline still contains the nozzle. After the advance
+        # the same chord is an unrouted leak. Belt-line gaps are the Y 0.090
+        # case. A heel cup or arch overhang lifts the next seam off that
+        # line, and the old belt face is then outside the new 0.6 mm rim.
+        if entry is not None and moves_by_layer and prev_plan is not None:
+            parked = None
+            if _belt_entry_leaves_layer(entry[1], plan):
+                parked = _route_belt_gap_before_advance(
+                    entry[1][0], entry[1][-1], moves_by_layer[-1], prev_plan
+                )
+            if parked is None and _entry_leaves_outline(entry[1], plan):
+                parked = _park_offbelt_entry(
+                    entry[1][0], entry[1][-1], moves_by_layer[-1], prev_plan
+                )
             if parked is not None:
                 moves_by_layer[-1].append(("travel", parked, None, PROD_TRAVEL, "interior"))
                 entry = None
