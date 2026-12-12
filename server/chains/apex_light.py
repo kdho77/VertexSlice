@@ -72,7 +72,9 @@ def golden_env(
 
 
 # Native path only. Unset, empty, or anything other than 1 stays on the Orca chain.
-APEXLIGHT_NATIVE_LIMIT_S = 120.0
+# 240 s: large feet (about 235k triangles, 359 mm) took ~128 s on the production host and were
+# rejected at 120 s. The caller's timeout (260 s) still caps the effective limit below.
+APEXLIGHT_NATIVE_LIMIT_S = 240.0
 # X-Chain on the native path. The Orca path keeps CHAIN_APEX_LIGHT.
 APEXLIGHT_NATIVE_CHAIN = "native ApexLight"
 
