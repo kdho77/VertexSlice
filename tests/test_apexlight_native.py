@@ -287,6 +287,10 @@ def _toe_first(gcode: str) -> tuple[bool, float | None, float | None]:
 
 
 def _wall_lines(gcode: str) -> list[str]:
+    return [line for _feature, line in _tagged_wall_lines(gcode)]
+
+
+def _tagged_wall_lines(gcode: str) -> list[tuple[str, str]]:
     feature = ""
     kept = []
     for raw in gcode.splitlines():
@@ -296,8 +300,32 @@ def _wall_lines(gcode: str) -> list[str]:
         if feature in ("Outer wall", "Inner wall", "Internal solid infill"):
             head = raw.split(";", 1)[0].strip()
             if head.startswith("G1") and " E" in head and (" X" in head or " Y" in head):
-                kept.append(head)
+                kept.append((feature, head))
     return kept
+
+
+def _without_e(line: str) -> str:
+    return " ".join(part for part in line.split() if not part.startswith("E"))
+
+
+def _assert_wall_flow(test, text: str, percent: int, soft_tagged: list[tuple[str, str]], label: str) -> None:
+    """X/Y/F and solid infill stay on the Extra Soft path. Outer and inner E scale."""
+    import native_orthotic
+
+    tagged = _tagged_wall_lines(text)
+    test.assertEqual([_without_e(line) for _feature, line in tagged], [_without_e(line) for _feature, line in soft_tagged], label)
+    for (feature, line), (soft_feature, soft_line) in zip(tagged, soft_tagged):
+        test.assertEqual(feature, soft_feature, label)
+        if feature == "Internal solid infill":
+            test.assertEqual(line, soft_line, label)
+            continue
+        old_e = next(float(part[1:]) for part in soft_line.split() if part.startswith("E"))
+        new_e = next(float(part[1:]) for part in line.split() if part.startswith("E"))
+        if old_e <= 0:
+            test.assertEqual(new_e, old_e, label)
+            continue
+        scale = native_orthotic.apexlight_wall_flow(percent, inner=feature == "Inner wall")
+        test.assertAlmostEqual(new_e, round(old_e * scale + 1e-12, 5), delta=0.00002, msg=label)
 
 
 def _sparse_segments(gcode: str) -> list[tuple[float, float]]:
@@ -481,7 +509,9 @@ class SampleSliceTest(unittest.TestCase):
                     padded[percent] = (pout.read_text(encoding="utf-8"), pstats)
                 medium_interior = _interior_rate(plain[26][0], 26)
                 wall_ref = _wall_lines(plain[26][0])
+                soft_walls = _tagged_wall_lines(plain[14][0])
                 self.assertGreater(len(wall_ref), 100)
+                self.assertGreater(len(soft_walls), 100)
                 centerlines = _sparse_centerlines(plain[26][0])
                 self.assertGreater(len(centerlines), 100)
                 # Z 1.952 is the toe tip. Its section stays above the belt, so it
@@ -591,7 +621,7 @@ class SampleSliceTest(unittest.TestCase):
                     self.assertEqual(text.count("G1 E0.50 F1800"), 0, label)
                     toe, low, high = _toe_first(text)
                     self.assertTrue(toe, f"{label} toe-first low={low} high={high}")
-                    self.assertEqual(_wall_lines(text), wall_ref, label)
+                    _assert_wall_flow(self, text, percent, soft_walls, label)
                     self.assertEqual(_sparse_centerlines(text), centerlines, label)
                     interior = _interior_rate(text, percent)
                     mm3 = interior * FILAMENT_AREA
@@ -604,7 +634,7 @@ class SampleSliceTest(unittest.TestCase):
                     expect = {14: 0.482, 20: 0.619, 26: 0.769, 32: 1.0, 38: 1.231}[percent] / 0.769
                     self.assertAlmostEqual(ratio, expect, delta=0.02, msg=f"{label} ratio {ratio} vs {expect}")
                     pad_text, pad_stats = padded[percent]
-                    self.assertEqual(_wall_lines(pad_text), wall_ref, f"{label} pad walls")
+                    self.assertEqual(_wall_lines(pad_text), _wall_lines(text), f"{label} pad walls")
                     self.assertLess(pad_stats["elapsed_s"], 120.0, label)
                     self.assertEqual(pad_stats.get("native_leaders"), stats.get("native_leaders"))
                     digest = _sha(text)

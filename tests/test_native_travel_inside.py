@@ -42,21 +42,29 @@ EXTRUSION_SHA = {
     ("left", "apex_comfort"): "54efd21036eb6acbc63c7ba7d1051ed79181647ebbc2517a3188d54330601fa4",
     ("left", "apex_forge"): "54efd21036eb6acbc63c7ba7d1051ed79181647ebbc2517a3188d54330601fa4",
     ("left", "apex_bounce"): "94a04db9958617b4be54b0e321d4e45dd32f065c4c8fbf6556d5805cfe05b3cd",
-    ("left", "apex_light"): "1a10a7eab7b3abd2ca24b8518796c2270c791b381df220ed137ae79ad573be2c",
+    ("left", "apex_light"): "efe7222ebbac15a4767027aa8feaaf89c62d5aa42ecf6b52695e448899f8644e",
     ("right", "apex_core"): "15c4fee6d2d3d748ad8ffab3011e22859933b95e95a834d65b5c4446282d2443",
     ("right", "apex_comfort"): "15c4fee6d2d3d748ad8ffab3011e22859933b95e95a834d65b5c4446282d2443",
     ("right", "apex_forge"): "15c4fee6d2d3d748ad8ffab3011e22859933b95e95a834d65b5c4446282d2443",
     ("right", "apex_bounce"): "0f0cb78c4d0fcd19794cb5061ad551e3a7504e56cf45389452091f25352a183d",
-    ("right", "apex_light"): "8dd7443131049cc340d18ce31dea8cb3a726c71d1634df72f452bb9d64c3ad81",
+    ("right", "apex_light"): "110d9e3e33bd97818dc150822742deead5ac98ea011d0260e9fd1853ff202031",
+}
+# Positive-E G1 with the E word removed. Captured on a579827 before the
+# ApexLight Medium wall scale. X/Y/Z/F of every extrusion stay that path;
+# only Outer wall and Inner wall E words move, by the Medium factors
+# 1.2732 and 1.2200. Core-family hashes above are the full lines, E included.
+LIGHT_EXTRUSION_GEOM_SHA = {
+    "left": "66df7f206f10aa48f05f2d99fd6fab56b1066fc59a4f02b5e78397f91a953963",
+    "right": "3b99c91f0216ff5eadb0e315b62bfcf493fcd18beb13639134c074da83a63c35",
 }
 FIRST_EXTRUSION = {
     "left": {
         "core": "G1 X149.535 Y1.528 E0.05660 F600",
-        "light": "G1 X146.004 Y0.090 E0.34840 F600",
+        "light": "G1 X146.004 Y0.090 E0.44359 F600",
     },
     "right": {
         "core": "G1 X129.808 Y1.529 E0.05660 F600",
-        "light": "G1 X128.454 Y0.090 E0.33941 F600",
+        "light": "G1 X128.454 Y0.090 E0.43213 F600",
     },
 }
 # In-layer 1.5 mm retracts before open-air retracts applied to every
@@ -111,6 +119,27 @@ def _extrusion_sha(text: str) -> str:
         except ValueError:
             continue
     return hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+
+
+def _extrusion_geom_sha(text: str) -> str:
+    """Positive-E G1 with E removed, so a wall-flow change cannot move the hash."""
+    digest = hashlib.sha256()
+    for raw in text.splitlines():
+        body = raw.split(";", 1)[0].strip()
+        if not body.startswith("G1"):
+            continue
+        parts = body.split()
+        e_word = next((part for part in parts if part.startswith("E")), None)
+        if e_word is None or not any(part[:1] in "XY" for part in parts):
+            continue
+        try:
+            if float(e_word[1:]) <= 0:
+                continue
+        except ValueError:
+            continue
+        digest.update(" ".join(part for part in parts if not part.startswith("E")).encode())
+        digest.update(b"\n")
+    return digest.hexdigest()
 
 
 def _first_extrusion(text: str) -> str:
@@ -256,6 +285,8 @@ class TravelInsideTest(unittest.TestCase):
             self.assertEqual(_extrusion_sha(row["text"]), EXTRUSION_SHA[(foot, material)], label)
             family = "light" if material == "apex_light" else "core"
             self.assertEqual(_first_extrusion(row["text"]), FIRST_EXTRUSION[foot][family], label)
+            if material == "apex_light":
+                self.assertEqual(_extrusion_geom_sha(row["text"]), LIGHT_EXTRUSION_GEOM_SHA[foot], label)
             # Production refuses a native slice that takes longer than 25 s.
             self.assertLess(row["elapsed"], 25.0, label)
             self.assertTrue(opt.get("selective_retract"), label)

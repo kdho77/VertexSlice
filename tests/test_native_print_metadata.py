@@ -21,9 +21,10 @@ sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"
 sys.path.insert(0, str(REPO / "scripts" / "g2b_heelmod"))
 sys.path.insert(0, str(REPO / "tests"))
 
-# Positive and zero E, travels, wipes, and retracts. Captured before this
-# change on 90f5257de3360c6dd19218a8d0ecda900f321042.
-ARCH_G1_SHA = "0ca6bfaf75aef74f94cb48d40bf308f09f7221303f3f84be380eda8ec871cc50"
+# G0/G1 lines with the E word removed. Captured on a579827ea6, before the
+# ApexLight wall-flow change. Medium (26%) wall E is intentionally not in
+# this hash: that E moves by the wall factor, and X Y Z F stay put.
+ARCH_G1_GEOM_SHA = "99957237f756c3194edd266067471690bb4020cb80016df0c30e7c3eb0f9176d"
 
 # Moonraker metadata.py (Arksine/moonraker master). PrusaSlicer.identify
 # matches this before the OrcaSlicer alias, and it is registered ahead of Cura.
@@ -52,12 +53,51 @@ def _limits() -> str:
     )
 
 
-def _g1_sha(text: str) -> str:
+def _median_e_per_mm(text: str, feature: str) -> float:
+    """Median E/mm of extruding moves longer than 1 mm under one ;TYPE:."""
+    ratios = []
+    current = None
+    x = y = None
+    for raw in text.splitlines():
+        if raw.startswith(";TYPE:"):
+            current = raw.split(":", 1)[1].strip()
+            continue
+        if not raw.startswith("G1 "):
+            continue
+        words = {}
+        for part in raw.split(";", 1)[0].split():
+            if part[:1] in "XYE":
+                try:
+                    words[part[:1]] = float(part[1:])
+                except ValueError:
+                    pass
+        nx = words.get("X", x)
+        ny = words.get("Y", y)
+        if x is not None and nx is not None and ny is not None and current == feature:
+            dist = ((nx - x) ** 2 + (ny - y) ** 2) ** 0.5
+            extrude = words.get("E")
+            if extrude is not None and extrude > 0 and dist >= 1.0:
+                ratios.append(extrude / dist)
+        if nx is not None:
+            x = nx
+        if ny is not None:
+            y = ny
+    ratios.sort()
+    if not ratios:
+        raise AssertionError(f"no {feature} extrusion")
+    return ratios[len(ratios) // 2]
+
+
+def _g1_geom_sha(text: str) -> str:
+    """Motion identity. E is omitted so a wall-flow change does not move the hash."""
     digest = hashlib.sha256()
     for line in text.splitlines():
-        if line.startswith("G0") or line.startswith("G1"):
-            digest.update(line.encode())
-            digest.update(b"\n")
+        if not (line.startswith("G0") or line.startswith("G1")):
+            continue
+        head = line.split(";", 1)[0]
+        parts = [part for part in head.split() if not part.startswith("E")]
+        digest.update(" ".join(parts).encode())
+        digest.update(b"\n")
     return digest.hexdigest()
 
 
@@ -218,10 +258,18 @@ class ArchMetadata(unittest.TestCase):
             flush=True,
         )
 
-    def test_g1_moves_and_e_match_90f5257(self):
-        self.assertEqual(_g1_sha(self.text), ARCH_G1_SHA)
+    def test_g1_geometry_matches_a579827_and_medium_wall_e_scales(self):
+        import native_orthotic
+
+        self.assertEqual(_g1_geom_sha(self.text), ARCH_G1_GEOM_SHA)
         motion = [line for line in self.lines if line.startswith("G0") or line.startswith("G1")]
         self.assertGreater(len(motion), 1000)
         for line in motion:
             self.assertFalse(line.startswith("SET_PRINT_STATS_INFO"))
             self.assertNotIn("TIME:", line)
+        # 26% is Medium: outer 1.2732 and inner 1.2200 on the 0.12410 bead.
+        outer = _median_e_per_mm(self.text, "Outer wall")
+        inner = _median_e_per_mm(self.text, "Inner wall")
+        base = 0.12410
+        self.assertAlmostEqual(outer, base * native_orthotic.apexlight_wall_flow(26, inner=False), delta=0.00008)
+        self.assertAlmostEqual(inner, base * native_orthotic.apexlight_wall_flow(26, inner=True), delta=0.00008)

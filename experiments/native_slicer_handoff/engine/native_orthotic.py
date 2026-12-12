@@ -271,6 +271,40 @@ def apexlight_sparse_scale(percent: int, filament_flow: float = 0.72) -> float:
     return apexlight_sparse_mm3_per_mm(percent) / (bead_area(SPARSE_WALL_W) * float(filament_flow))
 
 
+# ApexLight walls only. 1.0 is the historical 0.72 flow, 0.12410 E/mm on a
+# 1.00 mm bead. Soft (20) and anything softer, including Extra Soft (14), stay
+# there. Hard (32) and anything harder, including Extra Hard (38), are the
+# Cura ApexLight wall amounts (outer 0.19190 E/mm, inner 0.17870 E/mm).
+# Medium (26) is the midpoint. Between the knots the factor is linear.
+# Sparse infill does not read this table.
+_APEXLIGHT_WALL_SOFT = 20.0
+_APEXLIGHT_WALL_MEDIUM = 26.0
+_APEXLIGHT_WALL_HARD = 32.0
+_APEXLIGHT_WALL_OUTER = (1.0, 1.2732, 1.5463)
+_APEXLIGHT_WALL_INNER = (1.0, 1.2200, 1.4400)
+
+
+def apexlight_wall_flow(percent: float, *, inner: bool) -> float:
+    """Wall E multiplier for one ApexLight hardness. Sparse infill is not scaled.
+
+    At or below Soft the factor is 1. At or above Hard it is the Cura wall
+    amount. From Soft to Medium, and from Medium to Hard, it moves in a
+    straight line. 16 and 22 are not native presets; 16 is at or below Soft,
+    and 22 sits on the Soft-to-Medium line.
+    """
+    soft, medium, hard = _APEXLIGHT_WALL_INNER if inner else _APEXLIGHT_WALL_OUTER
+    value = float(percent)
+    if value <= _APEXLIGHT_WALL_SOFT:
+        return soft
+    if value >= _APEXLIGHT_WALL_HARD:
+        return hard
+    if value <= _APEXLIGHT_WALL_MEDIUM:
+        span = (_APEXLIGHT_WALL_MEDIUM - _APEXLIGHT_WALL_SOFT)
+        return soft + (value - _APEXLIGHT_WALL_SOFT) / span * (medium - soft)
+    span = (_APEXLIGHT_WALL_HARD - _APEXLIGHT_WALL_MEDIUM)
+    return medium + (value - _APEXLIGHT_WALL_MEDIUM) / span * (hard - medium)
+
+
 class _LightProfile:
     """ApexLight feeds and flow. Absent on the ApexCore path, which keeps its constants."""
 
@@ -3666,6 +3700,8 @@ class _Out:
         self.comb_max_factor = 3.0
         self.retract_log = None
         self.motion_dropped = 0
+        # ApexLight wall E scales. Empty on ApexCore, so those lines stay put.
+        self.wall_flow = {}
         # 1.0 keeps every F word on the ApexCore path. Bounce sets 0.8.
         self.feed_scale = 1.0
         # First printed layer extrusions stay F600. Travels on that layer do not.
@@ -3923,7 +3959,12 @@ class _Out:
             mult = 1.0
             if flow is not None and index > 0:
                 mult = float(flow[index - 1])
+            # Speed is chosen from the unscaled wall bead. The hardness factor
+            # changes filament length only, after the feed is already fixed.
             segment_speed, base_speed = nominal_speed(y0, y, mult)
+            wall_scale = self.wall_flow.get(feature)
+            if wall_scale is not None:
+                mult *= wall_scale
             fracs = [0.0, 1.0]
             if slow_bounds and feed(base_speed) > SEAM_SLOW_F:
                 cuts = [0.0]
@@ -7578,6 +7619,10 @@ def build_gcode(
         out.retract_mm = profile.retract_mm
         out.filament_flow = profile.filament_flow
         out.cap_sparse = profile.cap_sparse
+        out.wall_flow = {
+            "Outer wall": apexlight_wall_flow(density_percent, inner=False),
+            "Inner wall": apexlight_wall_flow(density_percent, inner=True),
+        }
     elif core_emit is not None:
         out.feed_scale = core_emit["feed_scale"]
     out.retract_optimize = retract_on

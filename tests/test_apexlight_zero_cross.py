@@ -382,9 +382,9 @@ class ApexLightIslandSlice(unittest.TestCase):
         self.assertEqual(on["wall"]["totals"]["inner_crossings"], 0)
         self.assertEqual(
             on["fp"],
-            "1a10a7eab7b3abd2ca24b8518796c2270c791b381df220ed137ae79ad573be2c",
+            "efe7222ebbac15a4767027aa8feaaf89c62d5aa42ecf6b52695e448899f8644e",
         )
-        self.assertEqual(on["first"], "G1 X146.004 Y0.090 E0.34840 F600")
+        self.assertEqual(on["first"], "G1 X146.004 Y0.090 E0.44359 F600")
         self.assertEqual(on["r15"], 0)
         self.assertEqual(on["r05"], 0)
         self.assertEqual(on["stats"]["zhop"], 0)
