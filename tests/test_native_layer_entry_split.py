@@ -187,7 +187,7 @@ def _foot(y0, y1, arch, shift):
     return [(x + shift, y) for x, y in ring]
 
 
-def _steep_loft_tris():
+def _steep_loft_tris(mirror=False):
     """Foot sole, then a run of sections translated past each other.
 
     Consecutive steep sections do not overlap. Their 0.6 mm rims still meet,
@@ -199,10 +199,12 @@ def _steep_loft_tris():
     rows = []
     shift = 0.0
     for index in range(4, 162):
+        # The first belt layer stays under the R7 2 mm ceiling. The steep
+        # tail, where consecutive sections stop overlapping, is unchanged.
         if index < 36:
-            y1 = 3.2
+            y1 = 1.2
         elif index < 140:
-            y1 = 3.2 + 8.0 * (index - 36) / 104.0
+            y1 = 1.2 + 10.0 * (index - 36) / 104.0
         else:
             y1 = 11.2 + 6.0 * min(index - 140, 12) / 12.0
         y0 = 0.0
@@ -231,14 +233,76 @@ def _steep_loft_tris():
             a = _part_point(*ring[index], plane)
             b = _part_point(*ring[(index + 1) % len(ring)], plane)
             tris.append((center, b, a) if flip else (center, a, b))
-    return np.asarray(tris, dtype=np.float64)
+    out = np.asarray(tris, dtype=np.float64)
+    if mirror:
+        # Same belt span as the heel-lift fixture. Winding flips with the mirror.
+        out = out.copy()
+        out[:, :, 0] = 296.0 - out[:, :, 0]
+        out = out[:, [0, 2, 1], :]
+    return out
+
+
+def _positive_extrusion_lines(text):
+    """XY moves with a positive relative E. Travels and retracts are excluded."""
+    kept = []
+    for line in text.splitlines():
+        if not line.startswith("G1 ") or "X" not in line or "E" not in line:
+            continue
+        for word in line.split():
+            if word.startswith("E") and float(word[1:]) > 1e-9:
+                kept.append(line)
+                break
+    return kept
+
+
+def _belt_advance_report(text):
+    """Z-only belt advances. A line that also moves X or Y is the v7 crash."""
+    advances = []
+    monotonic_break = 0
+    previous = None
+    xy_on_advance = 0
+    e_on_advance = 0
+    for line in text.splitlines():
+        if not line.startswith("G1 "):
+            continue
+        words = {part[0]: part[1:] for part in line.split()[1:] if part and part[0] in "XYZEF"}
+        if "Z" not in words:
+            continue
+        if "X" in words or "Y" in words:
+            xy_on_advance += 1
+        if "E" in words:
+            e_on_advance += 1
+        z_value = float(words["Z"])
+        if previous is not None and z_value + 1e-6 < previous:
+            monotonic_break += 1
+        previous = z_value
+        advances.append(z_value)
+    return {
+        "count": len(advances),
+        "xy_on_advance": xy_on_advance,
+        "e_on_advance": e_on_advance,
+        "monotonic_break": monotonic_break,
+    }
+
+
+def _r7_r11(text):
+    """Run the frozen R7 and R11 checks. The gate module is not modified."""
+    import belt_gcode_gate as gate
+
+    validator = gate.GcodeValidator("<synthetic>", text=text)
+    validator.parse()
+    validator.check_first_layer_y()
+    validator.check_zmach()
+    found = {rule: (status, message) for status, rule, message in validator.results}
+    return found
 
 
 class SteepLoftEntryTest(unittest.TestCase):
     def test_nonoverlapping_loft_travel_inside_passes(self):
+        import hashlib
         from shapely.ops import unary_union
 
-        from check_travel_wall_crossings import PRODUCTION_FLAGS, apply_production_flags
+        from check_travel_wall_crossings import PRODUCTION_FLAGS, analyze, apply_production_flags
         import native_orthotic
 
         saved = {key: os.environ.get(key) for key in PRODUCTION_FLAGS}
@@ -257,19 +321,258 @@ class SteepLoftEntryTest(unittest.TestCase):
             self.assertGreater(separated, 0)
             self.assertGreater(farthest, 0.2)
 
-            text, report = native_orthotic.build_gcode(tris, density_percent=20, material="apex_core")
-            travel = next(item for item in report["checks"] if item["check"] == "travel_inside")
-            self.assertTrue(travel["ok"], travel["detail"])
-            self.assertIn("segments_outside=0", travel["detail"])
-            self.assertIn("unrouted=0", travel["detail"])
-            self.assertEqual(report["outside_segments"], 0)
-            self.assertIn(";LAYER_CHANGE", text)
+            cases = (
+                ("apex_core", False, "LEFT"),
+                ("apex_core", True, "RIGHT"),
+                ("apex_light", False, "LEFT"),
+                ("apex_light", True, "RIGHT"),
+            )
+            extrusion_with_split = None
+            for material, mirror, foot in cases:
+                mesh = tris if not mirror else _steep_loft_tris(mirror=True)
+                text, report = native_orthotic.build_gcode(
+                    mesh, density_percent=20, material=material
+                )
+                travel = next(item for item in report["checks"] if item["check"] == "travel_inside")
+                self.assertTrue(travel["ok"], f"{material} {foot} {travel['detail']}")
+                self.assertIn("segments_outside=0", travel["detail"])
+                self.assertIn("unrouted=0", travel["detail"])
+                self.assertEqual(report["outside_segments"], 0, material)
+                self.assertEqual(report["foot"], foot, material)
+                self.assertIn(";LAYER_CHANGE", text)
+                walls = analyze(text)
+                self.assertEqual(
+                    walls["totals"]["perimeter_crossings"],
+                    0,
+                    f"{material} {foot} perimeter crossings",
+                )
+                self.assertEqual(
+                    walls["totals"]["inner_crossings"],
+                    0,
+                    f"{material} {foot} inner crossings",
+                )
+                belt = _belt_advance_report(text)
+                self.assertGreater(belt["count"], 0, material)
+                self.assertEqual(belt["xy_on_advance"], 0, material)
+                self.assertEqual(belt["e_on_advance"], 0, material)
+                self.assertEqual(belt["monotonic_break"], 0, material)
+                import belt_gcode_gate as gate
+
+                self.assertEqual(gate.FIRST_LAYER_Y_MAX, 2.0)
+                self.assertEqual(gate.Y_GANTRY_MIN, -0.05)
+                self.assertEqual(gate.MAX_Z_ONLY_MOVES, 0)
+                gates = _r7_r11(text)
+                self.assertEqual(gates["R7-1ST-Y"][0], "OK", gates["R7-1ST-Y"][1])
+                self.assertEqual(gates["R11-GANTRY"][0], "OK", gates["R11-GANTRY"][1])
+                if material == "apex_core" and foot == "LEFT":
+                    extrusion_with_split = hashlib.sha256(
+                        "\n".join(_positive_extrusion_lines(text)).encode()
+                    ).hexdigest()
+
+            # The split may change travels. It must not change extrusion.
+            real_split = native_orthotic._split_layer_entry_handoff
+            native_orthotic._split_layer_entry_handoff = lambda *args, **kwargs: None
+            saved_validate = native_orthotic._validate
+            native_orthotic._validate = lambda *args, **kwargs: {
+                "checks": [],
+                "layers": 0,
+                "foot": "LEFT",
+                "leaders": 0,
+                "outside_segments": 0,
+                "ok": True,
+            }
+            try:
+                bare, _report = native_orthotic.build_gcode(
+                    tris, density_percent=20, material="apex_core"
+                )
+            finally:
+                native_orthotic._split_layer_entry_handoff = real_split
+                native_orthotic._validate = saved_validate
+            bare_hash = hashlib.sha256(
+                "\n".join(_positive_extrusion_lines(bare)).encode()
+            ).hexdigest()
+            self.assertEqual(extrusion_with_split, bare_hash)
         finally:
             for key, old in saved.items():
                 if old is None:
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = old
+
+
+def _wall_gcode(wall, travel):
+    """One outer wall plus one travel, in the form the crossing grader reads."""
+    lines = [";LAYER_CHANGE", ";Z:1.000", ";TYPE:Outer wall", "G1 X%.3f Y%.3f" % wall[0]]
+    for point in wall[1:]:
+        lines.append("G1 X%.3f Y%.3f E0.050" % point)
+    lines.append(";TYPE:Travel")
+    for point in travel:
+        lines.append("G1 X%.3f Y%.3f" % point)
+    return "\n".join(lines) + "\n"
+
+
+class WallCrossingAndRimTest(unittest.TestCase):
+    def test_wall_crossing_fallback_is_not_interior(self):
+        """A chord that cuts a bead is not returned, and is not tagged interior.
+
+        The straight move stays inside the 0.6 mm rim and crosses one printed
+        edge whose vertices lie outside that rim, so a door stop cannot land
+        inside the outline. The old fallback would have returned that chord.
+        """
+        from shapely.geometry import Polygon, box
+
+        import native_orthotic
+
+        zone = box(0.0, 0.0, 20.0, 20.0)
+        _zone, prep = native_orthotic._layer_zone_prep(_plan(zone))
+        wall = [("outer", [(10.0, -30.0), (10.0, 50.0)], 1.0, 10.0, "extrude")]
+        grid = native_orthotic._previous_wall_grid(wall)
+        start = (5.0, 10.0)
+        goal = (15.0, 10.0)
+        straight = [start, goal]
+        self.assertTrue(native_orthotic._path_hits_grid(straight, grid))
+        self.assertTrue(native_orthotic._path_stays_in_zone(straight, zone, prep))
+        routed = native_orthotic._route_within_rim(start, goal, zone, prep, grid)
+        self.assertIsNone(routed)
+
+        # A closed wall can be left at a corner. That path is not a crossing,
+        # and a handoff past the 0.30 mm footprint still retracts.
+        prev = Polygon([(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0)])
+        new = Polygon([(30.8, 0.0), (60.0, 0.0), (60.0, 20.0), (30.8, 20.0)])
+        inset = [
+            (0.5, 0.5),
+            (29.5, 0.5),
+            (29.5, 19.5),
+            (0.5, 19.5),
+            (0.5, 0.5),
+        ]
+        moves = [("outer", inset, 1.0, 10.0, "extrude")]
+        split = native_orthotic._park_offbelt_entry(
+            (20.0, 10.0), (32.0, 10.0), moves, _plan(prev), next_plan=_plan(new), next_moves=[]
+        )
+        self.assertIsInstance(split, tuple)
+        prefix, suffix = split
+        prev_grid = native_orthotic._previous_wall_grid(moves)
+        self.assertFalse(native_orthotic._path_hits_grid(prefix, prev_grid))
+        from check_travel_wall_crossings import analyze
+
+        graded = analyze(_wall_gcode(inset, prefix))
+        self.assertEqual(graded["totals"]["perimeter_crossings"], 0, graded["samples"])
+        self.assertEqual(graded["totals"]["inner_crossings"], 0)
+        out = native_orthotic._Out()
+        out.selective_retract = True
+        out.retract_mm = 1.5
+        out.layer_plan = _plan(prev)
+        out.x, out.y = prefix[0]
+        out.travel(prefix, "interior")
+        self.assertTrue(
+            any(line.startswith("G1 E-") for line in out.lines),
+            out.lines,
+        )
+        inside = native_orthotic._Out()
+        inside.selective_retract = True
+        inside.retract_mm = 1.5
+        inside.layer_plan = _plan(prev)
+        inside.x, inside.y = (5.0, 10.0)
+        inside.travel([(5.0, 10.0), (8.0, 10.0)], "interior")
+        self.assertFalse(any(line.startswith("G1 E-") for line in inside.lines))
+
+    def test_narrow_shared_rim_and_disjoint_buffers(self):
+        """A rim thinner than 0.10 mm, and buffers that do not meet at all."""
+        from shapely.geometry import box
+
+        import native_orthotic
+
+        prev = box(0.0, 0.0, 20.0, 20.0)
+        # Gap 1.15 mm. The 0.6 mm rims overlap by 0.05 mm, under 0.10 mm.
+        narrow = box(21.15, 0.0, 40.0, 20.0)
+        both = prev.buffer(0.6).intersection(narrow.buffer(0.6))
+        self.assertFalse(both.is_empty)
+        self.assertLess(both.area, 0.10 * 20.0)
+        self.assertTrue(both.buffer(-0.05).is_empty or both.buffer(-0.05).area < 1e-6)
+        rim = native_orthotic._shared_entry_rim(prev, narrow)
+        self.assertIsNotNone(rim)
+        self.assertGreater(rim.area, 0.0)
+        split = _split_entry((10.0, 10.0), (30.0, 10.0), prev, narrow)
+        if split is not None:
+            self.assertIsInstance(split, tuple)
+            _assert_both_inside(self, prev, narrow, split[0], split[1])
+            from shapely.geometry import Point
+
+            for point in split[0]:
+                printed = native_orthotic._printed_point(point)
+                self.assertLessEqual(float(prev.distance(Point(printed))), 0.6)
+            for point in split[1]:
+                printed = native_orthotic._printed_point(point)
+                self.assertLessEqual(float(narrow.distance(Point(printed))), 0.6)
+
+        # Gap 2 mm. The buffered rims do not meet. No handoff, no interior tag.
+        apart = box(22.0, 0.0, 40.0, 20.0)
+        self.assertIsNone(native_orthotic._shared_entry_rim(prev, apart))
+        self.assertIsNone(_split_entry((10.0, 10.0), (30.0, 10.0), prev, apart))
+        self.assertGreater(float(prev.distance(apart)), 1.2)
+
+    def test_rounding_and_skipped_submicron_move(self):
+        """%.3f and a skipped sub-micron vertex must not hide an outside chord."""
+        from shapely.geometry import Polygon, box
+
+        import native_orthotic
+
+        zone = box(0.0, 0.0, 10.0, 10.0)
+        _zone, prep = native_orthotic._layer_zone_prep(_plan(zone))
+        # 10.6006 prints as 10.601, which is outside the 0.6 mm rim at x=10.6.
+        outside = (10.6006, 5.0)
+        printed = native_orthotic._printed_point(outside)
+        self.assertGreater(printed[0], 10.6)
+        self.assertIsNone(
+            native_orthotic._accept_rim_path([(5.0, 5.0), outside], (5.0, 5.0), outside, zone, prep)
+        )
+        notch = Polygon(
+            [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (12.0, 10.0), (10.0, 8.0), (8.0, 10.0), (0.0, 10.0)]
+        )
+        _notch, notch_prep = native_orthotic._layer_zone_prep(_plan(notch))
+        start = (8.2, 9.7)
+        mid = (8.2002, 9.7)
+        goal = (11.8, 9.7)
+        self.assertLess(abs(mid[0] - start[0]), 5e-4)
+        self.assertFalse(
+            native_orthotic._path_stays_in_zone([start, goal], notch, notch_prep)
+        )
+        self.assertIsNone(
+            native_orthotic._accept_rim_path([start, mid, goal], start, goal, notch, notch_prep)
+        )
+
+    def test_concave_and_disconnected_outlines(self):
+        from shapely.geometry import MultiPolygon, Polygon, box
+
+        import native_orthotic
+
+        # U outline. The straight chord crosses the mouth. The walk stays in.
+        prev = Polygon(
+            [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (25.0, 30.0), (25.0, 12.0), (15.0, 12.0), (15.0, 30.0), (0.0, 30.0)]
+        )
+        new = Polygon([(point[0] + 1.0, point[1]) for point in prev.exterior.coords])
+        start = (8.0, 20.0)
+        # Past the previous right edge by more than 0.6 mm, still inside the new arm.
+        end = (40.7, 20.0)
+        straight = [start, end]
+        prev_zone, prev_prep = native_orthotic._layer_zone_prep(_plan(prev))
+        self.assertFalse(native_orthotic._path_stays_in_zone(straight, prev_zone, prev_prep))
+        split = _split_entry(start, end, prev, new)
+        self.assertIsInstance(split, tuple)
+        _assert_both_inside(self, prev, new, split[0], split[1])
+        self.assertGreater(len(split[0]), 2)
+
+        # Two islands. The handoff uses the near island and does not jump the gap.
+        left = box(0.0, 0.0, 20.0, 20.0)
+        right = box(50.0, 0.0, 70.0, 20.0)
+        islands = MultiPolygon([left, right])
+        nxt = box(21.0, 0.0, 40.0, 20.0)
+        split = _split_entry((10.0, 10.0), (30.0, 10.0), islands, nxt)
+        self.assertIsInstance(split, tuple)
+        _assert_both_inside(self, islands, nxt, split[0], split[1])
+        self.assertTrue(all(point[0] < 25.0 for point in split[0]))
+        self.assertTrue(all(point[0] > 18.0 for point in split[1]))
 
 
 if __name__ == "__main__":

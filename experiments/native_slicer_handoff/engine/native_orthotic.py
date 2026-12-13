@@ -5088,6 +5088,9 @@ def _shared_entry_rim(prev_zone, next_zone):
     inner = both.buffer(-_HANDOFF_INSET_MM)
     if not inner.is_valid:
         inner = inner.buffer(0)
+    # A shared rim thinner than 0.10 mm loses the 0.05 mm inset. The uninset
+    # overlap is only a candidate: the printed millimetre still has to stay
+    # inside both 0.6 mm rims, or the handoff is refused.
     if inner.is_empty or inner.area < 1e-6:
         return both
     return inner
@@ -5144,29 +5147,89 @@ def _emit_stable_path(path):
     return kept
 
 
-def _accept_rim_path(path, start, goal, zone, zone_prep):
-    if not path or len(path) < 2:
-        return None
+def _pinned_rim_variants(path, start, goal):
+    """Paths the G1 emitter can actually command.
+
+    One emitter skips a step shorter than 0.0005 mm. Production motion
+    optimize drops a vertex that prints as the same millimetre. Both have to
+    stay in the rim: checking only the unreduced polyline hides the chord
+    those skips create.
+    """
     cleaned = _dedupe_path(path)
-    cleaned = _emit_stable_path(cleaned)
-    if len(cleaned) < 2:
+    if not cleaned or len(cleaned) < 2:
+        return []
+    variants = []
+    seen = set()
+    for candidate in (
+        _emit_stable_path(cleaned),
+        drop_quantized_duplicates(cleaned),
+    ):
+        if not candidate or len(candidate) < 2:
+            continue
+        pinned = [(float(point[0]), float(point[1])) for point in candidate]
+        pinned[0] = (float(start[0]), float(start[1]))
+        pinned[-1] = (float(goal[0]), float(goal[1]))
+        key = tuple((round(point[0], 6), round(point[1], 6)) for point in pinned)
+        if key in seen:
+            continue
+        seen.add(key)
+        variants.append(pinned)
+    return variants
+
+
+def _accept_rim_path(path, start, goal, zone, zone_prep):
+    variants = _pinned_rim_variants(path, start, goal)
+    if not variants:
         return None
-    cleaned[0] = (float(start[0]), float(start[1]))
-    cleaned[-1] = (float(goal[0]), float(goal[1]))
-    if not _path_stays_in_zone(cleaned, zone, zone_prep):
+    for variant in variants:
+        if not _path_stays_in_zone(variant, zone, zone_prep):
+            return None
+        printed = [_printed_point(point) for point in variant]
+        if not _path_stays_in_zone(printed, zone, zone_prep):
+            return None
+    return variants[0]
+
+
+def _clear_of_printed_walls(path, start, goal, zone, zone_prep, grid):
+    """An in-rim path that does not cross a printed wall in a segment interior.
+
+    Staying inside the footprint is not enough. A chord that cuts a bead and
+    is then tagged ``interior`` skips the retract and still counts as a
+    perimeter crossing. The door split stops on a printed vertex, so each
+    segment only meets the wall at an endpoint. If that still hits, the path
+    is refused. It is never returned as a fallback.
+    """
+    accepted = _accept_rim_path(path, start, goal, zone, zone_prep)
+    if accepted is None:
         return None
-    printed = [_printed_point(point) for point in cleaned]
-    if not _path_stays_in_zone(printed, zone, zone_prep):
+    if not _path_hits_grid(accepted, grid):
+        return accepted
+    if grid is None or not getattr(grid, "edges", None):
         return None
-    return cleaned
+    rebuilt = [accepted[0]]
+    for point in accepted[1:]:
+        nxt = (float(point[0]), float(point[1]))
+        if not _path_hits_grid([rebuilt[-1], nxt], grid):
+            rebuilt.append(nxt)
+            continue
+        doored = _split_on_printed_edges(rebuilt[-1], nxt, grid, zone, zone_prep)
+        if doored is None:
+            return None
+        for door in doored[1:]:
+            rebuilt.append((float(door[0]), float(door[1])))
+    cleared = _accept_rim_path(rebuilt, start, goal, zone, zone_prep)
+    if cleared is None or _path_hits_grid(cleared, grid):
+        return None
+    return cleared
 
 
 def _route_within_rim(start, goal, zone, zone_prep, grid):
     """A travel from ``start`` to ``goal`` that stays inside this layer's 0.6 mm rim.
 
-    The straight chord is used when it already stays. A concave outline, or a
-    chord that only meets the rim at its ends, walks the polygon. The printed
-    millimetre is checked too: ``%.3f`` is what ``motion_defects`` measures.
+    The straight chord is used when it already stays and misses every bead.
+    A concave outline walks the polygon. A wall-crossing fallback is not
+    kept: the caller would tag it ``interior`` and the nozzle would cross a
+    printed wall without a retract. The printed millimetre is checked too.
     """
     start = (float(start[0]), float(start[1]))
     goal = (float(goal[0]), float(goal[1]))
@@ -5176,28 +5239,25 @@ def _route_within_rim(start, goal, zone, zone_prep, grid):
         return None
     if math.hypot(goal[0] - start[0], goal[1] - start[1]) < 1e-6:
         return [start, goal]
-    straight = _accept_rim_path([start, goal], start, goal, zone, zone_prep)
-    if straight is not None and not _path_hits_grid(straight, grid):
+    straight = _clear_of_printed_walls([start, goal], start, goal, zone, zone_prep, grid)
+    if straight is not None:
         return straight
-    fallback = straight
     poly = _primary_polygon(zone)
-    if poly is not None:
-        from comb_travel import route_in_polygon
+    if poly is None:
+        return None
+    from comb_travel import route_in_polygon
 
-        routed = route_in_polygon(start, goal, poly)
-        if routed and len(routed) >= 2:
-            walked = _accept_rim_path(
-                [(float(point[0]), float(point[1])) for point in routed],
-                start,
-                goal,
-                zone,
-                zone_prep,
-            )
-            if walked is not None and not _path_hits_grid(walked, grid):
-                return walked
-            if fallback is None:
-                fallback = walked
-    return fallback
+    routed = route_in_polygon(start, goal, poly)
+    if not routed or len(routed) < 2:
+        return None
+    return _clear_of_printed_walls(
+        [(float(point[0]), float(point[1])) for point in routed],
+        start,
+        goal,
+        zone,
+        zone_prep,
+        grid,
+    )
 
 
 def _split_layer_entry_handoff(start, end, prev_moves, prev_plan, next_plan, next_moves=None):
@@ -5236,6 +5296,10 @@ def _split_layer_entry_handoff(start, end, prev_moves, prev_plan, next_plan, nex
         if not _path_stays_in_zone([_printed_point(point) for point in prefix], prev_zone, prev_prep):
             continue
         if not _path_stays_in_zone([_printed_point(point) for point in suffix], next_zone, next_prep):
+            continue
+        # A hit here would be tagged interior on the previous layer, after
+        # that layer's wall pass, and would not retract.
+        if _path_hits_grid(prefix, prev_grid) or _path_hits_grid(suffix, next_grid):
             continue
         return prefix, suffix
     return None
@@ -8074,15 +8138,21 @@ def build_gcode(
                     prefix, suffix = routed
                     prev_zone, prev_prep = _layer_zone_prep(prev_plan)
                     new_zone, new_prep = _layer_zone_prep(plan)
+                    prev_grid = _previous_wall_grid(moves_by_layer[-1])
+                    next_grid = _previous_wall_grid(moves)
+                    # interior is only for a path that misses every bead.
+                    # A crossing tagged interior skips the retract.
                     prefix_ok = (
                         prefix is not None
                         and len(prefix) >= 2
                         and _path_stays_in_zone(prefix, prev_zone, prev_prep)
+                        and not _path_hits_grid(prefix, prev_grid)
                     )
                     suffix_ok = (
                         suffix is not None
                         and len(suffix) >= 2
                         and _path_stays_in_zone(suffix, new_zone, new_prep)
+                        and not _path_hits_grid(suffix, next_grid)
                     )
                     if prefix_ok and suffix_ok:
                         moves_by_layer[-1].append(("travel", prefix, None, PROD_TRAVEL, "interior"))
@@ -8091,8 +8161,12 @@ def build_gcode(
                     parked = routed
             if parked is not None:
                 prev_zone, prev_prep = _layer_zone_prep(prev_plan)
-                # The whole chord is parked only when it stays in the previous rim.
-                if _path_stays_in_zone(parked, prev_zone, prev_prep):
+                # The whole chord is parked only when it stays in the previous
+                # rim and does not cut a bead. The same interior tag as the split.
+                if (
+                    _path_stays_in_zone(parked, prev_zone, prev_prep)
+                    and not _path_hits_grid(parked, _previous_wall_grid(moves_by_layer[-1]))
+                ):
                     moves_by_layer[-1].append(("travel", parked, None, PROD_TRAVEL, "interior"))
                     entry = None
         if entry is not None:
