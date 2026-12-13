@@ -120,6 +120,10 @@ class SlicedWallFlow(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         _clear_env()
+        # The hardness table is the unsimplified bead. ApexLight's default
+        # 0.025 mm wall simplify is measured in test_apexlight_wall_simplify.py.
+        # This rollback is what restores that bead.
+        os.environ["VERTEXSLICE_WALL_SIMPLIFY"] = "0"
         import native_orthotic
 
         cls.engine = native_orthotic
@@ -137,6 +141,10 @@ class SlicedWallFlow(unittest.TestCase):
             cls.core_text, cls.core_report = native_orthotic.slice_stl(
                 mesh, x_offset=0.0, material="apex_core", density_percent=26
             )
+
+    @classmethod
+    def tearDownClass(cls):
+        os.environ.pop("VERTEXSLICE_WALL_SIMPLIFY", None)
 
     def test_five_presets_hit_the_wall_table_and_leave_sparse(self):
         from constants import FILAMENT_AREA

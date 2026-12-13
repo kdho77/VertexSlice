@@ -189,6 +189,10 @@ class ArchMetadata(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         _clear_vertexslice_env()
+        # The G1 fingerprint is the unsimplified arch. ApexLight now simplifies
+        # walls at 0.025 mm when this switch is unset. The rollback keeps the
+        # toolpath this metadata test was captured against.
+        os.environ["VERTEXSLICE_WALL_SIMPLIFY"] = "0"
         import native_orthotic
         from test_native_dorsal_coast_seam import _arch_mesh
 
@@ -200,6 +204,10 @@ class ArchMetadata(unittest.TestCase):
         cls.report = report
         cls.lines = text.splitlines()
         cls.estimate = native_orthotic._motion_estimate(text)
+
+    @classmethod
+    def tearDownClass(cls):
+        os.environ.pop("VERTEXSLICE_WALL_SIMPLIFY", None)
 
     def test_trapezoid_matches_m73_time_and_footer(self):
         import native_orthotic

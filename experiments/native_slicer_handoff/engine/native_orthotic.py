@@ -44,6 +44,7 @@ from gyroid import gyroid_chains
 from meshio import read_stl
 from toolpath_opt import (
     FlowPath,
+    WALL_SIMPLIFY_DEFAULT_MM,
     baseline_retract_reason,
     build_comb_zones,
     drop_quantized_duplicates,
@@ -7768,7 +7769,11 @@ def build_gcode(
     use_fixed = fixed_gyroid_enabled() if profile is None else profile.fixed_gyroid
     match_spacing = profile is None or profile.match_spacing_slowdown
     infill_mm_s = None if profile is None else profile.infill_mm_s
-    wall_tol = resolve_wall_simplify_mm(wall_simplify_mm)
+    # ApexLight simplifies walls at 0.025 mm. Other materials stay on the
+    # unsimplified wall unless VERTEXSLICE_WALL_SIMPLIFY=1. =0 rolls ApexLight
+    # back. An explicit wall_simplify_mm argument still wins over both.
+    wall_default = 0.0 if profile is None else WALL_SIMPLIFY_DEFAULT_MM
+    wall_tol = resolve_wall_simplify_mm(wall_simplify_mm, default_mm=wall_default)
     retract_on = resolve_flag(retract_optimize, "VERTEXSLICE_RETRACT_OPTIMIZE")
     motion_on = resolve_flag(motion_optimize, "VERTEXSLICE_MOTION_OPTIMIZE")
     # Zero-cross and open-air retracts are on for every native material
