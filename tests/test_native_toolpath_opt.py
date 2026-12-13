@@ -271,7 +271,22 @@ class FlagOffIdentityTest(unittest.TestCase):
         # not the parent engine. Open-air retracts are on by default and
         # are the only switch the report names. Wall simplify,
         # retract-optimize, and motion-optimize stay off.
-        self.assertIn("E0.00000", current)
+        # The emitter still writes the dry wipe as E0. The production pass
+        # drops that relative zero because it does not move the extruder.
+        from gcode_modal_dedup import decode_motions
+
+        verbose, verbose_report = native_orthotic.slice_stl(
+            placed,
+            density_percent=26,
+            wall_simplify_mm=0,
+            retract_optimize=False,
+            motion_optimize=False,
+            dedupe=False,
+        )
+        self.assertIn("E0.00000", verbose)
+        self.assertNotIn("E0.00000", current)
+        self.assertEqual(decode_motions(verbose), decode_motions(current))
+        self.assertTrue(verbose_report["ok"])
         self.assertIn("Y0.090", current)
         opt = report.get("toolpath_opt") or {}
         self.assertTrue(opt.get("selective_retract"))

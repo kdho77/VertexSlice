@@ -40,6 +40,7 @@ from constants import (
     q3,
 )
 from extrusion import bead_area, extrusion_length
+from gcode_modal_dedup import dedupe_modal_commands
 from gyroid import gyroid_chains
 from meshio import read_stl
 from toolpath_opt import (
@@ -7707,6 +7708,7 @@ def build_gcode(
     retract_optimize=None,
     motion_optimize=None,
     emit=None,
+    dedupe: bool = True,
 ) -> tuple[str, dict]:
     _WALL_INDEX.clear()
     _SKIP_INWARD.clear()
@@ -8006,6 +8008,11 @@ def build_gcode(
     # Comments, M73, and Klipper layer lines only. G1 extrusion and travel stay as emitted.
     if profile is not None:
         text = _stamp_print_metadata(text, rewrite_m73=True)
+    # Modal F, per-channel M106, and relative E0. Coordinates and E lengths stay.
+    # Runs after the layer-macro stamp so PRINT_START and SET_PRINT_STATS_INFO
+    # are visible when the feed and fan caches are cleared.
+    if dedupe:
+        text = dedupe_modal_commands(text)
     report = _validate(sections, plans, moves_by_layer, text)
     report["filament_mm"] = round(out.filament, 2)
     if grams is not None:
@@ -8075,6 +8082,7 @@ def slice_stl(
     motion_optimize=None,
     emit=None,
     printer: str | None = None,
+    dedupe: bool = True,
 ) -> tuple[str, dict]:
     try:
         triangles = read_stl(Path(path))
@@ -8090,6 +8098,7 @@ def slice_stl(
         retract_optimize=retract_optimize,
         motion_optimize=motion_optimize,
         emit=emit,
+        dedupe=dedupe,
     )
     # Omitted and apex_v2 leave the sliced text untouched.
     if printer is None or str(printer).strip() == "" or str(printer).strip().lower() == "apex_v2":

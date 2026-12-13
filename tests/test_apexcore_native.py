@@ -1428,8 +1428,35 @@ def _outline_leaks(sliced_by, extrude, travel, bridge_by=None, foot_by=None):
     return leaks, leak_mm, extrude_leaks, notch_hops, neck_hops
 
 
+def _with_modal_f(gcode: str) -> str:
+    """Write the active feed back onto motion lines that omitted a repeated F."""
+    from gcode_modal_dedup import ensure_modal_feed
+
+    modal = None
+    out = []
+    for raw in gcode.splitlines():
+        code, sep, comment = raw.partition(";")
+        restored, modal = ensure_modal_feed(code.strip(), modal)
+        if sep:
+            gap = " " if code.endswith((" ", "\t")) else ""
+            out.append(restored + gap + sep + comment)
+        else:
+            out.append(restored)
+    if gcode.endswith("\n"):
+        return "\n".join(out) + "\n"
+    return "\n".join(out)
+
+
+def _deduped(gcode: str) -> str:
+    """The same modal pass production applies, for a pre-dedupe engine's text."""
+    from gcode_modal_dedup import dedupe_modal_commands
+
+    return dedupe_modal_commands(gcode)
+
+
 def _feature_feeds(text: str):
     """Feed numbers on extruding outer-wall and sparse-infill moves."""
+    text = _with_modal_f(text)
     outer = set()
     infill = set()
     feature = ""
@@ -1541,6 +1568,7 @@ def _between_wall_travels(gcode: str) -> list[str]:
 
 
 def _sparse_feed_by_layer(gcode: str) -> dict[int, set[str]]:
+    gcode = _with_modal_f(gcode)
     layer = -1
     feature = ""
     feeds: dict[int, set[str]] = {}
@@ -1565,6 +1593,8 @@ def _sparse_feed_by_layer(gcode: str) -> dict[int, set[str]]:
 def _sparse_ratio_feeds(gcode: str) -> dict[int, list[tuple[float, int]]]:
     """Per layer, (E per mm over the reference bead, feed) for each sparse segment."""
     from extrusion import extrusion_length
+
+    gcode = _with_modal_f(gcode)
 
     ref = extrusion_length(1.0, 1.0)
     layer = -1
@@ -1774,7 +1804,7 @@ class FixedGyroidProofTest(unittest.TestCase):
                             print(f"PROOF {label}", flush=True)
                             current_off, _off = native_orthotic.slice_stl(placed, density_percent=percent)
                             previous, _prev = baseline.slice_stl(placed, density_percent=percent)
-                            self._assert_same_lines(current_off, previous, f"flag-off {label}")
+                            self._assert_same_lines(current_off, _deduped(previous), f"flag-off {label}")
                             native_orthotic._validate = saved
                             os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = "1"
                             try:
@@ -2320,9 +2350,9 @@ class NativeGeometryTest(unittest.TestCase):
                     previous, _old = reference.slice_stl(placed, density_percent=percent)
                     if percent == 20:
                         # Deposited lines match. The two heel skims are walked.
-                        self.assertEqual(_extruding_lines(current), _extruding_lines(previous))
+                        self.assertEqual(_extruding_lines(current), _extruding_lines(_deduped(previous)))
                     else:
-                        self.assertEqual(_extrusion_paths(current), _extrusion_paths(previous))
+                        self.assertEqual(_extrusion_paths(current), _extrusion_paths(_deduped(previous)))
             finally:
                 native_orthotic._validate = saved
                 reference._validate = saved_old
@@ -2340,7 +2370,7 @@ class NativeGeometryTest(unittest.TestCase):
                         )
                         base_text, _base_report = native_orthotic.slice_stl(meta["placed_main_stl"], density_percent=26)
                         previous_base, _previous = reference.slice_stl(meta["placed_main_stl"], density_percent=26)
-                        self.assertEqual(_extrusion_paths(base_text), _extrusion_paths(previous_base))
+                        self.assertEqual(_extrusion_paths(base_text), _extrusion_paths(_deduped(previous_base)))
                         pad_regions = [{
                             "triangles": meta["placed_modifiers"][0]["triangles"],
                             "percent": 20,
@@ -2478,13 +2508,14 @@ class NativeGeometryTest(unittest.TestCase):
                     current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
                     reference, _old_report = old.slice_stl(placed, density_percent=percent)
                     if percent == 26:
-                        self.assertEqual(_extrusion_paths(current), _extrusion_paths(reference))
+                        self.assertEqual(_extrusion_paths(current), _extrusion_paths(_deduped(reference)))
                         continue
                     # Same deposited lines. Two heel travels that left the
                     # outline are walked, so the travel lines are not the
                     # c3b5927 lines. 14/32/38 were already inside and do not move.
-                    self.assertEqual(_extruding_lines(current), _extruding_lines(reference))
-                    self.assertNotEqual(_extrusion_paths(current), _extrusion_paths(reference))
+                    reference_modal = _deduped(reference)
+                    self.assertEqual(_extruding_lines(current), _extruding_lines(reference_modal))
+                    self.assertNotEqual(_extrusion_paths(current), _extrusion_paths(reference_modal))
             finally:
                 native_orthotic._validate = saved
                 old._validate = saved_old

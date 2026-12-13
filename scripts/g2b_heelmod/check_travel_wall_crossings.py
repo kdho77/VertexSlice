@@ -410,9 +410,15 @@ def _parse(text: str, seam_mm: float, sample_limit: int = 12) -> dict:
         layer = cur
         if layer is None:
             continue
-        if "E" in w and abs(de) <= 1e-9 and typ in (OUTER, "Inner wall", OVERHANG):
-            # Coast and wipe. E=0 along the wall just printed is not a travel,
-            # so riding that perimeter is not a crossing.
+        # Coast and wipe. A zero extruder delta along the wall just printed is
+        # not a travel, so riding that perimeter is not a crossing. Relative
+        # mode omits E when the delta is zero (the dry wipe is at most the
+        # 0.70 mm perimeter follow; the inward step is 0.50 mm). A longer
+        # move with no E is still a travel.
+        zero_delta = abs(de) <= 1e-9 and (
+            "E" in w or (relative_e and "E" not in w and dist <= 0.71)
+        )
+        if zero_delta and typ in (OUTER, "Inner wall", OVERHANG):
             arm_hop = False
             seam_block = False
             continue

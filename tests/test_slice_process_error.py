@@ -22,9 +22,9 @@ PROFILE = "apex-v2-insole-95a"
 HTTP_DETAIL = "modifier density rejected"
 NATIVE_DETAIL = "native slice 112.90s exceeded 90s"
 RUNTIME_DETAIL = "apex_core stage failed"
-# PR #86 flags-on ApexCore STL, public sample and its Y mirror.
-LEFT_SHA = "1d2c1ce73968e9c989a43a2e5888f9b7be5bd8bcd6c2b3ea85d24c58172e9e0c"
-RIGHT_SHA = "907185a0193f8b67d1e310a079413c24ce625ef3730ca08c2d5b44eab2699216"
+# Flags-on ApexCore STL, public sample and its Y mirror, after modal dedupe.
+LEFT_SHA = "f4e989f37902e107c03285388865da6bf286109d300f6dfac3191948e6798400"
+RIGHT_SHA = "cda0865e93e3b197f8eb5db04d50270835a9cffd366c44fd0ff123b350d5e167"
 MESH = b"solid patient-mesh\nendsolid patient-mesh\n"
 _FLAG_KEYS = (
     "VERTEXSLICE_SLICE_WORKERS",
@@ -375,7 +375,7 @@ class SampleAfterErrorTests(unittest.TestCase):
         self.assertIsNone(sliced.error, sliced.error)
         digest, size = _gcode_sha(sliced.text or "")
         self.assertEqual(digest, LEFT_SHA)
-        self.assertEqual(size, 2899107)
+        self.assertEqual(size, 2821398)
         self.assertIs(self.queue._pools[0], pool)
         self.assertFalse(getattr(pool, "_broken", False))
         self.assertEqual(sliced.child_pid, pid)
@@ -433,7 +433,7 @@ class PairHashTests(unittest.TestCase):
         self.assertIsNone(succeeded.error, succeeded.error)
         digest, size = _gcode_sha(succeeded.text or "")
         self.assertEqual(digest, RIGHT_SHA)
-        self.assertEqual(size, 2920867)
+        self.assertEqual(size, 2829415)
         self.assertEqual(list(self.queue._pools), pools)
         for pool in pools:
             self.assertFalse(getattr(pool, "_broken", False))
@@ -444,8 +444,8 @@ class PairHashTests(unittest.TestCase):
         _wait(again_right, 180)
         self.assertIsNone(again_left.error, again_left.error)
         self.assertIsNone(again_right.error, again_right.error)
-        self.assertEqual(_gcode_sha(again_left.text or ""), (LEFT_SHA, 2899107))
-        self.assertEqual(_gcode_sha(again_right.text or ""), (RIGHT_SHA, 2920867))
+        self.assertEqual(_gcode_sha(again_left.text or ""), (LEFT_SHA, 2821398))
+        self.assertEqual(_gcode_sha(again_right.text or ""), (RIGHT_SHA, 2829415))
         self.assertEqual(list(self.queue._pools), pools)
 
 

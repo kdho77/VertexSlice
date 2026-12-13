@@ -387,13 +387,12 @@ def _first_layer_extrusion(gcode: str) -> tuple[set[int], list[float], list[str]
     ys: list[float] = []
     lines: list[str] = []
     x = y = None
+    modal_f = None
     for raw in gcode.splitlines():
         if raw.startswith(";Z:"):
             if seen:
                 break
             seen = True
-        if not seen:
-            continue
         head = raw.split(";", 1)[0].strip()
         if not head.startswith("G1"):
             continue
@@ -412,9 +411,15 @@ def _first_layer_extrusion(gcode: str) -> tuple[set[int], list[float], list[str]
                 ne = float(word[1:])
             elif word[0] == "F":
                 nf = int(float(word[1:]))
+        if nf is not None:
+            modal_f = nf
+        if not seen:
+            if nx is not None:
+                x, y = nx, ny
+            continue
         # An unretract is E-only. It keeps the nozzle where it is and is not an extrusion.
         if ne is not None and ne > 0 and has_xy:
-            feeds.add(nf)
+            feeds.add(nf if nf is not None else modal_f)
             ys.append(ny)
             lines.append(head)
         if nx is not None:

@@ -89,12 +89,26 @@ def _median_e_per_mm(text: str, feature: str) -> float:
 
 
 def _g1_geom_sha(text: str) -> str:
-    """Motion identity. E is omitted so a wall-flow change does not move the hash."""
+    """Motion identity. E is omitted so a wall-flow change does not move the hash.
+
+    A feed omitted because it was already modal is written back before the
+    digest, so the hash stays the path and the active feed.
+    """
+    from gcode_modal_dedup import ensure_modal_feed
+
     digest = hashlib.sha256()
+    modal = None
     for line in text.splitlines():
-        if not (line.startswith("G0") or line.startswith("G1")):
+        head = line.split(";", 1)[0].strip()
+        # The machine end retract is the one motion the emitter writes with no F.
+        # Every other omitted F was modal and is written back for the digest.
+        if head == "G1 E-1":
+            restored = head
+        else:
+            restored, modal = ensure_modal_feed(head, modal)
+        if not (restored.startswith("G0") or restored.startswith("G1")):
             continue
-        head = line.split(";", 1)[0]
+        head = restored
         parts = [part for part in head.split() if not part.startswith("E")]
         digest.update(" ".join(parts).encode())
         digest.update(b"\n")

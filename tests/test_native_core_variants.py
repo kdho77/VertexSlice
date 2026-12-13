@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "validation"))
+sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"))
 
 
 def _quad(a, b, c, d):
@@ -137,10 +138,14 @@ def _words(head: str) -> dict:
 
 
 def _first_print(gcode: str) -> tuple[str, str, float | None, str]:
-    """First G1, first extrusion line, its Y, its F."""
+    """First G1, first extrusion line, its Y, its active F."""
+    from gcode_modal_dedup import ensure_modal_feed
+
     first_g1 = ""
+    modal = None
     for raw in gcode.splitlines():
         head = raw.split(";", 1)[0].strip()
+        head, modal = ensure_modal_feed(head, modal)
         if not head.startswith("G1"):
             continue
         if not first_g1:
@@ -221,17 +226,24 @@ def _wall_loops(gcode: str) -> int | None:
 
 
 def _feeds(gcode: str) -> list[tuple[str, int, bool]]:
-    """G1 lines as (body without F, F, first-printed-layer extrusion)."""
+    """G1 lines as (body without F, active F, first-printed-layer extrusion)."""
+    from gcode_modal_dedup import ensure_modal_feed
+
     rows = []
     layer = -1
     first_printed = None
     seen_extrude = False
+    modal = None
     for raw in gcode.splitlines():
         if raw.startswith(";LAYER_CHANGE"):
             layer += 1
             seen_extrude = False
             continue
         head = raw.split(";", 1)[0].strip()
+        # The machine end retract never carried an F word.
+        if head == "G1 E-1":
+            continue
+        head, modal = ensure_modal_feed(head, modal)
         if not head.startswith("G1") or " F" not in head:
             continue
         words = _words(head)

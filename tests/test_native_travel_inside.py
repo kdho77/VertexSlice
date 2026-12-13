@@ -99,9 +99,13 @@ def _y_mirror(src: Path, dest: Path) -> None:
 
 
 def _extrusion_sha(text: str) -> str:
+    from gcode_modal_dedup import ensure_modal_feed
+
     lines = []
+    modal = None
     for raw in text.splitlines():
         body = raw.split(";", 1)[0].strip()
+        body, modal = ensure_modal_feed(body, modal)
         if not body.startswith("G1"):
             continue
         xy = False
@@ -123,9 +127,13 @@ def _extrusion_sha(text: str) -> str:
 
 def _extrusion_geom_sha(text: str) -> str:
     """Positive-E G1 with E removed, so a wall-flow change cannot move the hash."""
+    from gcode_modal_dedup import ensure_modal_feed
+
     digest = hashlib.sha256()
+    modal = None
     for raw in text.splitlines():
         body = raw.split(";", 1)[0].strip()
+        body, modal = ensure_modal_feed(body, modal)
         if not body.startswith("G1"):
             continue
         parts = body.split()

@@ -513,6 +513,7 @@ class SyntheticArch(unittest.TestCase):
         x = y = None
         chain = []
         dry = []
+        modal_f = None
 
         def finish():
             nonlocal checked, worst_gap
@@ -549,6 +550,21 @@ class SyntheticArch(unittest.TestCase):
             if parsed is None:
                 continue
             nx, ny, e_value, feed = parsed
+            if feed is not None:
+                modal_f = feed
+            else:
+                feed = modal_f
+            # A relative dry wipe omits E. It is at most the 0.70 mm follow.
+            if (
+                e_value is None
+                and typ == "Outer wall"
+                and chain
+                and x is not None
+                and math.hypot(nx - x, ny - y) <= 0.71
+            ):
+                dry.append((nx, ny))
+                x, y = nx, ny
+                continue
             if typ != "Outer wall" or e_value is None:
                 if chain:
                     finish()

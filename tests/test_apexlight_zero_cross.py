@@ -87,13 +87,27 @@ def _set_new_flags(on: bool) -> None:
         os.environ["VERTEXSLICE_APEXLIGHT_SELECTIVE_RETRACT"] = "0"
 
 
+def _g1_e_count(text: str, token: str) -> int:
+    """G1 lines whose E word is exactly ``token``. A repeated F may be absent."""
+    count = 0
+    for raw in text.splitlines():
+        parts = raw.split(";", 1)[0].strip().split()
+        if parts[:1] == ["G1"] and token in parts:
+            count += 1
+    return count
+
+
 def _extrusion_fp(text: str) -> str:
     """Same bytes as tests/test_native_travel_inside.py _extrusion_sha."""
     import hashlib
 
+    from gcode_modal_dedup import ensure_modal_feed
+
     lines = []
+    modal = None
     for raw in text.splitlines():
         body = raw.split(";", 1)[0].strip()
+        body, modal = ensure_modal_feed(body, modal)
         if not body.startswith("G1"):
             continue
         xy = False
@@ -342,8 +356,8 @@ class ApexLightIslandSlice(unittest.TestCase):
                     "stats": stats,
                     "fp": _extrusion_fp(text),
                     "first": _first_extrusion(text),
-                    "r15": text.count("G1 E-1.5 F1800"),
-                    "r05": text.count("G1 E-0.5 F1800"),
+                    "r15": _g1_e_count(text, "E-1.5"),
+                    "r05": _g1_e_count(text, "E-0.5"),
                 }
                 print(
                     f"{name} {elapsed:.2f}s outer={wall['totals']['perimeter_crossings']} "
@@ -410,7 +424,7 @@ class ApexLightIslandSlice(unittest.TestCase):
         self.assertEqual(island["wall"]["totals"]["perimeter_crossings"], 0)
         self.assertEqual(island["wall"]["totals"]["inner_crossings"], 0)
         self.assertGreater(island["r15"], 0)
-        self.assertEqual(island["r15"], island["text"].count("G1 E1.50 F1800"))
+        self.assertEqual(island["r15"], _g1_e_count(island["text"], "E1.50"))
         self.assertTrue(island["report"]["ok"])
 
 
@@ -623,8 +637,8 @@ class RealisticLeaderFixture(unittest.TestCase):
                         "stats": stats,
                         "fp": _extrusion_fp(text),
                         "first": _first_extrusion(text),
-                        "r15": text.count("G1 E-1.5 F1800"),
-                        "r05": text.count("G1 E-0.5 F1800"),
+                        "r15": _g1_e_count(text, "E-1.5"),
+                        "r05": _g1_e_count(text, "E-0.5"),
                     }
                     print(
                         f"{name} {elapsed:.2f}s outer={wall['totals']['perimeter_crossings']} "
@@ -700,8 +714,8 @@ class ExistingIslandRightFoot(unittest.TestCase):
                         "stats": stats,
                         "fp": _extrusion_fp(text),
                         "first": _first_extrusion(text),
-                        "r15": text.count("G1 E-1.5 F1800"),
-                        "r05": text.count("G1 E-0.5 F1800"),
+                        "r15": _g1_e_count(text, "E-1.5"),
+                        "r05": _g1_e_count(text, "E-0.5"),
                         "toe": "print_direction = toe_first" in text,
                     }
                     print(
