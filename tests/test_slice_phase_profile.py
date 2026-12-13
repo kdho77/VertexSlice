@@ -86,17 +86,22 @@ class _Capture(logging.Handler):
 
 
 class PhaseClockTests(unittest.TestCase):
-    def test_flag_defaults_on_and_explicit_bool_wins(self):
+    def test_flag_off_disables_even_an_explicit_true(self):
         from server.phase_profile import clock_module
 
         clock = clock_module()
         saved = os.environ.pop("VERTEXSLICE_PHASE_PROFILE", None)
         try:
             self.assertTrue(clock.phase_profile_enabled())
+            self.assertTrue(clock.phase_profile_enabled(True))
+            self.assertFalse(clock.phase_profile_enabled(False))
             os.environ["VERTEXSLICE_PHASE_PROFILE"] = "0"
             self.assertFalse(clock.phase_profile_enabled())
-            self.assertTrue(clock.phase_profile_enabled(True))
-            os.environ["VERTEXSLICE_PHASE_PROFILE"] = "on"
+            self.assertFalse(clock.phase_profile_enabled(True))
+            self.assertFalse(clock.PhaseClock(True).enabled)
+            os.environ["VERTEXSLICE_PHASE_PROFILE"] = "false"
+            self.assertFalse(clock.phase_profile_enabled(True))
+            os.environ["VERTEXSLICE_PHASE_PROFILE"] = "1"
             self.assertTrue(clock.phase_profile_enabled())
             self.assertFalse(clock.phase_profile_enabled(False))
         finally:
@@ -128,10 +133,17 @@ class SyntheticSlicePhaseTests(unittest.TestCase):
         from server.phase_profile import SLICE_PHASE_KEYS, phases_fit_budget
 
         tris = _synthetic_sole()
-        text_off, report_off = native_orthotic.build_gcode(tris, density_percent=26, phase_profile=False)
-        t0 = time.perf_counter()
-        text_on, report_on = native_orthotic.build_gcode(tris, density_percent=26, phase_profile=True)
-        elapsed = time.perf_counter() - t0
+        saved = os.environ.pop("VERTEXSLICE_PHASE_PROFILE", None)
+        try:
+            text_off, report_off = native_orthotic.build_gcode(tris, density_percent=26, phase_profile=False)
+            t0 = time.perf_counter()
+            text_on, report_on = native_orthotic.build_gcode(tris, density_percent=26, phase_profile=True)
+            elapsed = time.perf_counter() - t0
+        finally:
+            if saved is None:
+                os.environ.pop("VERTEXSLICE_PHASE_PROFILE", None)
+            else:
+                os.environ["VERTEXSLICE_PHASE_PROFILE"] = saved
 
         self.assertEqual(text_on.encode("utf-8"), text_off.encode("utf-8"))
         self.assertNotIn("slice_phases", report_off)
@@ -142,6 +154,65 @@ class SyntheticSlicePhaseTests(unittest.TestCase):
             self.assertGreater(value, 0.0, key)
         self.assertTrue(phases_fit_budget(phases, elapsed, tolerance=0.05), phases)
         self.assertLessEqual(sum(phases.values()), elapsed + 0.05)
+
+    def test_env_flag_keeps_stl_and_regional_gcode_bytes(self):
+        """STL and a regional modifier, ApexCore and ApexLight. Synthetic loft only."""
+        import sys
+
+        sys.path.insert(0, str(ENGINE))
+        import native_orthotic
+
+        tris = _synthetic_sole()
+        ring = [(130.0, 1.0), (150.0, 1.0), (150.0, 8.0), (130.0, 8.0)]
+        regions = [
+            {
+                "triangles": _loft([(40.0, ring), (80.0, ring)]),
+                "percent": 20,
+                "pattern": "gyroid",
+            }
+        ]
+        saved = os.environ.get("VERTEXSLICE_PHASE_PROFILE")
+        try:
+            cases = (
+                ("apex_core", None),
+                ("apex_light", None),
+                ("apex_core", regions),
+                ("apex_light", regions),
+            )
+            for material, region_list in cases:
+                os.environ["VERTEXSLICE_PHASE_PROFILE"] = "0"
+                text_off, report_off = native_orthotic.build_gcode(
+                    tris,
+                    density_percent=26,
+                    material=material,
+                    regions=region_list,
+                    phase_profile=None,
+                )
+                if material == "apex_core" and region_list is None:
+                    forced, forced_report = native_orthotic.build_gcode(
+                        tris,
+                        density_percent=26,
+                        material=material,
+                        phase_profile=True,
+                    )
+                    self.assertEqual(forced.encode("utf-8"), text_off.encode("utf-8"))
+                    self.assertNotIn("slice_phases", forced_report)
+                os.environ["VERTEXSLICE_PHASE_PROFILE"] = "1"
+                text_on, report_on = native_orthotic.build_gcode(
+                    tris,
+                    density_percent=26,
+                    material=material,
+                    regions=region_list,
+                    phase_profile=None,
+                )
+                self.assertEqual(text_on.encode("utf-8"), text_off.encode("utf-8"), material)
+                self.assertNotIn("slice_phases", report_off, material)
+                self.assertIn("slice_phases", report_on, material)
+        finally:
+            if saved is None:
+                os.environ.pop("VERTEXSLICE_PHASE_PROFILE", None)
+            else:
+                os.environ["VERTEXSLICE_PHASE_PROFILE"] = saved
 
 
 class SliceTimingLogTests(unittest.TestCase):
@@ -169,7 +240,6 @@ class SliceTimingLogTests(unittest.TestCase):
         from server.phase_profile import REGION_PHASE_KEYS, SLICE_PHASE_KEYS
 
         phases = {key: 0.004 for key in SLICE_PHASE_KEYS}
-        region = {"region_load_s": 0.002, "region_measure_s": 0.003}
 
         def fake(dest, profile, **kwargs):
             work = Path(kwargs["work_dir"])
@@ -178,8 +248,13 @@ class SliceTimingLogTests(unittest.TestCase):
             path.write_bytes(b"; phase\n")
             return path, {"elapsed_s": 0.05, "peak_rss_kb": 7, "slice_phases": phases}
 
-        def verify(*_args, **_kwargs):
-            return {"prepared": 1, "verified": 1, "phase_s": region}
+        def verify(*_args, **kwargs):
+            clock = kwargs.get("phase_clock")
+            self.assertIsNotNone(clock)
+            self.assertNotIn("phase_s", {"prepared": 1, "verified": 1})
+            for key in REGION_PHASE_KEYS:
+                clock.add(key, 0.002)
+            return {"prepared": 1, "verified": 1}
 
         from unittest import mock
 
@@ -234,49 +309,268 @@ class SliceTimingLogTests(unittest.TestCase):
         self.assertTrue(all(value >= 0.0 for value in logged.values()))
         self.assertLessEqual(sum(logged.values()), 0.05 + 0.05)
 
+    def test_flag_off_omits_phase_tokens(self):
+        asyncio.run(self._off())
+
+    async def _off(self):
+        import httpx
+        from server.phase_profile import SLICE_PHASE_KEYS
+
+        saved = os.environ.get("VERTEXSLICE_PHASE_PROFILE")
+        os.environ["VERTEXSLICE_PHASE_PROFILE"] = "0"
+        seen = {}
+
+        def fake(dest, profile, **kwargs):
+            work = Path(kwargs["work_dir"])
+            work.mkdir(parents=True, exist_ok=True)
+            path = work / "out.gcode"
+            path.write_bytes(b"; phase\n")
+            phases = {key: 0.004 for key in SLICE_PHASE_KEYS}
+            return path, {"elapsed_s": 0.05, "peak_rss_kb": 7, "slice_phases": phases}
+
+        def verify(*_args, **kwargs):
+            seen["clock"] = kwargs.get("phase_clock")
+            return {"prepared": 1, "verified": 1}
+
+        from unittest import mock
+
+        try:
+            with mock.patch("server.app.slice_stl", fake), mock.patch("server.app.is_3mf_file", return_value=True), mock.patch(
+                "server.region_infill.verify_sliced_regions", verify
+            ):
+                transport = httpx.ASGITransport(app=self.app)
+                async with httpx.AsyncClient(transport=transport, base_url="http://test", timeout=10.0) as client:
+                    response = await client.post(
+                        "/v1/slice",
+                        data={"profile_id": PROFILE, "material": "apex_core", "infill_density": "26"},
+                        files={"model": ("model.3mf", b"solid t\nendsolid t\n", "model/3mf")},
+                    )
+        finally:
+            if saved is None:
+                os.environ.pop("VERTEXSLICE_PHASE_PROFILE", None)
+            else:
+                os.environ["VERTEXSLICE_PHASE_PROFILE"] = saved
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(seen["clock"])
+        self.assertNotIn("X-Slice-Phases", response.headers)
+        self.assertNotIn("X-Region-Phases", response.headers)
+        self.assertEqual(response.headers["X-Slice-Seconds"], "0.05")
+        self.assertIn("X-Region-Verify-Seconds", response.headers)
+        lines = [line for line in self.capture.lines if line.startswith("slice_timing ")]
+        self.assertTrue(lines, self.capture.lines)
+        line = lines[-1]
+        self.assertIn("region_verify_s=", line)
+        self.assertIn("slice_s=0.05", line)
+        self.assertIn("printer=apex_v2", line)
+        self.assertNotIn("mesh_section_s=", line)
+        self.assertNotIn("region_load_s=", line)
+        self.assertNotIn("region_measure_s=", line)
+
+
+def _restore_env(name: str, saved: str | None) -> None:
+    if saved is None:
+        os.environ.pop(name, None)
+    else:
+        os.environ[name] = saved
+
 
 class RegionPhaseTests(unittest.TestCase):
-    def test_empty_modifier_splits_load_and_measure(self):
-        from server.phase_profile import REGION_PHASE_KEYS
+    def _empty_placement(self, stl: Path) -> dict:
+        return {
+            "placed_main_stl": str(stl),
+            "placed_main_bounds": {"min": [0, 0, 0], "max": [1, 1, 1]},
+            "placed_modifiers": [],
+        }
+
+    def _write_box(self, folder: Path) -> Path:
+        stl = folder / "box.stl"
+        stl.write_text(
+            "solid box\n"
+            "facet normal 0 0 1\nouter loop\n"
+            "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"
+            "endloop\nendfacet\nendsolid box\n",
+            encoding="utf-8",
+        )
+        return stl
+
+    def test_empty_modifier_keeps_timing_off_the_report(self):
+        from server.phase_profile import REGION_PHASE_KEYS, new_phase_clock
         from server.region_infill import verify_sliced_regions
 
-        with tempfile.TemporaryDirectory() as tmp:
-            stl = Path(tmp) / "box.stl"
-            stl.write_text(
-                "solid box\n"
-                "facet normal 0 0 1\nouter loop\n"
-                "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"
-                "endloop\nendfacet\nendsolid box\n",
-                encoding="utf-8",
-            )
-            t0 = time.perf_counter()
-            report = verify_sliced_regions(
-                stl,
-                "; none\n",
-                material="apex_core",
-                global_density_pct=26,
-                placement={
-                    "placed_main_stl": str(stl),
-                    "placed_main_bounds": {"min": [0, 0, 0], "max": [1, 1, 1]},
-                    "placed_modifiers": [],
-                },
-            )
-            elapsed = time.perf_counter() - t0
+        saved = os.environ.pop("VERTEXSLICE_PHASE_PROFILE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                stl = self._write_box(Path(tmp))
+                placement = self._empty_placement(stl)
+                clock = new_phase_clock(keys=REGION_PHASE_KEYS)
+                t0 = time.perf_counter()
+                report = verify_sliced_regions(
+                    stl,
+                    "; none\n",
+                    material="apex_core",
+                    global_density_pct=26,
+                    placement=placement,
+                    phase_clock=clock,
+                )
+                elapsed = time.perf_counter() - t0
+                again = verify_sliced_regions(
+                    stl,
+                    "; none\n",
+                    material="apex_core",
+                    global_density_pct=26,
+                    placement=placement,
+                )
+        finally:
+            _restore_env("VERTEXSLICE_PHASE_PROFILE", saved)
+        self.assertEqual(again, report)
+        self.assertNotIn("phase_s", report)
         self.assertEqual(report["prepared"], 0)
         self.assertEqual(report["verified"], 0)
-        phases = report["phase_s"]
+        phases = clock.summary()
         self.assertEqual(tuple(phases), REGION_PHASE_KEYS)
         self.assertGreaterEqual(phases["region_load_s"], 0.0)
-        self.assertEqual(phases["region_measure_s"], 0.0)
+        for key in REGION_PHASE_KEYS:
+            if key != "region_load_s":
+                self.assertEqual(phases[key], 0.0, key)
         self.assertLessEqual(sum(phases.values()), elapsed + 0.05)
+
+    def test_flag_off_does_not_start_regional_spans(self):
+        from server.region_infill import verify_sliced_regions
+
+        class _Spy:
+            enabled = True
+
+            def begin(self, key):
+                raise AssertionError(key)
+
+            def end(self, token):
+                raise AssertionError(token)
+
+        saved = os.environ.get("VERTEXSLICE_PHASE_PROFILE")
+        os.environ["VERTEXSLICE_PHASE_PROFILE"] = "0"
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                stl = self._write_box(Path(tmp))
+                placement = self._empty_placement(stl)
+                timed = verify_sliced_regions(
+                    stl,
+                    "; none\n",
+                    material="apex_core",
+                    global_density_pct=26,
+                    placement=placement,
+                    phase_clock=_Spy(),
+                )
+                plain = verify_sliced_regions(
+                    stl,
+                    "; none\n",
+                    material="apex_core",
+                    global_density_pct=26,
+                    placement=placement,
+                )
+        finally:
+            _restore_env("VERTEXSLICE_PHASE_PROFILE", saved)
+        self.assertEqual(timed, plain)
+        self.assertNotIn("phase_s", timed)
+
+    def test_six_spans_stay_off_the_measurement(self):
+        from server.phase_profile import REGION_PHASE_KEYS, new_phase_clock
+        from server.region_infill import CORE_Y_MACH_OFFSET_MM, SPARSE_INSET_MM, verify_sliced_regions
+        from server.threemf_modifiers import prepare_belt_3mf
+        from tests.test_region_infill import _MODIFIER, _PART, _fill_xs, parallel_gcode
+        from tests.test_threemf_modifiers import write_modifier_3mf
+
+        saved = os.environ.pop("VERTEXSLICE_PHASE_PROFILE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "model.3mf"
+                write_modifier_3mf(src, main=_PART, modifier=_MODIFIER, density="20%")
+                _dest, meta = prepare_belt_3mf(src, dest_dir=Path(tmp) / "out")
+                part = meta["placed_main_bounds"]
+                region = meta["placed_modifiers"][0]
+                xs = (
+                    _fill_xs(part["xmin"] + SPARSE_INSET_MM, region["xmin"], 4.0)
+                    + _fill_xs(region["xmax"], part["xmax"] - SPARSE_INSET_MM, 4.0)
+                    + _fill_xs(region["xmin"], region["xmax"], 5.2)
+                )
+                gcode = parallel_gcode(
+                    y_off=CORE_Y_MACH_OFFSET_MM, xs=xs, mz0=4, mz1=12, model_y=12
+                )
+                placement = {
+                    "placed_main_stl": meta["placed_main_stl"],
+                    "placed_main_bounds": part,
+                    "placed_modifiers": meta["placed_modifiers"],
+                }
+                clock = new_phase_clock(keys=REGION_PHASE_KEYS)
+                fresh = verify_sliced_regions(
+                    src,
+                    gcode,
+                    material="apex_core",
+                    global_density_pct=26,
+                    phase_clock=clock,
+                )
+                reused = verify_sliced_regions(
+                    src,
+                    gcode,
+                    material="apex_core",
+                    global_density_pct=26,
+                    placement=placement,
+                )
+        finally:
+            _restore_env("VERTEXSLICE_PHASE_PROFILE", saved)
+        self.assertEqual(reused, fresh)
+        self.assertNotIn("phase_s", fresh)
+        self.assertNotIn("phase_s", reused)
+        phases = clock.summary()
+        self.assertEqual(tuple(phases), REGION_PHASE_KEYS)
+        for key in REGION_PHASE_KEYS:
+            self.assertGreater(phases[key], 0.0, key)
 
 
 class RuntimeFingerprintTests(unittest.TestCase):
     def test_hash_is_deterministic_and_content_sensitive(self):
-        from server.runtime_fingerprint import RUNTIME_FILES, compute_runtime_fingerprint
+        from server.runtime_fingerprint import compute_runtime_fingerprint, runtime_file_list
+
+        engine = "experiments/native_slicer_handoff/engine"
+        live = runtime_file_list()
+        self.assertEqual(
+            live[:8],
+            (
+                f"{engine}/native_orthotic.py",
+                f"{engine}/native_validate.py",
+                "server/app.py",
+                "server/region_infill.py",
+                f"{engine}/toolpath_opt.py",
+                f"{engine}/gyroid.py",
+                f"{engine}/constants.py",
+                f"{engine}/extrusion.py",
+            ),
+        )
+        chains = [rel for rel in live if rel.startswith("server/chains/") and rel.endswith(".py")]
+        self.assertEqual(chains, sorted(chains))
+        self.assertIn("server/chains/apex_core.py", chains)
+        self.assertIn("server/chains/apex_light.py", chains)
+        self.assertLess(live.index(f"{engine}/extrusion.py"), live.index(chains[0]))
+        self.assertLess(live.index(chains[-1]), live.index("server/threemf_modifiers.py"))
+        self.assertLess(live.index("server/threemf_modifiers.py"), live.index("server/jobs.py"))
+        self.assertLess(live.index("server/jobs.py"), live.index(f"{engine}/phase_clock.py"))
+        profiles = [rel for rel in live if rel.startswith("resources/profiles/")]
+        self.assertEqual(profiles, sorted(profiles))
+        self.assertIn("resources/profiles/IdeaFormer/machine/Vertex Apex V2 1.0 nozzle.json", profiles)
+        self.assertIn("resources/profiles/IdeaFormer/filament/ApexLight.json", profiles)
+        self.assertIn("resources/profiles/IdeaFormer/filament/VERTEX_APEX_CORE_95A.json", profiles)
+        self.assertGreater(live.index(profiles[0]), live.index(f"{engine}/phase_clock.py"))
 
         def tree(root: Path, marker: bytes) -> None:
-            for rel in RUNTIME_FILES:
+            chains_dir = root / "server" / "chains"
+            chains_dir.mkdir(parents=True)
+            (chains_dir / "aaa.py").write_bytes(b"")
+            (chains_dir / "zzz.py").write_bytes(b"")
+            rels = runtime_file_list(root)
+            self.assertEqual(
+                [rel for rel in rels if rel.startswith("server/chains/")],
+                ["server/chains/aaa.py", "server/chains/zzz.py"],
+            )
+            for rel in rels:
                 path = root / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"runtime " + rel.encode("utf-8") + b"\n" + marker)
@@ -287,27 +581,31 @@ class RuntimeFingerprintTests(unittest.TestCase):
             tree(Path(c), b"changed")
             saved_git = os.environ.get("GIT_SHA")
             saved_image = os.environ.get("VERTEXSLICE_IMAGE")
+            saved_dep = os.environ.get("RAILWAY_DEPLOYMENT_ID")
             os.environ["GIT_SHA"] = "abc123"
             os.environ["VERTEXSLICE_IMAGE"] = "image-1"
+            os.environ["RAILWAY_DEPLOYMENT_ID"] = "dep-9"
             try:
                 left = compute_runtime_fingerprint(Path(a))
                 right = compute_runtime_fingerprint(Path(b))
                 changed = compute_runtime_fingerprint(Path(c))
+                os.environ.pop("VERTEXSLICE_IMAGE", None)
+                bare = compute_runtime_fingerprint(Path(a))
             finally:
-                if saved_git is None:
-                    os.environ.pop("GIT_SHA", None)
-                else:
-                    os.environ["GIT_SHA"] = saved_git
-                if saved_image is None:
-                    os.environ.pop("VERTEXSLICE_IMAGE", None)
-                else:
-                    os.environ["VERTEXSLICE_IMAGE"] = saved_image
+                _restore_env("GIT_SHA", saved_git)
+                _restore_env("VERTEXSLICE_IMAGE", saved_image)
+                _restore_env("RAILWAY_DEPLOYMENT_ID", saved_dep)
         self.assertEqual(left, right)
         self.assertRegex(left["files_sha256"], r"^[0-9a-f]{16}$")
         self.assertNotEqual(left["files_sha256"], changed["files_sha256"])
         self.assertEqual(left["git_sha"], "abc123")
         self.assertEqual(left["image"], "image-1")
-        self.assertEqual(set(left), {"files_sha256", "git_sha", "image"})
+        self.assertEqual(left["deployment_id"], "dep-9")
+        self.assertNotEqual(left["image"], left["deployment_id"])
+        self.assertEqual(set(left), {"files_sha256", "git_sha", "image", "deployment_id"})
+        self.assertEqual(bare["image"], "")
+        self.assertEqual(bare["deployment_id"], "dep-9")
+        self.assertEqual(bare["files_sha256"], left["files_sha256"])
 
     def test_health_keeps_existing_fields_and_logs_fingerprint(self):
         asyncio.run(self._health())
@@ -320,29 +618,37 @@ class RuntimeFingerprintTests(unittest.TestCase):
 
         capture = _Capture()
         configure_slice_logger().addHandler(capture)
+        saved_image = os.environ.pop("VERTEXSLICE_IMAGE", None)
+        saved_dep = os.environ.get("RAILWAY_DEPLOYMENT_ID")
+        os.environ["RAILWAY_DEPLOYMENT_ID"] = "dep-not-an-image"
         try:
             log_startup()
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test", timeout=10.0) as client:
                 response = await client.get("/health")
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            self.assertEqual(sorted(body), ["build", "runtime_fingerprint", "service", "status"])
+            self.assertEqual(body["status"], "ok")
+            self.assertEqual(body["service"], "vertexslice-slicer")
+            self.assertIn("build", body)
+            fingerprint = body["runtime_fingerprint"]
+            self.assertEqual(fingerprint, current_fingerprint())
+            self.assertRegex(fingerprint["files_sha256"], r"^[0-9a-f]{16}$")
+            self.assertIn("git_sha", fingerprint)
+            self.assertEqual(fingerprint["image"], "")
+            self.assertEqual(fingerprint["deployment_id"], "dep-not-an-image")
+            self.assertNotEqual(fingerprint["image"], fingerprint["deployment_id"])
+            lines = [line for line in capture.lines if line.startswith("startup runtime_fingerprint ")]
+            self.assertEqual(len(lines), 1, capture.lines)
+            self.assertIn("files_sha256=" + fingerprint["files_sha256"], lines[0])
+            self.assertIn("git_sha=", lines[0])
+            self.assertIn("image=unset", lines[0])
+            self.assertIn("deployment_id=dep-not-an-image", lines[0])
         finally:
             configure_slice_logger().removeHandler(capture)
-        self.assertEqual(response.status_code, 200, response.text)
-        body = response.json()
-        self.assertEqual(sorted(body), ["build", "runtime_fingerprint", "service", "status"])
-        self.assertEqual(body["status"], "ok")
-        self.assertEqual(body["service"], "vertexslice-slicer")
-        self.assertIn("build", body)
-        fingerprint = body["runtime_fingerprint"]
-        self.assertEqual(fingerprint, current_fingerprint())
-        self.assertRegex(fingerprint["files_sha256"], r"^[0-9a-f]{16}$")
-        self.assertIn("git_sha", fingerprint)
-        self.assertIn("image", fingerprint)
-        lines = [line for line in capture.lines if line.startswith("startup runtime_fingerprint ")]
-        self.assertEqual(len(lines), 1, capture.lines)
-        self.assertIn("files_sha256=" + fingerprint["files_sha256"], lines[0])
-        self.assertIn("git_sha=", lines[0])
-        self.assertIn("image=", lines[0])
+            _restore_env("VERTEXSLICE_IMAGE", saved_image)
+            _restore_env("RAILWAY_DEPLOYMENT_ID", saved_dep)
 
 
 if __name__ == "__main__":

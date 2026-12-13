@@ -18,7 +18,13 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from server import build_info, runtime_fingerprint
-from server.phase_profile import REGION_PHASE_KEYS, format_phase_tokens, phase_summary
+from server.phase_profile import (
+    REGION_PHASE_KEYS,
+    format_phase_tokens,
+    new_phase_clock,
+    phase_profile_enabled,
+    phase_summary,
+)
 from server.job_store import StoredJob, job_store_from_env
 from server.jobs import (
     DEFAULT_RETENTION_S,
@@ -222,10 +228,11 @@ def _phase_headers(
         "X-Prep-Seconds": f"{max(0.0, prep_s):.3f}",
         "X-Region-Verify-Seconds": f"{max(0.0, region_s):.3f}",
     }
+    profiling = phase_profile_enabled()
     raw = stats.get("slice_phases") if isinstance(stats, dict) else None
-    if isinstance(raw, dict):
+    if profiling and isinstance(raw, dict):
         headers["X-Slice-Phases"] = format_phase_tokens(phase_summary(raw))
-    if isinstance(region_phases, dict):
+    if profiling and isinstance(region_phases, dict):
         headers["X-Region-Phases"] = format_phase_tokens(phase_summary(region_phases, keys=REGION_PHASE_KEYS))
     return headers
 
@@ -270,6 +277,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
             # The chain already prepared this 3MF. Drop the meshes after the
             # check so they are not copied onto the HTTP headers.
             placement = stats.pop("_region_placement", None)
+            region_clock = new_phase_clock(keys=REGION_PHASE_KEYS) if phase_profile_enabled() else None
             t_region = time.perf_counter()
             region_report = verify_sliced_regions(
                 dest,
@@ -281,12 +289,11 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                 y_offset_fallback=stats.get("belt_y_mach_offset_mm"),
                 engine=engine,
                 placement=placement,
+                phase_clock=region_clock,
             )
             region_s = time.perf_counter() - t_region
-            if isinstance(region_report, dict):
-                raw_phases = region_report.get("phase_s")
-                if isinstance(raw_phases, dict):
-                    region_phases = raw_phases
+            if region_clock is not None:
+                region_phases = region_clock.summary()
             if region_report["prepared"] and region_report["verified"] < region_report["prepared"]:
                 phase = _phase_headers(stats, prep_s, region_s, region_phases)
                 raise HTTPException(
@@ -408,10 +415,11 @@ def log_startup() -> None:
     )
     fingerprint = runtime_fingerprint.current_fingerprint()
     logger.info(
-        "startup runtime_fingerprint files_sha256=%s git_sha=%s image=%s",
+        "startup runtime_fingerprint files_sha256=%s git_sha=%s image=%s deployment_id=%s",
         fingerprint["files_sha256"],
         fingerprint["git_sha"] or "unset",
         fingerprint["image"] or "unset",
+        fingerprint["deployment_id"] or "unset",
     )
 
     def _wait_for_build() -> None:

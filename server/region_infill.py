@@ -42,13 +42,37 @@ from __future__ import annotations
 import math
 import re
 import tempfile
-import time
 from pathlib import Path
 
 import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import polygonize, unary_union
+
+
+def _active_region_clock(phase_clock):
+    """Return the collector only when regional profiling is on.
+
+    ``VERTEXSLICE_PHASE_PROFILE=0`` drops the collector so this module does
+    not read the timer. The collector is never copied onto the measurement.
+    """
+    if phase_clock is None or not getattr(phase_clock, "enabled", False):
+        return None
+    from server.phase_profile import clock_module
+
+    if not clock_module().phase_profile_enabled():
+        return None
+    return phase_clock
+
+
+def _timed(clock, key, fn, /, *args, **kwargs):
+    if clock is None:
+        return fn(*args, **kwargs)
+    token = clock.begin(key)
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        clock.end(token)
 
 _SQRT2 = math.sqrt(2.0)
 # Locked in slice_apexcore_g2b.CORE_Y_OFFSET and apex_light VS_FORCE_OFFSET.
@@ -278,6 +302,14 @@ def _polygonal(geom):
             return Polygon()
         return unary_union(parts)
     return Polygon()
+
+
+def _poly_difference(geom, other):
+    return _polygonal(geom.difference(other))
+
+
+def _poly_intersection(geom, other):
+    return _polygonal(geom.intersection(other))
 
 
 def _ring_contains(solid, point) -> bool:
@@ -563,26 +595,38 @@ def _clipped_deposit(segments, poly, *, min_area: float = _MIN_REGION_AREA, line
     return float(clipped_len.sum()), float(np.dot(extrusions, frac))
 
 
-def _baseline_pack(outside_geom, lines, bond) -> dict:
+def _baseline_pack(outside_geom, lines, bond, phase_clock=None) -> dict:
     """Deposits on the sparse interior outside every modifier.
 
     That polygon does not depend on which modifier is being scored, so each
     layer builds it once and every region adds the same numbers.
     """
-    out_len, out_vol = _clipped_deposit(None, outside_geom, lines=lines)
+    out_len, out_vol = _timed(
+        phase_clock, "region_clip_s", _clipped_deposit, None, outside_geom, lines=lines
+    )
     if not bond.is_empty:
-        out_core = _polygonal(outside_geom.difference(bond))
-        out_band = _polygonal(outside_geom.intersection(bond))
+        out_core = _timed(phase_clock, "region_polygon_s", _poly_difference, outside_geom, bond)
+        out_band = _timed(phase_clock, "region_polygon_s", _poly_intersection, outside_geom, bond)
     else:
         out_core = outside_geom
         out_band = Polygon()
     core_area = float(out_core.area)
     if core_area >= _MIN_REGION_AREA:
-        core_len, core_vol = _clipped_deposit(None, out_core, lines=lines)
+        core_len, core_vol = _timed(
+            phase_clock, "region_clip_s", _clipped_deposit, None, out_core, lines=lines
+        )
     else:
         core_len = core_vol = 0.0
     if out_band.area >= 0.05:
-        band_len, band_vol = _clipped_deposit(None, out_band, lines=lines, min_area=0.05)
+        band_len, band_vol = _timed(
+            phase_clock,
+            "region_clip_s",
+            _clipped_deposit,
+            None,
+            out_band,
+            lines=lines,
+            min_area=0.05,
+        )
     else:
         band_len = band_vol = 0.0
     return {
@@ -637,6 +681,7 @@ def _measure_region(
     grouped=None,
     heights=None,
     shells=None,
+    phase_clock=None,
 ) -> list[dict]:
     """Volume per area for each modifier, one denominator definition.
 
@@ -661,26 +706,36 @@ def _measure_region(
     part_cache: dict[float, object] = {}
     bond_cache: dict[float, object] = {}
     mod_cache: dict[tuple[int, float], object] = {}
-    part_bounds = _yz_bounds(part_tris)
-    mod_bounds = [_yz_bounds(region["triangles"]) for region in regions]
+    clock = phase_clock
+    part_bounds = _timed(clock, "region_section_s", _yz_bounds, part_tris)
+    mod_bounds = [_timed(clock, "region_section_s", _yz_bounds, region["triangles"]) for region in regions]
 
     def part_at(height: float):
         if height not in part_cache:
-            part_cache[height] = _sparse_interior(
-                section_machine_polygon(part_tris, height, y_off, part_bounds),
-                inset,
+            section = _timed(
+                clock,
+                "region_section_s",
+                section_machine_polygon,
+                part_tris,
+                height,
+                y_off,
+                part_bounds,
             )
+            part_cache[height] = _timed(clock, "region_polygon_s", _sparse_interior, section, inset)
         return part_cache[height]
 
     def bond_at(height: float):
         if height not in bond_cache:
-            bond_cache[height] = _wall_bond(part_at(height))
+            bond_cache[height] = _timed(clock, "region_polygon_s", _wall_bond, part_at(height))
         return bond_cache[height]
 
     def mod_at(index: int, height: float):
         key = (index, height)
         if key not in mod_cache:
-            mod_cache[key] = section_machine_polygon(
+            mod_cache[key] = _timed(
+                clock,
+                "region_section_s",
+                section_machine_polygon,
                 regions[index]["triangles"],
                 height,
                 y_off,
@@ -700,7 +755,7 @@ def _measure_region(
         for section in mod_sections:
             if section is None or section.is_empty:
                 continue
-            outside_geom = _polygonal(outside_geom.difference(section))
+            outside_geom = _timed(clock, "region_polygon_s", _poly_difference, outside_geom, section)
         layer_segments = by_height.get(height, [])
         prepared_layers.append(
             (
@@ -709,7 +764,7 @@ def _measure_region(
                 mod_sections,
                 outside_geom,
                 layer_segments,
-                _layer_lines(layer_segments),
+                _timed(clock, "region_clip_s", _layer_lines, layer_segments),
                 bond_at(height),
             )
         )
@@ -739,7 +794,7 @@ def _measure_region(
         z_vals: list[float] = []
         segment_count = 0
         for height, sparse, mod_sections, outside_geom, layer_segments, lines, bond in prepared_layers:
-            inside = _polygonal(sparse.intersection(mod_sections[index]))
+            inside = _timed(clock, "region_polygon_s", _poly_intersection, sparse, mod_sections[index])
             inside_ok = inside.area >= _MIN_REGION_AREA
             outside_ok = outside_geom.area >= _MIN_REGION_AREA
             if inside_ok and not outside_ok:
@@ -755,29 +810,41 @@ def _measure_region(
                 continue
             layers += 1
             area_in += float(inside.area)
-            clipped, deposited = _clipped_deposit(layer_segments, inside, lines=lines)
+            clipped, deposited = _timed(
+                clock, "region_clip_s", _clipped_deposit, layer_segments, inside, lines=lines
+            )
             len_in += clipped
             vol_in += deposited
             base = baseline_cache.get(height)
             if base is None:
-                base = _baseline_pack(outside_geom, lines, bond)
+                base = _baseline_pack(outside_geom, lines, bond, phase_clock=clock)
                 baseline_cache[height] = base
             area_out += base["area"]
             len_out += base["len"]
             vol_out += base["vol"]
             if not bond.is_empty:
-                core = _polygonal(inside.difference(bond))
-                band = _polygonal(inside.intersection(bond))
+                core = _timed(clock, "region_polygon_s", _poly_difference, inside, bond)
+                band = _timed(clock, "region_polygon_s", _poly_intersection, inside, bond)
             else:
                 core = inside
                 band = Polygon()
             if core.area >= _MIN_REGION_AREA:
                 area_core += float(core.area)
-                core_len, core_vol = _clipped_deposit(layer_segments, core, lines=lines)
+                core_len, core_vol = _timed(
+                    clock, "region_clip_s", _clipped_deposit, layer_segments, core, lines=lines
+                )
                 len_core += core_len
                 vol_core += core_vol
             if band.area >= 0.05:
-                band_len, band_vol = _clipped_deposit(layer_segments, band, lines=lines, min_area=0.05)
+                band_len, band_vol = _timed(
+                    clock,
+                    "region_clip_s",
+                    _clipped_deposit,
+                    layer_segments,
+                    band,
+                    lines=lines,
+                    min_area=0.05,
+                )
                 len_bond += band_len
                 vol_bond += band_vol
             if base["core_area"] >= _MIN_REGION_AREA:
@@ -797,36 +864,40 @@ def _measure_region(
             span = _model_z_span(inside, y_off)
             if span is not None:
                 z_vals.extend(span)
-        ratio = None
-        if (
-            full_cover == 0
-            and area_in >= _MIN_REGION_AREA
-            and area_out >= _MIN_REGION_AREA
-            and len_out > 0
-            and vol_out > 0
-        ):
-            def _apart(vol_a, len_a, vol_b, len_b) -> bool:
-                if min(len_a, len_b) <= 1.0 or vol_a <= 0 or vol_b <= 0:
-                    return False
-                rate_a = vol_a / len_a
-                rate_b = vol_b / len_b
-                return rate_a > rate_b * _BOND_FULL_RATIO or rate_b > rate_a * _BOND_FULL_RATIO
+        def _density_ratio():
+            ratio = None
+            if (
+                full_cover == 0
+                and area_in >= _MIN_REGION_AREA
+                and area_out >= _MIN_REGION_AREA
+                and len_out > 0
+                and vol_out > 0
+            ):
+                def _apart(vol_a, len_a, vol_b, len_b) -> bool:
+                    if min(len_a, len_b) <= 1.0 or vol_a <= 0 or vol_b <= 0:
+                        return False
+                    rate_a = vol_a / len_a
+                    rate_b = vol_b / len_b
+                    return rate_a > rate_b * _BOND_FULL_RATIO or rate_b > rate_a * _BOND_FULL_RATIO
 
-            pad_apart = _apart(vol_bond, len_bond, vol_core, len_core)
-            base_apart = _apart(vol_out_bond, len_out_bond, vol_out_core, len_out_core)
-            use_core = (
-                (pad_apart or base_apart)
-                and len_core > 1.0
-                and area_core >= _MIN_REGION_AREA
-                and vol_core > 0
-                and len_out_core > 1.0
-                and area_out_core >= _MIN_REGION_AREA
-                and vol_out_core > 0
-            )
-            if use_core:
-                ratio = (vol_core / area_core) / (vol_out_core / area_out_core)
-            else:
-                ratio = (vol_in / area_in) / (vol_out / area_out)
+                pad_apart = _apart(vol_bond, len_bond, vol_core, len_core)
+                base_apart = _apart(vol_out_bond, len_out_bond, vol_out_core, len_out_core)
+                use_core = (
+                    (pad_apart or base_apart)
+                    and len_core > 1.0
+                    and area_core >= _MIN_REGION_AREA
+                    and vol_core > 0
+                    and len_out_core > 1.0
+                    and area_out_core >= _MIN_REGION_AREA
+                    and vol_out_core > 0
+                )
+                if use_core:
+                    ratio = (vol_core / area_core) / (vol_out_core / area_out_core)
+                else:
+                    ratio = (vol_in / area_in) / (vol_out / area_out)
+            return ratio
+
+        ratio = _timed(clock, "region_verdict_s", _density_ratio)
         measured.append(
             {
                 "area_in": area_in,
@@ -852,13 +923,17 @@ def analyze_regions(
     y_off: float,
     part_tris=None,
     wall_inset_mm: float | None = None,
+    phase_clock=None,
 ) -> dict:
     """Compare each modifier's sparse infill with the rest of the part.
 
     ``part_tris`` is the placed part mesh. Without it there is no geometry
     to measure, and the region is not verified.
+    ``phase_clock`` collects spans for the caller. It is not stored on the
+    returned measurement.
     """
-    segments, grouped, heights, shells = _index_sparse(gcode, y_off)
+    clock = _active_region_clock(phase_clock)
+    segments, grouped, heights, shells = _timed(clock, "region_parse_s", _index_sparse, gcode, y_off)
     inset = SPARSE_INSET_MM if wall_inset_mm is None else float(wall_inset_mm)
     if part_tris is None:
         rows = [
@@ -886,46 +961,52 @@ def analyze_regions(
             grouped=grouped,
             heights=heights,
             shells=shells,
+            phase_clock=clock,
         )
-    reports = []
-    for region, row in zip(regions, rows):
-        requested = _percent(region["density"])
-        measured = None if row["ratio"] is None else global_density_pct * row["ratio"]
-        verified, reason = _verdict(
-            measured,
-            requested,
-            global_density_pct,
-            row["area_in"],
-            row["area_out"],
-            row["len_out"],
-            full_cover=row.get("full_cover", 0),
-        )
-        overlap = _intersection_volume(region, part_bounds)
-        volume = _box_volume(region)
-        z_vals = row["z_vals"]
-        reports.append(
-            {
-                "id": region.get("id"),
-                "requested_pct": region["density"],
-                "measured_pct": None if measured is None else round(measured, 2),
-                "method": "deposit" if measured is not None else "none",
-                "spacing_mm": None,
-                "base_spacing_mm": None,
-                "length_mm": round(row["len_in"], 2),
-                "base_length_mm": round(row["len_out"], 2),
-                "length_pct": None if measured is None else round(measured, 2),
-                "area_in_mm2": round(row["area_in"], 2),
-                "area_out_mm2": round(row["area_out"], 2),
-                "overlap_mm3": round(overlap, 1),
-                "overlap_fraction": round(overlap / volume, 3) if volume else 0.0,
-                "layers": row["layers"],
-                "z_min_mm": None if not z_vals else round(min(z_vals), 2),
-                "z_max_mm": None if not z_vals else round(max(z_vals), 2),
-                "segments": row["segments"],
-                "verified": verified,
-                "reason": reason,
-            }
-        )
+
+    def _accept():
+        accepted = []
+        for region, row in zip(regions, rows):
+            requested = _percent(region["density"])
+            measured = None if row["ratio"] is None else global_density_pct * row["ratio"]
+            verified, reason = _verdict(
+                measured,
+                requested,
+                global_density_pct,
+                row["area_in"],
+                row["area_out"],
+                row["len_out"],
+                full_cover=row.get("full_cover", 0),
+            )
+            overlap = _intersection_volume(region, part_bounds)
+            volume = _box_volume(region)
+            z_vals = row["z_vals"]
+            accepted.append(
+                {
+                    "id": region.get("id"),
+                    "requested_pct": region["density"],
+                    "measured_pct": None if measured is None else round(measured, 2),
+                    "method": "deposit" if measured is not None else "none",
+                    "spacing_mm": None,
+                    "base_spacing_mm": None,
+                    "length_mm": round(row["len_in"], 2),
+                    "base_length_mm": round(row["len_out"], 2),
+                    "length_pct": None if measured is None else round(measured, 2),
+                    "area_in_mm2": round(row["area_in"], 2),
+                    "area_out_mm2": round(row["area_out"], 2),
+                    "overlap_mm3": round(overlap, 1),
+                    "overlap_fraction": round(overlap / volume, 3) if volume else 0.0,
+                    "layers": row["layers"],
+                    "z_min_mm": None if not z_vals else round(min(z_vals), 2),
+                    "z_max_mm": None if not z_vals else round(max(z_vals), 2),
+                    "segments": row["segments"],
+                    "verified": verified,
+                    "reason": reason,
+                }
+            )
+        return accepted
+
+    reports = _timed(clock, "region_verdict_s", _accept)
     return {
         "prepared": len(regions),
         "verified": sum(1 for item in reports if item["verified"]),
@@ -1021,15 +1102,20 @@ def verify_sliced_regions(
     y_offset_fallback: float | None = None,
     engine: str | None = None,
     placement: dict | None = None,
+    phase_clock=None,
 ) -> dict:
     """Place the 3MF the same way the slice did, then measure each modifier.
 
     ``placement`` is the meta from the prepare that already fed the slicer.
     When it is missing, this prepares again. Either way the G-code is scored
     against the placed meshes, not against the toolpath's own report.
+
+    ``phase_clock`` receives the regional spans. The measurement dict stays
+    free of timing, so a reused placement compares equal to a fresh prepare.
     """
     from server.threemf_modifiers import prepare_belt_3mf
 
+    clock = _active_region_clock(phase_clock)
     ready = (
         placement is not None
         and placement.get("placed_main_stl")
@@ -1037,10 +1123,10 @@ def verify_sliced_regions(
         and placement.get("placed_modifiers") is not None
         and placement.get("placed_main_bounds")
     )
-    t_load = time.perf_counter()
-    if ready:
-        part_tris, regions, part_bounds = _load_placement(placement)
-    else:
+
+    def _load():
+        if ready:
+            return _load_placement(placement)
         direction = "toe_first" if material == "apex_core" else print_direction
         with tempfile.TemporaryDirectory(prefix="region_infill_") as tmp:
             _dest, meta = prepare_belt_3mf(
@@ -1052,8 +1138,9 @@ def verify_sliced_regions(
             # Read the placed solid before this directory is removed. Modifier
             # triangles are already in memory on the meta dict; copy them so the
             # verdict does not keep a path into the temp dir.
-            part_tris, regions, part_bounds = _load_placement(meta)
-    load_s = time.perf_counter() - t_load
+            return _load_placement(meta)
+
+    part_tris, regions, part_bounds = _timed(clock, "region_load_s", _load)
     if not regions:
         return {
             "prepared": 0,
@@ -1061,19 +1148,13 @@ def verify_sliced_regions(
             "global_density_pct": global_density_pct,
             "base_segments": 0,
             "regions": [],
-            "phase_s": {"region_load_s": max(0.0, load_s), "region_measure_s": 0.0},
         }
-    t_measure = time.perf_counter()
-    report = analyze_regions(
+    return analyze_regions(
         gcode,
         regions=regions,
         part_bounds=part_bounds,
         global_density_pct=global_density_pct,
         y_off=resolve_y_offset(material, y_offset_fallback, engine, gcode),
         part_tris=part_tris,
+        phase_clock=clock,
     )
-    report["phase_s"] = {
-        "region_load_s": max(0.0, load_s),
-        "region_measure_s": max(0.0, time.perf_counter() - t_measure),
-    }
-    return report

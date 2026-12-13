@@ -56,5 +56,17 @@ def region_phase_keys() -> tuple[str, ...]:
     return tuple(clock_module().REGION_PHASE_KEYS)
 
 
+def phase_profile_enabled(explicit: bool | None = None) -> bool:
+    return clock_module().phase_profile_enabled(explicit)
+
+
+def new_phase_clock(enabled: bool | None = None, keys=None):
+    """A clock for slice keys, or for ``keys`` when the caller names them."""
+    module = clock_module()
+    if keys is None:
+        return module.PhaseClock(enabled)
+    return module.PhaseClock(enabled, keys=keys)
+
+
 SLICE_PHASE_KEYS = slice_phase_keys()
 REGION_PHASE_KEYS = region_phase_keys()
