@@ -5036,7 +5036,212 @@ def _previous_wall_grid(moves):
     return _PrintedEdgeGrid(edges) if edges else None
 
 
-def _park_offbelt_entry(start, end, prev_moves, prev_plan):
+# Same rim ``motion_defects`` allows. A wider pad still leaves a tail on the
+# layer that receives the whole chord (measured buf_mm=0.50 on the previous
+# outline). The handoff sits strictly inside the shared rim so %.3f rounding
+# cannot step back outside.
+_ENTRY_RIM_MM = 0.6
+_HANDOFF_INSET_MM = 0.05
+
+
+def _primary_polygon(zone):
+    if zone is None or zone.is_empty:
+        return None
+    if zone.geom_type == "Polygon":
+        return zone
+    if zone.geom_type == "MultiPolygon":
+        parts = [part for part in zone.geoms if not part.is_empty and part.area > 0.0]
+        if parts:
+            return max(parts, key=lambda part: part.area)
+    return None
+
+
+def _geom_lines(geom):
+    if geom is None or geom.is_empty:
+        return []
+    kind = geom.geom_type
+    if kind == "LineString":
+        return [geom] if geom.length > 1e-6 else []
+    if kind == "MultiLineString":
+        return [part for part in geom.geoms if part.length > 1e-6]
+    if kind == "GeometryCollection":
+        lines = []
+        for part in geom.geoms:
+            lines.extend(_geom_lines(part))
+        return lines
+    return []
+
+
+def _shared_entry_rim(prev_zone, next_zone):
+    """Where both 0.6 mm rims overlap, pulled in so the printed point stays inside.
+
+    The pad is not widened. A seam that has stepped past this rim is split
+    here instead of being kept as one chord on either layer.
+    """
+    both = prev_zone.buffer(_ENTRY_RIM_MM).intersection(next_zone.buffer(_ENTRY_RIM_MM))
+    if both.is_empty:
+        return None
+    if not both.is_valid:
+        both = both.buffer(0)
+        if both.is_empty:
+            return None
+    inner = both.buffer(-_HANDOFF_INSET_MM)
+    if not inner.is_valid:
+        inner = inner.buffer(0)
+    if inner.is_empty or inner.area < 1e-6:
+        return both
+    return inner
+
+
+def _handoff_candidates(start, end, shared):
+    """Points in the shared rim. The chord's overlap is tried first."""
+    chord = LineString([start, end])
+    found = []
+    seen = set()
+
+    def add(point):
+        if point is None or point.is_empty:
+            return
+        key = (round(float(point.x), 4), round(float(point.y), 4))
+        if key in seen:
+            return
+        seen.add(key)
+        found.append((float(point.x), float(point.y)))
+
+    hit = chord.intersection(shared)
+    pieces = _geom_lines(hit)
+    pieces.sort(key=lambda line: line.length, reverse=True)
+    for piece in pieces[:3]:
+        for frac in (0.5, 0.35, 0.65, 0.2, 0.8):
+            add(piece.interpolate(frac, normalized=True))
+    if hit.geom_type == "Point":
+        add(hit)
+    elif hit.geom_type == "MultiPoint":
+        for point in hit.geoms:
+            add(point)
+    add(nearest_points(chord, shared)[1])
+    add(shared.representative_point())
+    return found
+
+
+def _emit_stable_path(path):
+    """Drop points the G1 emitter would skip, so the checked chords are the emitted ones."""
+    if not path:
+        return path
+    kept = [(float(path[0][0]), float(path[0][1]))]
+    for point in path[1:-1]:
+        prev = kept[-1]
+        x, y = float(point[0]), float(point[1])
+        if abs(x - prev[0]) < 5e-4 and abs(y - prev[1]) < 5e-4:
+            continue
+        kept.append((x, y))
+    end = (float(path[-1][0]), float(path[-1][1]))
+    prev = kept[-1]
+    if abs(end[0] - prev[0]) < 5e-4 and abs(end[1] - prev[1]) < 5e-4:
+        kept[-1] = end
+    else:
+        kept.append(end)
+    return kept
+
+
+def _accept_rim_path(path, start, goal, zone, zone_prep):
+    if not path or len(path) < 2:
+        return None
+    cleaned = _dedupe_path(path)
+    cleaned = _emit_stable_path(cleaned)
+    if len(cleaned) < 2:
+        return None
+    cleaned[0] = (float(start[0]), float(start[1]))
+    cleaned[-1] = (float(goal[0]), float(goal[1]))
+    if not _path_stays_in_zone(cleaned, zone, zone_prep):
+        return None
+    printed = [_printed_point(point) for point in cleaned]
+    if not _path_stays_in_zone(printed, zone, zone_prep):
+        return None
+    return cleaned
+
+
+def _route_within_rim(start, goal, zone, zone_prep, grid):
+    """A travel from ``start`` to ``goal`` that stays inside this layer's 0.6 mm rim.
+
+    The straight chord is used when it already stays. A concave outline, or a
+    chord that only meets the rim at its ends, walks the polygon. The printed
+    millimetre is checked too: ``%.3f`` is what ``motion_defects`` measures.
+    """
+    start = (float(start[0]), float(start[1]))
+    goal = (float(goal[0]), float(goal[1]))
+    if float(Point(start).distance(zone)) > _ENTRY_RIM_MM + 1e-6:
+        return None
+    if float(Point(goal).distance(zone)) > _ENTRY_RIM_MM + 1e-6:
+        return None
+    if math.hypot(goal[0] - start[0], goal[1] - start[1]) < 1e-6:
+        return [start, goal]
+    straight = _accept_rim_path([start, goal], start, goal, zone, zone_prep)
+    if straight is not None and not _path_hits_grid(straight, grid):
+        return straight
+    fallback = straight
+    poly = _primary_polygon(zone)
+    if poly is not None:
+        from comb_travel import route_in_polygon
+
+        routed = route_in_polygon(start, goal, poly)
+        if routed and len(routed) >= 2:
+            walked = _accept_rim_path(
+                [(float(point[0]), float(point[1])) for point in routed],
+                start,
+                goal,
+                zone,
+                zone_prep,
+            )
+            if walked is not None and not _path_hits_grid(walked, grid):
+                return walked
+            if fallback is None:
+                fallback = walked
+    return fallback
+
+
+def _split_layer_entry_handoff(start, end, prev_moves, prev_plan, next_plan, next_moves=None):
+    """Split a layer-entry chord on the two outlines.
+
+    The prefix ends at a handoff in both 0.6 mm rims and stays in the previous
+    rim. The suffix starts at that handoff and stays in the new rim through
+    the new seam. Returns ``(prefix, suffix)``, or None when the rims do not
+    meet. Belt advance and extrusion are not involved.
+    """
+    if next_plan is None:
+        return None
+    prev_zone, prev_prep = _layer_zone_prep(prev_plan)
+    next_zone, next_prep = _layer_zone_prep(next_plan)
+    if prev_zone is None or next_zone is None:
+        return None
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    shared = _shared_entry_rim(prev_zone, next_zone)
+    if shared is None:
+        return None
+    prev_grid = _previous_wall_grid(prev_moves)
+    next_grid = _previous_wall_grid(next_moves) if next_moves is not None else None
+    for handoff in _handoff_candidates(start, end, shared):
+        prefix = _route_within_rim(start, handoff, prev_zone, prev_prep, prev_grid)
+        if prefix is None:
+            continue
+        suffix = _route_within_rim(prefix[-1], end, next_zone, next_prep, next_grid)
+        if suffix is None:
+            continue
+        suffix[0] = prefix[-1]
+        if not _path_stays_in_zone(prefix, prev_zone, prev_prep):
+            continue
+        if not _path_stays_in_zone(suffix, next_zone, next_prep):
+            continue
+        if not _path_stays_in_zone([_printed_point(point) for point in prefix], prev_zone, prev_prep):
+            continue
+        if not _path_stays_in_zone([_printed_point(point) for point in suffix], next_zone, next_prep):
+            continue
+        return prefix, suffix
+    return None
+
+
+def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_moves=None):
     """Walk a lifted-seam entry while the nozzle is still inside the previous layer.
 
     ``_route_belt_gap_before_advance`` only accepts ends on Y 0.090. After a
@@ -5046,6 +5251,11 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan):
     an unrouted leak. The straight move is kept when it already stays in
     this outline and off the beads. Otherwise the same routers the belt gap
     uses walk it here.
+
+    When the new seam has stepped past this outline, or the chord leaves it
+    at any distance or angle, the move is split at the outlines instead of
+    abandoned. The return is then ``(prefix, suffix)``. A list is still the
+    whole chord parked on this layer. None means no in-rim handoff exists.
     """
     zone, zone_prep = _layer_zone_prep(prev_plan)
     if zone is None:
@@ -5054,10 +5264,12 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan):
     end = (float(end[0]), float(end[1]))
     if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-3:
         return None
-    # The new seam has to sit in this outline. A part that grew past it
-    # cannot be finished before the advance.
+    # Past the 0.6 mm rim the whole chord cannot be finished on this layer.
+    # Split it on the boundaries. Do not grow the rim to swallow the seam.
     if not _point_near_zone(end, zone):
-        return None
+        return _split_layer_entry_handoff(
+            start, end, prev_moves, prev_plan, next_plan, next_moves
+        )
     grid = _previous_wall_grid(prev_moves)
 
     def usable(path):
@@ -5100,7 +5312,9 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan):
         routed[-1] = end
         if usable(routed):
             return routed
-    return None
+    # The chord leaves this outline. Hand the in-rim prefix to this layer and
+    # the in-rim suffix to the next one, at whatever distance or angle.
+    return _split_layer_entry_handoff(start, end, prev_moves, prev_plan, next_plan, next_moves)
 
 
 def _layer_entry(prev, moves, plan):
@@ -7337,6 +7551,17 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             and _path_stays_in_zone(routed, zone, zone_prep)
         )
 
+    def _keep_tag(path, tag):
+        """Fallback only names a travel that still lies in the outline.
+
+        An unrouted chord that could not be brought back inside stays
+        unrouted. Retagging it fallback made travel_inside log unrouted=0
+        while the buffer check still failed.
+        """
+        if tag == "unrouted" and zone is not None and not _path_stays_in_zone(path, zone, zone_prep):
+            return "unrouted"
+        return "fallback"
+
     updated = []
     for kind, pts, width, speed, tag in moves:
         if kind != "travel" or not pts or len(pts) < 2:
@@ -7390,7 +7615,7 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             routed = _route_notch_channel(path[0], path[-1], outers, inners, grid, zone, zone_prep)
         if not usable(routed):
             # No wall-free path. Keep the flags-off travel and retract it.
-            updated.append((kind, path, width, speed, "fallback"))
+            updated.append((kind, path, width, speed, _keep_tag(path, tag)))
             continue
         kept = list(routed)
         routed = _drop_collinear_travel(routed, grid)
@@ -7400,7 +7625,7 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         if not usable(routed):
             routed = kept
         if not usable(routed):
-            updated.append((kind, path, width, speed, "fallback"))
+            updated.append((kind, path, width, speed, _keep_tag(path, tag)))
             continue
         home = _assign_wall_loop(routed[0], outers)
         dest = _assign_wall_loop(routed[-1], outers)
@@ -7835,12 +8060,41 @@ def build_gcode(
                     entry[1][0], entry[1][-1], moves_by_layer[-1], prev_plan
                 )
             if parked is None and _entry_leaves_outline(entry[1], plan):
-                parked = _park_offbelt_entry(
-                    entry[1][0], entry[1][-1], moves_by_layer[-1], prev_plan
+                routed = _park_offbelt_entry(
+                    entry[1][0],
+                    entry[1][-1],
+                    moves_by_layer[-1],
+                    prev_plan,
+                    next_plan=plan,
+                    next_moves=moves,
                 )
+                # A list is the whole chord, parked before the advance. A pair
+                # is the boundary split: prefix on this layer, suffix on the next.
+                if isinstance(routed, tuple):
+                    prefix, suffix = routed
+                    prev_zone, prev_prep = _layer_zone_prep(prev_plan)
+                    new_zone, new_prep = _layer_zone_prep(plan)
+                    prefix_ok = (
+                        prefix is not None
+                        and len(prefix) >= 2
+                        and _path_stays_in_zone(prefix, prev_zone, prev_prep)
+                    )
+                    suffix_ok = (
+                        suffix is not None
+                        and len(suffix) >= 2
+                        and _path_stays_in_zone(suffix, new_zone, new_prep)
+                    )
+                    if prefix_ok and suffix_ok:
+                        moves_by_layer[-1].append(("travel", prefix, None, PROD_TRAVEL, "interior"))
+                        entry = ("travel", suffix, None, PROD_TRAVEL, "interior")
+                elif routed is not None:
+                    parked = routed
             if parked is not None:
-                moves_by_layer[-1].append(("travel", parked, None, PROD_TRAVEL, "interior"))
-                entry = None
+                prev_zone, prev_prep = _layer_zone_prep(prev_plan)
+                # The whole chord is parked only when it stays in the previous rim.
+                if _path_stays_in_zone(parked, prev_zone, prev_prep):
+                    moves_by_layer[-1].append(("travel", parked, None, PROD_TRAVEL, "interior"))
+                    entry = None
         if entry is not None:
             moves = [entry] + moves
         # Finish on this layer's seam. The next belt advance then starts on the
