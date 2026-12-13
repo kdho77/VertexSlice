@@ -17,7 +17,8 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.requests import Request
 from starlette.responses import Response
 
-from server import build_info
+from server import build_info, runtime_fingerprint
+from server.phase_profile import REGION_PHASE_KEYS, format_phase_tokens, phase_summary
 from server.job_store import StoredJob, job_store_from_env
 from server.jobs import (
     DEFAULT_RETENTION_S,
@@ -92,7 +93,13 @@ if os.environ.get("VERTEXSLICE_SLICE_CHILD") != "1":
 @app.get("/health")
 def health():
     # "build" keys OrthoCAD's G-code cache: a different build never reuses cached G-code.
-    return {"status": "ok", "service": "vertexslice-slicer", "build": build_info.current_build()}
+    # runtime_fingerprint is additive. It names the loaded runtime files.
+    return {
+        "status": "ok",
+        "service": "vertexslice-slicer",
+        "build": build_info.current_build(),
+        "runtime_fingerprint": runtime_fingerprint.current_fingerprint(),
+    }
 
 
 @app.get("/v1/materials")
@@ -200,13 +207,27 @@ async def _validated_slice(
     )
 
 
-def _phase_headers(stats: dict, prep_s: float, region_s: float) -> dict[str, str]:
-    """Prep and region are new. X-Slice-Seconds stays the slice elapsed_s string."""
-    return {
+def _phase_headers(
+    stats: dict,
+    prep_s: float,
+    region_s: float,
+    region_phases: dict | None = None,
+) -> dict[str, str]:
+    """Prep and region are new. X-Slice-Seconds stays the slice elapsed_s string.
+
+    Slice and region phase headers are added only when that slice measured them.
+    """
+    headers = {
         "X-Slice-Seconds": str(stats.get("elapsed_s", "")),
         "X-Prep-Seconds": f"{max(0.0, prep_s):.3f}",
         "X-Region-Verify-Seconds": f"{max(0.0, region_s):.3f}",
     }
+    raw = stats.get("slice_phases") if isinstance(stats, dict) else None
+    if isinstance(raw, dict):
+        headers["X-Slice-Phases"] = format_phase_tokens(phase_summary(raw))
+    if isinstance(region_phases, dict):
+        headers["X-Region-Phases"] = format_phase_tokens(phase_summary(region_phases, keys=REGION_PHASE_KEYS))
+    return headers
 
 
 def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
@@ -240,6 +261,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
         sliced_text = gcode_path.read_text(encoding="utf-8", errors="replace")
         region_report = None
         region_s = 0.0
+        region_phases = None
         if is_3mf_file(dest, filename=prepared.filename):
             from server.region_infill import format_region_failure, verify_sliced_regions
 
@@ -261,8 +283,12 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                 placement=placement,
             )
             region_s = time.perf_counter() - t_region
+            if isinstance(region_report, dict):
+                raw_phases = region_report.get("phase_s")
+                if isinstance(raw_phases, dict):
+                    region_phases = raw_phases
             if region_report["prepared"] and region_report["verified"] < region_report["prepared"]:
-                phase = _phase_headers(stats, prep_s, region_s)
+                phase = _phase_headers(stats, prep_s, region_s, region_phases)
                 raise HTTPException(
                     status_code=422,
                     detail=format_region_failure(region_report),
@@ -287,7 +313,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                 )
             except PrinterLimitError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
-        phase = _phase_headers(stats, prep_s, region_s)
+        phase = _phase_headers(stats, prep_s, region_s, region_phases)
         headers = {
             **phase,
             "X-Peak-RSS-KB": str(stats.get("peak_rss_kb") or ""),
@@ -379,6 +405,13 @@ def log_startup() -> None:
         slice_executor_from_env(),
         native_time_limit_s(),
         shown,
+    )
+    fingerprint = runtime_fingerprint.current_fingerprint()
+    logger.info(
+        "startup runtime_fingerprint files_sha256=%s git_sha=%s image=%s",
+        fingerprint["files_sha256"],
+        fingerprint["git_sha"] or "unset",
+        fingerprint["image"] or "unset",
     )
 
     def _wait_for_build() -> None:

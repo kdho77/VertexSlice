@@ -211,8 +211,21 @@ def log_slice_timing(
     if not total and arrived_at is not None:
         total = f"{max(0.0, (_utcnow() - arrived_at).total_seconds()):.3f}"
     outcome = "ok" if item.error is None else type(item.error).__name__
+    printer = headers.get("X-Printer", "")
+    if not printer and item.stored is not None:
+        printer = str(getattr(item.stored, "printer_id", "") or "")
+    message = (
+        "slice_timing queue_wait_s=%s prep_s=%s slice_s=%s region_verify_s=%s total_s=%s "
+        "profile=%s material=%s suffix=%s outcome=%s printer=%s"
+    )
+    phases = headers.get("X-Slice-Phases", "").strip()
+    region_phases = headers.get("X-Region-Phases", "").strip()
+    if phases:
+        message += " " + phases
+    if region_phases:
+        message += " " + region_phases
     configure_slice_logger().info(
-        "slice_timing queue_wait_s=%s prep_s=%s slice_s=%s region_verify_s=%s total_s=%s profile=%s material=%s suffix=%s outcome=%s",
+        message,
         queue,
         headers.get("X-Prep-Seconds", ""),
         headers.get("X-Slice-Seconds", ""),
@@ -222,6 +235,7 @@ def log_slice_timing(
         material_id,
         suffix,
         outcome,
+        printer,
     )
 
 

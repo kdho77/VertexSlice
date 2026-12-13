@@ -42,6 +42,7 @@ from __future__ import annotations
 import math
 import re
 import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
@@ -1036,6 +1037,7 @@ def verify_sliced_regions(
         and placement.get("placed_modifiers") is not None
         and placement.get("placed_main_bounds")
     )
+    t_load = time.perf_counter()
     if ready:
         part_tris, regions, part_bounds = _load_placement(placement)
     else:
@@ -1051,6 +1053,7 @@ def verify_sliced_regions(
             # triangles are already in memory on the meta dict; copy them so the
             # verdict does not keep a path into the temp dir.
             part_tris, regions, part_bounds = _load_placement(meta)
+    load_s = time.perf_counter() - t_load
     if not regions:
         return {
             "prepared": 0,
@@ -1058,8 +1061,10 @@ def verify_sliced_regions(
             "global_density_pct": global_density_pct,
             "base_segments": 0,
             "regions": [],
+            "phase_s": {"region_load_s": max(0.0, load_s), "region_measure_s": 0.0},
         }
-    return analyze_regions(
+    t_measure = time.perf_counter()
+    report = analyze_regions(
         gcode,
         regions=regions,
         part_bounds=part_bounds,
@@ -1067,3 +1072,8 @@ def verify_sliced_regions(
         y_off=resolve_y_offset(material, y_offset_fallback, engine, gcode),
         part_tris=part_tris,
     )
+    report["phase_s"] = {
+        "region_load_s": max(0.0, load_s),
+        "region_measure_s": max(0.0, time.perf_counter() - t_measure),
+    }
+    return report
