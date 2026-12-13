@@ -2,9 +2,9 @@
 
 Both printers share the existing slicing profiles and material profiles.
 Apex V2 export is the slicer's own text. Apex V1 changes only the machine
-bookends, firmware commands, build-volume check, and a constant X shift
-onto the 270 mm belt. Geometry, E values, speeds, and the Y start are not
-recomputed.
+bookends, firmware commands, build-volume check, a constant X shift onto
+the 270 mm belt, and a forward belt index at the end of the job. Geometry,
+E values, speeds, and the Y start are not recomputed.
 
 No iFactory / RepRapFirmware config and no Apex V1 sample G-code were found
 in this repo. ``M140`` / ``M190`` are emitted as specified. On a physical
@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 import sys
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -38,6 +39,15 @@ APEX_V1_X_TRANSLATION_MM = APEX_V1_X_CENTER_MM - APEX_INSOLE_X_CENTER_MM
 APEX_V1_Y_TRAVEL_FLOOR_MM = 0.090
 APEX_V1_DEFAULT_BED_C = 60
 APEX_V2_BED_X_MM = 250.0
+
+# Calibrated Apex V1 belt circumference. The previous slicer returned the belt
+# to the same physical section with absolute ``G1 Z740`` (the end block the
+# Apex V1 exporter replaces). 740 is an integer, so it is exact. The end move
+# is derived from this length minus the startup travel measured from the start
+# G-code. Do not store the compensated figure (709.82 at the current start).
+APEX_V1_BELT_REVOLUTION_MM = Decimal("740")
+# Explicit index feed from the Apex V1 end sequence. 600 mm/min is 10 mm/s.
+APEX_V1_BELT_INDEX_FEED_MM_MIN = Decimal("600")
 
 # Commands the Apex V1 RepRapFirmware / Repetier path must not execute.
 # PRINT_START / PRINT_END are Klipper macros on the Apex V2 machine profile.
@@ -106,27 +116,10 @@ M117 Apex V1 Printing
 M83\
 """
 
-# One shutdown. The Apex V2 end block is not appended after this.
-APEX_V1_END_GCODE = """\
-M83
-G1 E-1 F1800
-
-M107
-M106 P1 S0
-
-G90
-G28 Y
-G28 X
-
-M104 S0
-M140 S0
-
-G92 Z0
-G92 E0
-M82
-
-M117 Print Complete\
-"""
+# G-code axis letters on ``G28``. A bare ``G28 Y`` has no numeric word, so the
+# motion parser will not see Y. Homing Z (or every axis) would drop the belt
+# position this index math has to follow.
+_G28_AXIS_RE = re.compile(r"\b([XYZ])\b", re.IGNORECASE)
 
 
 class UnknownPrinter(ValueError):
@@ -155,6 +148,9 @@ class PrinterSpec:
     extrusion_mode: str
     belt_angle_deg: float
     y_travel_floor_mm: float | None
+    # None on Apex V2: that machine must not gain belt-index moves.
+    belt_revolution_mm: Decimal | None = None
+    belt_index_feed_mm_min: Decimal | None = None
 
 
 _PRINTERS: dict[str, PrinterSpec] = {
@@ -187,6 +183,8 @@ _PRINTERS: dict[str, PrinterSpec] = {
         extrusion_mode="relative",
         belt_angle_deg=45.0,
         y_travel_floor_mm=APEX_V1_Y_TRAVEL_FLOOR_MM,
+        belt_revolution_mm=APEX_V1_BELT_REVOLUTION_MM,
+        belt_index_feed_mm_min=APEX_V1_BELT_INDEX_FEED_MM_MIN,
     ),
 }
 
@@ -244,6 +242,9 @@ def list_printers() -> dict:
         }
         if spec.y_travel_floor_mm is not None:
             row["y_travel_floor_mm"] = spec.y_travel_floor_mm
+        if spec.belt_revolution_mm is not None and spec.belt_index_feed_mm_min is not None:
+            row["belt_revolution_mm"] = float(spec.belt_revolution_mm)
+            row["belt_index_feed_mm_min"] = float(spec.belt_index_feed_mm_min)
         printers.append(row)
     return {
         "default": DEFAULT_PRINTER_ID,
@@ -287,6 +288,189 @@ def _words(line: str) -> dict[str, float]:
     for match in _WORD_RE.finditer(code):
         found[match.group(1).upper()] = float(match.group(2))
     return found
+
+
+def _decimal_words(line: str) -> dict[str, Decimal]:
+    code = line.split(";", 1)[0]
+    found: dict[str, Decimal] = {}
+    for match in _WORD_RE.finditer(code):
+        found[match.group(1).upper()] = Decimal(match.group(2))
+    return found
+
+
+def _g28_axes(line: str) -> set[str]:
+    code = line.split(";", 1)[0]
+    return {match.group(1).upper() for match in _G28_AXIS_RE.finditer(code)}
+
+
+@dataclass(frozen=True)
+class BeltFrame:
+    """Belt coordinate frame. ``travel_mm`` is net Z since this frame started."""
+
+    logical_mm: Decimal
+    travel_mm: Decimal
+    peak_mm: Decimal
+    absolute: bool
+
+
+def _fresh_belt_frame() -> BeltFrame:
+    return BeltFrame(
+        logical_mm=Decimal(0),
+        travel_mm=Decimal(0),
+        peak_mm=Decimal(0),
+        absolute=True,
+    )
+
+
+def apply_belt_line(frame: BeltFrame, line: str) -> BeltFrame:
+    """Advance ``frame`` by one line. ``G92 Z`` changes the logical Z only."""
+    token = _command_token(line)
+    if not token:
+        return frame
+    words = _decimal_words(line)
+    logical = frame.logical_mm
+    travel = frame.travel_mm
+    peak = frame.peak_mm
+    absolute = frame.absolute
+    if token == "G90":
+        absolute = True
+    elif token == "G91":
+        absolute = False
+    elif token == "G92" and "Z" in words:
+        logical = words["Z"]
+    elif token == "G28":
+        axes = _g28_axes(line)
+        if not axes or "Z" in axes:
+            raise PrinterLimitError("Apex V1 belt index cannot follow a Z home")
+    elif token in _MOTION and "Z" in words:
+        if absolute:
+            new_logical = words["Z"]
+            travel += new_logical - logical
+            logical = new_logical
+        else:
+            travel += words["Z"]
+            logical += words["Z"]
+        if travel > peak:
+            peak = travel
+    return BeltFrame(
+        logical_mm=logical,
+        travel_mm=travel,
+        peak_mm=peak,
+        absolute=absolute,
+    )
+
+
+def measure_startup_belt(lines: list[str]) -> tuple[Decimal, BeltFrame]:
+    """Physical belt travel before the post-prime ``G92 Z``, and the frame after it.
+
+    The returned frame starts over at the reset (logical Z is whatever that
+    ``G92`` stored, travel is zero) so print moves are not mixed with priming.
+    ``G28 Y`` / ``G28 X`` in the start block are not belt motion.
+    """
+    frame = _fresh_belt_frame()
+    advance: Decimal | None = None
+    for line in lines:
+        token = _command_token(line)
+        if advance is None and token == "G92" and "Z" in _decimal_words(line) and frame.travel_mm != 0:
+            advance = frame.travel_mm
+            frame = BeltFrame(
+                logical_mm=_decimal_words(line)["Z"],
+                travel_mm=Decimal(0),
+                peak_mm=Decimal(0),
+                absolute=frame.absolute,
+            )
+            continue
+        frame = apply_belt_line(frame, line)
+    if advance is None:
+        raise PrinterLimitError("Apex V1 start gcode does not move the belt and then reset Z")
+    return advance, frame
+
+
+def belt_index_z_mm(
+    *,
+    startup_mm: Decimal,
+    logical_mm: Decimal,
+    net_mm: Decimal,
+    peak_mm: Decimal,
+    revolution_mm: Decimal,
+) -> Decimal:
+    """Absolute Z that lands on the indexed belt section without reversing.
+
+    Position from the section the job started on is ``startup_mm + net_mm``.
+    The move goes forward to the next multiple of ``revolution_mm``. It also
+    has to be at least ``peak_mm`` (the furthest the belt ran after the reset)
+    so the trailing edge of the insole clears the nozzle. A job that already
+    sits on the index advances one more revolution instead of a zero move.
+    """
+    if revolution_mm <= 0:
+        raise PrinterLimitError("belt revolution must be positive")
+    position = startup_mm + net_mm
+    discharge = peak_mm if peak_mm > 0 else Decimal(0)
+    for revolution_count in range(1, 100000):
+        delta = (revolution_count * revolution_mm) - position
+        if delta > 0 and delta >= discharge:
+            return logical_mm + delta
+    raise PrinterLimitError("belt index could not find a forward revolution")
+
+
+def format_gcode_number(value: Decimal) -> str:
+    """Emit a millimeter value that round-trips on a 0.001 mm grid."""
+    quantized = value.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    if quantized != value:
+        raise PrinterLimitError(f"belt index {value} mm is not on a 0.001 mm grid")
+    rendered = format(quantized, "f")
+    if "." in rendered:
+        rendered = rendered.rstrip("0").rstrip(".")
+    return rendered
+
+
+def render_apex_v1_end_gcode(index_z: Decimal, *, feed_mm_min: Decimal) -> str:
+    """Apex V1 shutdown. Heaters stay on until the belt index has finished.
+
+    ``G28 Y`` then ``G28 X`` runs before any belt motion. The start block homes
+    Y and only afterwards drives Y10 and Y0, so Y home is clear of the belt
+    and the following X home does not drag the nozzle across the insole.
+    ``M400`` waits until that motion is physically done before ``G92`` rewrites
+    the logical origin. ``M104`` / ``M140`` are the last commands before the
+    print-complete message, so neither heater idles off while the belt turns
+    and neither stays on after the job.
+    """
+    z_text = format_gcode_number(index_z)
+    feed_text = format_gcode_number(feed_mm_min)
+    return (
+        "M83\n"
+        "G1 E-1 F1800\n"
+        "\n"
+        "M107\n"
+        "M106 P1 S0\n"
+        "\n"
+        "G90\n"
+        "G28 Y\n"
+        "G28 X\n"
+        "\n"
+        f"G1 Z{z_text} F{feed_text}\n"
+        "M400\n"
+        "\n"
+        "G92 Z0\n"
+        "G92 E0\n"
+        "M82\n"
+        "\n"
+        "M104 S0\n"
+        "M140 S0\n"
+        "M117 Print Complete"
+    )
+
+
+def commanded_belt_mm(lines: list[str]) -> Decimal:
+    """Net belt travel of ``lines``, including priming and the index move.
+
+    ``G92`` does not add travel. This is the physical check that the index
+    landed on a whole number of revolutions.
+    """
+    frame = _fresh_belt_frame()
+    for line in lines:
+        frame = apply_belt_line(frame, line)
+    return frame.travel_mm
 
 
 def _replace_axis(code: str, letter: str, value: float) -> str:
@@ -443,7 +627,22 @@ def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
         trailer = [line for line in lines[trailer_at:] if _command_token(line) not in KLIPPER_COMMANDS]
 
     start = APEX_V1_START_GCODE.format(bed_temp=int(bed_c), nozzle_temp=int(nozzle_c)).splitlines()
-    end = APEX_V1_END_GCODE.splitlines()
+    spec = get_printer("apex_v1")
+    if spec.belt_revolution_mm is None or spec.belt_index_feed_mm_min is None:
+        raise PrinterLimitError("Apex V1 has no belt revolution configured")
+    advance, frame = measure_startup_belt(start)
+    for line in fans:
+        frame = apply_belt_line(frame, line)
+    for line in model:
+        frame = apply_belt_line(frame, line)
+    index_z = belt_index_z_mm(
+        startup_mm=advance,
+        logical_mm=frame.logical_mm,
+        net_mm=frame.travel_mm,
+        peak_mm=frame.peak_mm,
+        revolution_mm=spec.belt_revolution_mm,
+    )
+    end = render_apex_v1_end_gcode(index_z, feed_mm_min=spec.belt_index_feed_mm_min).splitlines()
     out: list[str] = []
     out.extend(lines[:header_end])
     out.append("; printer_id = apex_v1")
@@ -463,6 +662,12 @@ def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
         raise PrinterLimitError("Apex V1 export still contains " + ", ".join(leaked))
     if _G92_Y_OFFSET_RE.search(text):
         raise PrinterLimitError("refusing to emit G92 Y0.25")
+    total_belt = commanded_belt_mm(text.splitlines())
+    if total_belt % spec.belt_revolution_mm != 0:
+        raise PrinterLimitError(
+            f"belt index missed the revolution: commanded {total_belt} mm "
+            f"is not a multiple of {spec.belt_revolution_mm} mm"
+        )
     return text
 
 
