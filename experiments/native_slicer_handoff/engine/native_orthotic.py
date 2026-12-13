@@ -5178,14 +5178,15 @@ def _pinned_rim_variants(path, start, goal):
 
 
 def _accept_rim_path(path, start, goal, zone, zone_prep):
+    """Layer-entry only. The 0.6 mm rim is strict: an island hop is not inside it."""
     variants = _pinned_rim_variants(path, start, goal)
     if not variants:
         return None
     for variant in variants:
-        if not _path_stays_in_zone(variant, zone, zone_prep):
+        if not _path_strictly_in_rim(variant, zone, zone_prep):
             return None
         printed = [_printed_point(point) for point in variant]
-        if not _path_stays_in_zone(printed, zone, zone_prep):
+        if not _path_strictly_in_rim(printed, zone, zone_prep):
             return None
     return variants[0]
 
@@ -5195,30 +5196,39 @@ def _clear_of_printed_walls(path, start, goal, zone, zone_prep, grid):
 
     Staying inside the footprint is not enough. A chord that cuts a bead and
     is then tagged ``interior`` skips the retract and still counts as a
-    perimeter crossing. The door split stops on a printed vertex, so each
-    segment only meets the wall at an endpoint. If that still hits, the path
-    is refused. It is never returned as a fallback.
+    perimeter crossing.     Stopping on a printed vertex makes each half miss an endpoint-excluding
+    crossing test, but the joined path can still leave one side of the wall
+    and arrive on the other. That join is refused. A same-side touch is kept.
+    The path is never returned as a fallback.
     """
     accepted = _accept_rim_path(path, start, goal, zone, zone_prep)
     if accepted is None:
         return None
-    if not _path_hits_grid(accepted, grid):
+    if not _path_hits_grid(accepted, grid) and not _changes_wall_side(accepted, grid):
         return accepted
     if grid is None or not getattr(grid, "edges", None):
         return None
     rebuilt = [accepted[0]]
     for point in accepted[1:]:
         nxt = (float(point[0]), float(point[1]))
-        if not _path_hits_grid([rebuilt[-1], nxt], grid):
+        if not _path_hits_grid([rebuilt[-1], nxt], grid) and not _changes_wall_side(
+            [rebuilt[-1], nxt], grid
+        ):
             rebuilt.append(nxt)
             continue
-        doored = _split_on_printed_edges(rebuilt[-1], nxt, grid, zone, zone_prep)
+        doored = _split_on_printed_edges(
+            rebuilt[-1], nxt, grid, zone, zone_prep, reject_side_change=True
+        )
         if doored is None:
             return None
         for door in doored[1:]:
             rebuilt.append((float(door[0]), float(door[1])))
     cleared = _accept_rim_path(rebuilt, start, goal, zone, zone_prep)
-    if cleared is None or _path_hits_grid(cleared, grid):
+    if (
+        cleared is None
+        or _path_hits_grid(cleared, grid)
+        or _changes_wall_side(cleared, grid)
+    ):
         return None
     return cleared
 
@@ -5289,17 +5299,21 @@ def _split_layer_entry_handoff(start, end, prev_moves, prev_plan, next_plan, nex
         if suffix is None:
             continue
         suffix[0] = prefix[-1]
-        if not _path_stays_in_zone(prefix, prev_zone, prev_prep):
+        # Strict rim. ``_path_stays_in_zone`` would allow an island hop that
+        # leaves the 0.6 mm buffer. A handoff must not.
+        if not _path_strictly_in_rim(prefix, prev_zone, prev_prep):
             continue
-        if not _path_stays_in_zone(suffix, next_zone, next_prep):
+        if not _path_strictly_in_rim(suffix, next_zone, next_prep):
             continue
-        if not _path_stays_in_zone([_printed_point(point) for point in prefix], prev_zone, prev_prep):
+        if not _path_strictly_in_rim([_printed_point(point) for point in prefix], prev_zone, prev_prep):
             continue
-        if not _path_stays_in_zone([_printed_point(point) for point in suffix], next_zone, next_prep):
+        if not _path_strictly_in_rim([_printed_point(point) for point in suffix], next_zone, next_prep):
             continue
-        # A hit here would be tagged interior on the previous layer, after
-        # that layer's wall pass, and would not retract.
+        # A hit, or a vertex where the path changes side of a bead, would be
+        # tagged interior on the previous layer and would not retract.
         if _path_hits_grid(prefix, prev_grid) or _path_hits_grid(suffix, next_grid):
+            continue
+        if _changes_wall_side(prefix, prev_grid) or _changes_wall_side(suffix, next_grid):
             continue
         return prefix, suffix
     return None
@@ -5842,6 +5856,36 @@ def _path_hits_grid(path, grid) -> bool:
     return False
 
 
+def _changes_wall_side(path, grid) -> bool:
+    """True when a travel touches a printed wall vertex and leaves on the other side.
+
+    Each half-segment ends on the vertex, so an endpoint-excluding crossing
+    test reports no hit. The joined polyline still crosses the bead. A touch
+    that arrives and leaves on the same side of that edge is not a crossing.
+    """
+    if not path or len(path) < 3 or grid is None or not getattr(grid, "edges", None):
+        return False
+    printed = [_printed_point(point) for point in path]
+    for index in range(1, len(printed) - 1):
+        vx, vy = printed[index]
+        px, py = printed[index - 1]
+        qx, qy = printed[index + 1]
+        if (px, py) == (vx, vy) or (qx, qy) == (vx, vy):
+            continue
+        for ex0, ey0, ex1, ey1 in grid.edges:
+            on_start = abs(vx - ex0) <= 6e-4 and abs(vy - ey0) <= 6e-4
+            on_end = abs(vx - ex1) <= 6e-4 and abs(vy - ey1) <= 6e-4
+            if not on_start and not on_end:
+                continue
+            side_in = _orient_xy(ex0, ey0, ex1, ey1, px, py)
+            side_out = _orient_xy(ex0, ey0, ex1, ey1, qx, qy)
+            span = math.hypot(ex1 - ex0, ey1 - ey0)
+            tol = 1e-6 * max(span, 1.0)
+            if side_in * side_out < 0.0 and abs(side_in) > tol and abs(side_out) > tol:
+                return True
+    return False
+
+
 def _pin_travel_ends(path, grid=None):
     """Keep the exact end point. A neighbour that prints as the same millimetre
     would make motion-optimize skip the end, and the next bead's E would move.
@@ -6237,6 +6281,29 @@ def _path_stays_in_zone(path, zone, zone_prep) -> bool:
         return False
     for left, right in zip(path, path[1:]):
         if not _segment_stays_in_zone(left[0], left[1], right[0], right[1], zone, zone_prep):
+            return False
+    return True
+
+
+def _path_strictly_in_rim(path, zone, zone_prep) -> bool:
+    """Inside the 0.6 mm rim, with no island-hop exemption.
+
+    Layer-entry handoffs use this. ``_path_stays_in_zone`` still allows a hop
+    between islands for every other travel. The pad is the same buffer.
+    """
+    if not path or len(path) < 2 or zone is None or zone_prep is None:
+        return False
+    from native_validate import _raw_same_island_notch
+
+    for left, right in zip(path, path[1:]):
+        line = LineString(
+            [(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))]
+        )
+        if line.length <= 1e-6:
+            continue
+        if not zone_prep.covers(line):
+            return False
+        if line.length >= 8.0 and _raw_same_island_notch(line, zone):
             return False
     return True
 
@@ -7701,16 +7768,18 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
     return _rescue_wall_fallbacks(updated, outers, inners, grid, zone, zone_prep, corridors)
 
 
-def _split_on_printed_edges(start, end, grid, zone, zone_prep):
+def _split_on_printed_edges(start, end, grid, zone, zone_prep, reject_side_change=False):
     """Stop on a printed vertex of every wall the straight hop crosses.
 
     The G-code rounds to 0.001 mm, so the geometric intersection is no longer
     on the edge and the crossing stays in the interior of the rounded segment.
     An edge vertex is already a printed point. A segment that ends on that
-    vertex only touches the wall at its endpoint, which is not a crossing.
-    The vertex nearer the intersection is tried first. A long edge can put
-    that vertex off the chord, so the other vertex is tried when the first
-    path still hits.
+    vertex only touches the wall at its endpoint, which the half-segment test
+    does not call a crossing. The joined path can still change side of the
+    wall. Layer-entry refuses that join in ``_clear_of_printed_walls`` so it
+    is not tagged interior. The vertex nearer the intersection is tried
+    first. A long edge can put that vertex off the chord, so the other
+    vertex is tried when the first path still hits.
     """
     if grid is None or not getattr(grid, "edges", None):
         return None
@@ -7755,6 +7824,8 @@ def _split_on_printed_edges(start, end, grid, zone, zone_prep):
         return cand
 
     def accept(cand):
+        if reject_side_change and _changes_wall_side(cand, grid):
+            return False
         return (
             len(cand) >= 3
             and not _path_hits_grid(cand, grid)
@@ -8140,19 +8211,23 @@ def build_gcode(
                     new_zone, new_prep = _layer_zone_prep(plan)
                     prev_grid = _previous_wall_grid(moves_by_layer[-1])
                     next_grid = _previous_wall_grid(moves)
-                    # interior is only for a path that misses every bead.
-                    # A crossing tagged interior skips the retract.
+                    # interior is only for a path that misses every bead and
+                    # stays in the 0.6 mm rim. An island hop is not that rim.
+                    # A vertex join that changes side of a wall is a crossing,
+                    # and a crossing tagged interior skips the retract.
                     prefix_ok = (
                         prefix is not None
                         and len(prefix) >= 2
-                        and _path_stays_in_zone(prefix, prev_zone, prev_prep)
+                        and _path_strictly_in_rim(prefix, prev_zone, prev_prep)
                         and not _path_hits_grid(prefix, prev_grid)
+                        and not _changes_wall_side(prefix, prev_grid)
                     )
                     suffix_ok = (
                         suffix is not None
                         and len(suffix) >= 2
-                        and _path_stays_in_zone(suffix, new_zone, new_prep)
+                        and _path_strictly_in_rim(suffix, new_zone, new_prep)
                         and not _path_hits_grid(suffix, next_grid)
+                        and not _changes_wall_side(suffix, next_grid)
                     )
                     if prefix_ok and suffix_ok:
                         moves_by_layer[-1].append(("travel", prefix, None, PROD_TRAVEL, "interior"))

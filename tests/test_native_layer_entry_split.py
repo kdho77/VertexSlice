@@ -326,6 +326,10 @@ class SteepLoftEntryTest(unittest.TestCase):
                 ("apex_core", True, "RIGHT"),
                 ("apex_light", False, "LEFT"),
                 ("apex_light", True, "RIGHT"),
+                ("apex_forge", False, "LEFT"),
+                ("apex_forge", True, "RIGHT"),
+                ("apex_bounce", False, "LEFT"),
+                ("apex_bounce", True, "RIGHT"),
             )
             extrusion_with_split = None
             for material, mirror, foot in cases:
@@ -364,6 +368,9 @@ class SteepLoftEntryTest(unittest.TestCase):
                 gates = _r7_r11(text)
                 self.assertEqual(gates["R7-1ST-Y"][0], "OK", gates["R7-1ST-Y"][1])
                 self.assertEqual(gates["R11-GANTRY"][0], "OK", gates["R11-GANTRY"][1])
+                # Complete emitted travels, graded without the router's predicate.
+                crossed = _emitted_travel_crossings(text)
+                self.assertEqual(crossed, [], f"{material} {foot} {crossed[:3]}")
                 if material == "apex_core" and foot == "LEFT":
                     extrusion_with_split = hashlib.sha256(
                         "\n".join(_positive_extrusion_lines(text)).encode()
@@ -398,6 +405,108 @@ class SteepLoftEntryTest(unittest.TestCase):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = old
+
+
+def _xy_words(body):
+    words = {}
+    for part in body.split()[1:]:
+        if part and part[0] in "XYZE":
+            words[part[0]] = float(part[1:])
+    return words
+
+
+def _orient_test(ax, ay, bx, by, cx, cy):
+    """Test-local orientation. Not the router's crossing predicate."""
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+
+
+def _open_segments_cross(ax, ay, bx, by, cx, cy, dx, dy):
+    """Proper intersection of the open segments. Shared endpoints are not hits."""
+    o1 = _orient_test(ax, ay, bx, by, cx, cy)
+    o2 = _orient_test(ax, ay, bx, by, dx, dy)
+    o3 = _orient_test(cx, cy, dx, dy, ax, ay)
+    o4 = _orient_test(cx, cy, dx, dy, bx, by)
+    eps = 1e-9
+    if abs(o1) <= eps or abs(o2) <= eps or abs(o3) <= eps or abs(o4) <= eps:
+        return False
+    return o1 * o2 < 0.0 and o3 * o4 < 0.0
+
+
+def _emitted_travel_crossings(text):
+    """Crossings of the emitted travel polylines against the printed walls.
+
+    Reads the G-code only. An interior intersection counts, and so does a
+    travel vertex that sits on a wall vertex when the incoming and outgoing
+    points are on opposite sides of that wall. A same-side touch does not.
+    """
+    travels = []
+    walls = []
+    kind = ""
+    pen = None
+    current = []
+
+    def flush():
+        nonlocal current
+        if len(current) >= 2:
+            travels.append(current)
+        current = []
+
+    for raw in text.splitlines():
+        if raw.startswith(";TYPE:"):
+            flush()
+            kind = raw.split(":", 1)[1].strip().lower()
+            continue
+        body = raw.split(";", 1)[0].strip()
+        if not body.startswith("G0") and not body.startswith("G1"):
+            continue
+        words = _xy_words(body)
+        if "X" not in words and "Y" not in words:
+            continue
+        nxt = (
+            words.get("X", pen[0] if pen else 0.0),
+            words.get("Y", pen[1] if pen else 0.0),
+        )
+        extruding = words.get("E", 0.0) > 1e-9
+        wall_kind = kind in ("outer wall", "inner wall")
+        if wall_kind and extruding and pen is not None and pen != nxt:
+            flush()
+            walls.append((pen[0], pen[1], nxt[0], nxt[1]))
+        elif kind == "travel" and not extruding:
+            if not current:
+                if pen is not None:
+                    current.append(pen)
+                current.append(nxt)
+            elif current[-1] != nxt:
+                current.append(nxt)
+        else:
+            flush()
+        pen = nxt
+    flush()
+
+    hits = []
+    for path in travels:
+        for left, right in zip(path, path[1:]):
+            ax, ay = left
+            bx, by = right
+            for edge in walls:
+                if _open_segments_cross(ax, ay, bx, by, *edge):
+                    hits.append(("interior", left, right, edge))
+        for index in range(1, len(path) - 1):
+            vx, vy = path[index]
+            px, py = path[index - 1]
+            qx, qy = path[index + 1]
+            for ex0, ey0, ex1, ey1 in walls:
+                on_start = abs(vx - ex0) <= 6e-4 and abs(vy - ey0) <= 6e-4
+                on_end = abs(vx - ex1) <= 6e-4 and abs(vy - ey1) <= 6e-4
+                if not on_start and not on_end:
+                    continue
+                side_in = _orient_test(ex0, ey0, ex1, ey1, px, py)
+                side_out = _orient_test(ex0, ey0, ex1, ey1, qx, qy)
+                span = math.hypot(ex1 - ex0, ey1 - ey0)
+                tol = 1e-6 * max(span, 1.0)
+                if side_in * side_out < 0.0 and abs(side_in) > tol and abs(side_out) > tol:
+                    hits.append(("vertex", (vx, vy), (ex0, ey0, ex1, ey1)))
+    return hits
 
 
 def _wall_gcode(wall, travel):
@@ -435,30 +544,15 @@ class WallCrossingAndRimTest(unittest.TestCase):
         routed = native_orthotic._route_within_rim(start, goal, zone, prep, grid)
         self.assertIsNone(routed)
 
-        # A closed wall can be left at a corner. That path is not a crossing,
-        # and a handoff past the 0.30 mm footprint still retracts.
+        # A handoff past the 0.30 mm footprint retracts. No wall is crossed.
         prev = Polygon([(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0)])
         new = Polygon([(30.8, 0.0), (60.0, 0.0), (60.0, 20.0), (30.8, 20.0)])
-        inset = [
-            (0.5, 0.5),
-            (29.5, 0.5),
-            (29.5, 19.5),
-            (0.5, 19.5),
-            (0.5, 0.5),
-        ]
-        moves = [("outer", inset, 1.0, 10.0, "extrude")]
         split = native_orthotic._park_offbelt_entry(
-            (20.0, 10.0), (32.0, 10.0), moves, _plan(prev), next_plan=_plan(new), next_moves=[]
+            (20.0, 10.0), (32.0, 10.0), [], _plan(prev), next_plan=_plan(new), next_moves=[]
         )
         self.assertIsInstance(split, tuple)
         prefix, suffix = split
-        prev_grid = native_orthotic._previous_wall_grid(moves)
-        self.assertFalse(native_orthotic._path_hits_grid(prefix, prev_grid))
-        from check_travel_wall_crossings import analyze
-
-        graded = analyze(_wall_gcode(inset, prefix))
-        self.assertEqual(graded["totals"]["perimeter_crossings"], 0, graded["samples"])
-        self.assertEqual(graded["totals"]["inner_crossings"], 0)
+        _assert_both_inside(self, prev, new, prefix, suffix)
         out = native_orthotic._Out()
         out.selective_retract = True
         out.retract_mm = 1.5
@@ -476,6 +570,76 @@ class WallCrossingAndRimTest(unittest.TestCase):
         inside.x, inside.y = (5.0, 10.0)
         inside.travel([(5.0, 10.0), (8.0, 10.0)], "interior")
         self.assertFalse(any(line.startswith("G1 E-") for line in inside.lines))
+
+    def test_through_vertex_is_rejected_and_same_side_touch_is_kept(self):
+        """A door on a printed vertex still crosses the wall.
+
+        Each half ends on the vertex, so the router's endpoint-excluding
+        predicate misses it. The emitted polyline is graded on its own.
+        """
+        from shapely.geometry import box
+
+        import native_orthotic
+
+        zone = box(0.0, 0.0, 20.0, 20.0)
+        _zone, prep = native_orthotic._layer_zone_prep(_plan(zone))
+        wall = [("outer", [(10.0, 0.0), (10.0, 20.0)], 1.0, 10.0, "extrude")]
+        grid = native_orthotic._previous_wall_grid(wall)
+        start = (8.0, 10.0)
+        goal = (12.0, 10.0)
+        door = [(8.0, 10.0), (10.0, 0.0), (12.0, 10.0)]
+        self.assertFalse(native_orthotic._path_hits_grid(door, grid))
+        self.assertTrue(native_orthotic._changes_wall_side(door, grid))
+        # Layer-entry asks the door helper to refuse a side change. Other
+        # routers keep the default, which only satisfies the half-segment test.
+        self.assertIsNone(
+            native_orthotic._split_on_printed_edges(
+                start, goal, grid, zone, prep, reject_side_change=True
+            )
+        )
+        doored = native_orthotic._split_on_printed_edges(start, goal, grid, zone, prep)
+        if doored is not None:
+            self.assertTrue(native_orthotic._changes_wall_side(doored, grid))
+        self.assertIsNone(native_orthotic._route_within_rim(start, goal, zone, prep, grid))
+        emitted = _wall_gcode([(10.0, 0.0), (10.0, 20.0)], door)
+        hits = _emitted_travel_crossings(emitted)
+        self.assertTrue(any(hit[0] == "vertex" for hit in hits), hits)
+        same = [(8.0, 5.0), (10.0, 0.0), (8.0, 12.0)]
+        self.assertFalse(native_orthotic._changes_wall_side(same, grid))
+        same_hits = _emitted_travel_crossings(_wall_gcode([(10.0, 0.0), (10.0, 20.0)], same))
+        self.assertEqual(same_hits, [])
+        # The straight chord crosses the wall interior. The emitted grader
+        # sees that without asking the router.
+        chord_hits = _emitted_travel_crossings(
+            _wall_gcode([(10.0, 0.0), (10.0, 20.0)], [start, goal])
+        )
+        self.assertTrue(any(hit[0] == "interior" for hit in chord_hits), chord_hits)
+
+    def test_layer_entry_rejects_island_hop_outside_the_rim(self):
+        """A hop between islands stays legal for ordinary travels.
+
+        The layer-entry handoff does not use that exemption. The gap here is
+        far outside both 0.6 mm rims.
+        """
+        from shapely.geometry import MultiPolygon, box
+
+        import native_orthotic
+
+        left = box(0.0, 0.0, 10.0, 10.0)
+        right = box(30.0, 0.0, 40.0, 10.0)
+        islands = MultiPolygon([left, right])
+        zone, prep = native_orthotic._layer_zone_prep(_plan(islands))
+        hop = [(9.0, 5.0), (31.0, 5.0)]
+        self.assertTrue(native_orthotic._path_stays_in_zone(hop, zone, prep))
+        self.assertTrue(
+            native_orthotic._segment_stays_in_zone(9.0, 5.0, 31.0, 5.0, zone, prep)
+        )
+        self.assertFalse(native_orthotic._path_strictly_in_rim(hop, zone, prep))
+        nxt = box(31.0, 0.0, 50.0, 10.0)
+        split = native_orthotic._split_layer_entry_handoff(
+            (5.0, 5.0), (35.0, 5.0), [], _plan(islands), _plan(nxt)
+        )
+        self.assertIsNone(split)
 
     def test_narrow_shared_rim_and_disjoint_buffers(self):
         """A rim thinner than 0.10 mm, and buffers that do not meet at all."""

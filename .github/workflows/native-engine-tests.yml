@@ -1,0 +1,40 @@
+# Native Python engine. The C++ workflows do not list experiments/ or tests/,
+# so a travel-routing PR never started Actions. This job does.
+# docker-server-proof.yml is not given these paths: seam-fuse gate G8 fails any
+# diff that touches a file outside its allow-list, and that allow-list is frozen.
+name: Native engine tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'experiments/native_slicer_handoff/engine/**'
+      - 'tests/test_native_*.py'
+      - 'tests/test_apexlight_*.py'
+      - '.github/workflows/native-engine-tests.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'experiments/native_slicer_handoff/engine/**'
+      - 'tests/test_native_*.py'
+      - 'tests/test_apexlight_*.py'
+      - '.github/workflows/native-engine-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  layer-entry:
+    name: Layer-entry regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Synthetic layer-entry suite
+        run: |
+          python -m pip install -q 'numpy==2.2.6' 'shapely==2.1.2'
+          python -m unittest tests.test_native_layer_entry_split -v
