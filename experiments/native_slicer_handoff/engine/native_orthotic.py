@@ -966,22 +966,36 @@ def _refuse_incomplete_slice(detail: str) -> None:
     )
 
 
+def _dropped_before_last(item) -> None:
+    """A sub-minimum plane that is not an attached terminal graze."""
+    raise NativeUnsupported(
+        f"hardness region plane {item['c']:.3f} area {item['area']:.3f} mm^2 "
+        f"is under the {MIN_AREA:.1f} mm^2 minimum and was dropped before "
+        "the last kept section"
+    )
+
+
 def _refuse_modifier_drops(sections, omitted, stop: str, zmax: float) -> None:
-    """Trailing modifier slivers may be omitted only inside a tight bound.
+    """Terminal modifier slivers may be omitted only inside a tight bound.
 
     Each omitted plane was already dropped by ``_split_loops_at_min_area``
-    (the same ``poly.area < MIN_AREA`` test ``_loop_shapes`` uses). Only planes
-    after the last kept section may be missing. Their areas, measured there,
-    must sum to less than 0.5 mm², and the last of them may sit at most one
-    ``LAYER_STEP`` past the single tip plane the physical endpoint exception
-    already allows. An earlier drop, an open chain, a gap, a sum that reaches
-    0.5 mm², or a longer run refuses.
+    (the same ``poly.area < MIN_AREA`` test ``_loop_shapes`` uses). For a
+    convex taper the cross-section area is zero at both ends and rises
+    toward the middle, so a belt plane can graze the leading tip in the
+    same way it grazes the trailing tip. A run before the first kept
+    section, or after the last, may be missing only when it is attached to
+    that end: the areas sum to less than 0.5 mm², and the run stays within
+    one ``LAYER_STEP`` of the single tip plane the physical endpoint
+    exception already allows. A plane between the kept sections, a leading
+    speck that does not meet the first kept section, an open chain, a gap,
+    a sum that reaches 0.5 mm², or a longer run refuses.
     """
     if stop != "clear":
         raise NativeUnsupported(
             "hardness region scan stopped on a gap before the modifier end "
             f"{zmax:.3f}; gapped modifier material is not dropped"
         )
+    first_index = int(sections[0]["index"])
     last_index = int(sections[-1]["index"])
     for item in omitted:
         if item["open_n"]:
@@ -989,33 +1003,57 @@ def _refuse_modifier_drops(sections, omitted, stop: str, zmax: float) -> None:
                 f"hardness region plane {item['c']:.3f} is an open chain "
                 f"({item['open_mm']:.3f} mm) and was not sliced"
             )
-    interior = [item for item in omitted if int(item["index"]) < last_index]
+    # Strictly between the kept ends. A leading graze is before the first
+    # kept section, so it is not this set. Comparing with the last index
+    # alone used to call that graze an interior drop.
+    interior = [
+        item for item in omitted
+        if first_index < int(item["index"]) < last_index
+    ]
     if interior:
-        item = interior[0]
-        raise NativeUnsupported(
-            f"hardness region plane {item['c']:.3f} area {item['area']:.3f} mm^2 "
-            f"is under the {MIN_AREA:.1f} mm^2 minimum and was dropped before "
-            "the last kept section"
-        )
-    trailing = [item for item in omitted if int(item["index"]) > last_index]
-    if not trailing:
-        return
-    total = sum(float(item["area"]) for item in trailing)
-    tip_c = plane_z(last_index + 1)
-    last_drop_c = max(float(item["c"]) for item in trailing)
+        _dropped_before_last(interior[0])
+    leading = [item for item in omitted if int(item["index"]) < first_index]
     parts = []
-    if total >= MIN_AREA:
-        parts.append(
-            f"dropped trailing area {total:.3f} mm^2 meets the {MIN_AREA:.1f} mm^2 "
-            "minimum and was not sliced"
-        )
-    # The physical tip exception drops only plane_z(last_index + 1). One layer
-    # pitch past that plane is the furthest a trailing sliver may end.
-    if last_drop_c > tip_c + LAYER_STEP + 0.001:
-        parts.append(
-            f"dropped trailing span ends at {last_drop_c:.3f}, more than one layer "
-            f"pitch {LAYER_STEP:.3f} mm beyond the tip plane {tip_c:.3f}"
-        )
+    if leading:
+        indexes = sorted(int(item["index"]) for item in leading)
+        # The graze has to be the planes immediately before the body. A speck
+        # with a missed plane between it and the body is a separate island.
+        attached = indexes == list(range(first_index - len(indexes), first_index))
+        if not attached:
+            _dropped_before_last(min(leading, key=lambda item: int(item["index"])))
+        total = sum(float(item["area"]) for item in leading)
+        tip_c = plane_z(first_index - 1)
+        first_drop_c = min(float(item["c"]) for item in leading)
+        if total >= MIN_AREA:
+            parts.append(
+                f"dropped leading area {total:.3f} mm^2 meets the {MIN_AREA:.1f} mm^2 "
+                "minimum and was not sliced"
+            )
+        # Mirror of the trailing tip. plane_z(first_index - 1) is the plane
+        # immediately before the body. One layer pitch before that is as far
+        # as a leading graze may start.
+        if first_drop_c < tip_c - LAYER_STEP - 0.001:
+            parts.append(
+                f"dropped leading span starts at {first_drop_c:.3f}, more than one layer "
+                f"pitch {LAYER_STEP:.3f} mm before the tip plane {tip_c:.3f}"
+            )
+    trailing = [item for item in omitted if int(item["index"]) > last_index]
+    if trailing:
+        total = sum(float(item["area"]) for item in trailing)
+        tip_c = plane_z(last_index + 1)
+        last_drop_c = max(float(item["c"]) for item in trailing)
+        if total >= MIN_AREA:
+            parts.append(
+                f"dropped trailing area {total:.3f} mm^2 meets the {MIN_AREA:.1f} mm^2 "
+                "minimum and was not sliced"
+            )
+        # The physical tip exception drops only plane_z(last_index + 1). One layer
+        # pitch past that plane is the furthest a trailing sliver may end.
+        if last_drop_c > tip_c + LAYER_STEP + 0.001:
+            parts.append(
+                f"dropped trailing span ends at {last_drop_c:.3f}, more than one layer "
+                f"pitch {LAYER_STEP:.3f} mm beyond the tip plane {tip_c:.3f}"
+            )
     if parts:
         raise NativeUnsupported("hardness region " + "; ".join(parts))
 
@@ -5529,11 +5567,12 @@ def _modifier_layers(sections, regions, x_offset: float):
         if tris.ndim != 3 or tris.shape[1:] != (3, 3) or len(tris) == 0:
             raise NativeUnsupported("hardness region has no mesh")
         try:
-            # The manufacturing endpoint is the insole's. A modifier may end in
+            # The manufacturing endpoint is the insole's. A modifier may omit
             # closed slivers only when `_split_loops_at_min_area` dropped them,
-            # the scan ended clear, they are trailing, their areas sum to under
-            # 0.5 mm², and the run stays within one layer pitch of the physical
-            # tip exception. The insole still calls sections_of with the default.
+            # the scan ended clear, they are an attached leading or trailing
+            # run, their areas sum to under 0.5 mm², and the run stays within
+            # one layer pitch of the physical tip exception. An interior drop
+            # is refused. The insole still calls sections_of with the default.
             mod_sections = sections_of(tris, x_offset, physical_endpoint=False)
         except ValueError as exc:
             raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc

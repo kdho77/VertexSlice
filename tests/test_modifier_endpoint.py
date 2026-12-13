@@ -1,6 +1,8 @@
-"""Manufacturing endpoint is the physical insole. Modifiers may drop a short tail.
+"""Manufacturing endpoint is the physical insole. Modifiers may drop a short terminal.
 
-These meshes are synthetic. No patient file.
+A tapered modifier may omit closed slivers at either end, under the same area
+and span bound. An interior drop, a detached speck, or a longer run is still
+refused. These meshes are synthetic. No patient file.
 """
 
 from __future__ import annotations
@@ -134,6 +136,68 @@ def _interior_sliver_modifier():
         _box(158.0, 47.1, 1.2, 158.4, 47.8, 1.5),
         _box(150.0, 48.1, 0.9, 166.0, 60.0, 3.3),
     ])
+
+
+def _tapered_modifier():
+    """Teardrop. A pyramid at the low-Y end and the high-Y end of one block.
+
+    Belt planes graze both tips. Those terminal sections are closed and under
+    0.5 mm². The body between them stays above the minimum.
+    """
+    return np.concatenate([
+        _cone(150.0, 168.0, 40.0, 24.0, 0.6, 4.0),
+        _box(150.0, 40.0, 0.6, 168.0, 55.0, 4.0),
+        _cone(150.0, 168.0, 55.0, 71.0, 0.6, 4.0),
+    ])
+
+
+def _short_leading_modifier():
+    """One leading graze under 0.5 mm², then the body, then the trailing tip."""
+    return np.concatenate([
+        _cone(150.0, 168.0, 40.0, 32.0, 0.6, 4.0),
+        _box(150.0, 40.0, 0.6, 168.0, 55.0, 4.0),
+        _cone(150.0, 168.0, 55.0, 71.0, 0.6, 4.0),
+    ])
+
+
+def _long_leading_taper():
+    """Leading pyramid whose dropped planes sum past 0.5 mm² and outrun one pitch."""
+    return np.concatenate([
+        _cone(150.0, 168.0, 40.0, 8.0, 0.6, 4.0),
+        _box(150.0, 40.0, 0.6, 168.0, 55.0, 4.0),
+    ])
+
+
+def _detached_speck():
+    """A closed speck two planes before the body. The plane between them misses.
+
+    The speck's y+z range sits inside one belt pitch, so only that plane cuts
+    it, and the cut is under 0.5 mm². The body starts after the next plane.
+    """
+    speck_c = plane_z(49)
+    z0 = 1.50
+    y0 = (speck_c - 0.12) - z0
+    # Z grows by 0.30 mm while Y steps back 0.06 mm, so y+z spans 0.24 mm.
+    # That is inside one 0.65 mm belt pitch and still closes a loop under 0.5 mm².
+    speck = _box(150.0, y0, z0, 153.0, y0 - 0.06, z0 + 0.30)
+    gap_c = plane_z(50)
+    body = _box(150.0, gap_c + 0.08 - 0.9, 0.9, 166.0, gap_c + 18.0, 3.2)
+    return np.concatenate([speck, body])
+
+
+def _leading_graze_with_interior_gap():
+    """One leading graze near 0.07 mm², then a real waist between two blocks."""
+    return np.concatenate([
+        _cone(150.0, 166.0, 40.0, 34.0, 0.8, 2.2),
+        _box(150.0, 40.0, 0.8, 166.0, 46.0, 2.2),
+        _box(158.0, 47.1, 1.2, 158.4, 47.8, 1.5),
+        _box(150.0, 48.1, 0.9, 166.0, 60.0, 3.3),
+    ])
+
+
+def _undersized_modifier():
+    """Every belt section is under 0.5 mm². Not a terminal graze of a real region."""
+    return _box(158.0, 40.0, 1.6, 158.4, 40.3, 1.9)
 
 
 def _gapped_modifier():
@@ -337,6 +401,130 @@ class ModifierEndpointTest(unittest.TestCase):
         self.assertIn("0.5", message)
         self.assertNotIn("slice_reaches_end", message)
         self.assertEqual(native_orthotic.sections_of(insole, 0.0)[-1]["c"], sections[-1]["c"])
+
+    def _ends(self, triangles):
+        rows = _plane_areas(triangles)
+        kept = [row for row in rows if row[2] > 0.0]
+        self.assertGreaterEqual(len(kept), 1, rows)
+        first_kept = kept[0][0]
+        last_kept = kept[-1][0]
+        leading = [row for row in rows if row[0] < first_kept and row[2] == 0.0 and row[3] > 0.0]
+        interior = [row for row in rows if first_kept < row[0] < last_kept and row[2] == 0.0 and row[3] > 0.0]
+        trailing = [row for row in rows if row[0] > last_kept and row[2] == 0.0 and row[3] > 0.0]
+        return first_kept, last_kept, leading, interior, trailing
+
+    def test_tapered_leading_and_trailing_grazes_slice(self):
+        for modifier in (_tapered_modifier(), _short_leading_modifier()):
+            first_kept, last_kept, leading, interior, trailing = self._ends(modifier)
+            self.assertEqual(interior, [])
+            self.assertGreaterEqual(len(leading), 1, leading)
+            self.assertGreaterEqual(len(trailing), 1, trailing)
+            self.assertLessEqual(len(leading), 2, leading)
+            self.assertLessEqual(len(trailing), 2, trailing)
+            self.assertEqual(
+                [row[0] for row in leading],
+                list(range(first_kept - len(leading), first_kept)),
+            )
+            for row in leading + trailing:
+                self.assertGreater(row[3], 0.0)
+                self.assertLess(row[3], MIN_AREA)
+            self.assertLess(sum(row[3] for row in leading), MIN_AREA)
+            self.assertLess(sum(row[3] for row in trailing), MIN_AREA)
+
+            sections = native_orthotic.sections_of(modifier, 0.0, physical_endpoint=False)
+            self.assertEqual(sections[0]["index"], first_kept)
+            self.assertEqual(sections[-1]["index"], last_kept)
+            dropped = {row[0] for row in leading + trailing}
+            self.assertTrue(all(section["index"] not in dropped for section in sections))
+
+        insole = _insole()
+        modifier = _tapered_modifier()
+        insole_sections = native_orthotic.sections_of(insole, 0.0)
+        insole_last = insole_sections[-1]["c"]
+        alone, alone_report = native_orthotic.build_gcode(insole, density_percent=26)
+        text, report = native_orthotic.build_gcode(
+            insole, density_percent=26, regions=[_region(modifier, percent=20)]
+        )
+        self.assertTrue(report["ok"])
+        self.assertTrue(alone_report["ok"])
+        self.assertEqual(report["layers"], len(insole_sections))
+        self.assertEqual(_last_z(text), f"{insole_last:.3f}")
+        self.assertEqual(_last_z(alone), f"{insole_last:.3f}")
+        self.assertEqual(_first_extrusion(text), _first_extrusion(alone))
+
+    def test_long_leading_taper_still_refuses(self):
+        modifier = _long_leading_taper()
+        _first, _last, leading, interior, _trailing = self._ends(modifier)
+        self.assertEqual(interior, [])
+        self.assertGreaterEqual(len(leading), 3, leading)
+        self.assertGreaterEqual(sum(row[3] for row in leading), MIN_AREA)
+        for row in leading:
+            self.assertLess(row[3], MIN_AREA)
+
+        insole = _insole()
+        sections = native_orthotic.sections_of(insole, 0.0)
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._modifier_layers(sections, [_region(modifier)], 0.0)
+        message = str(caught.exception)
+        self.assertIn("dropped leading area", message)
+        self.assertIn("meets the", message)
+        self.assertIn("0.5", message)
+        self.assertIn("was not sliced", message)
+        self.assertIn("dropped leading span", message)
+        self.assertIn("more than one layer pitch", message)
+        self.assertIn("before the tip plane", message)
+        self.assertNotIn("dropped before the last kept section", message)
+        self.assertNotIn("slice_reaches_end", message)
+
+    def test_detached_speck_before_the_body_still_refuses(self):
+        modifier = _detached_speck()
+        first_kept, _last, leading, interior, trailing = self._ends(modifier)
+        self.assertEqual(interior, [])
+        self.assertEqual(trailing, [])
+        self.assertEqual(len(leading), 1, leading)
+        self.assertLess(leading[0][3], MIN_AREA)
+        self.assertLess(leading[0][0], first_kept - 1)
+
+        insole = _insole()
+        sections = native_orthotic.sections_of(insole, 0.0)
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._modifier_layers(sections, [_region(modifier)], 0.0)
+        message = str(caught.exception)
+        self.assertIn("dropped before the last kept section", message)
+        self.assertIn(f"{leading[0][1]:.3f}", message)
+        self.assertIn("0.5", message)
+        self.assertNotIn("dropped leading span", message)
+        self.assertNotIn("slice_reaches_end", message)
+
+    def test_leading_graze_does_not_excuse_an_interior_drop(self):
+        modifier = _leading_graze_with_interior_gap()
+        _first, _last, leading, interior, _trailing = self._ends(modifier)
+        self.assertEqual(len(leading), 1, leading)
+        self.assertGreater(leading[0][3], 0.0)
+        self.assertLess(leading[0][3], MIN_AREA)
+        self.assertEqual(len(interior), 1, interior)
+        self.assertLess(interior[0][3], MIN_AREA)
+        self.assertLess(sum(row[3] for row in leading), MIN_AREA)
+
+        insole = _insole()
+        sections = native_orthotic.sections_of(insole, 0.0)
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._modifier_layers(sections, [_region(modifier)], 0.0)
+        message = str(caught.exception)
+        self.assertIn("dropped before the last kept section", message)
+        self.assertIn(f"{interior[0][1]:.3f}", message)
+        self.assertNotIn(f"{leading[0][1]:.3f}", message)
+        self.assertNotIn("slice_reaches_end", message)
+
+    def test_undersized_modifier_still_refuses(self):
+        insole = _insole()
+        sections = native_orthotic.sections_of(insole, 0.0)
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._modifier_layers(sections, [_region(_undersized_modifier())], 0.0)
+        message = str(caught.exception)
+        self.assertIn("does not meet a slice plane", message)
+        self.assertNotIn("dropped before the last kept section", message)
+        self.assertNotIn("slice_reaches_end", message)
 
 
 if __name__ == "__main__":
