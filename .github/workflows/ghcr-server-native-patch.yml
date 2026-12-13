@@ -12,11 +12,18 @@ on:
       # ghcr.io/kdho77/vertexslice-server@sha256:7070135f806402fdb61a894c5ef1680865ec7ea1ac54b17d08c9c6ecb8c0f8c3
       # and does not replace the native engine or profiles.
       - cursor/ghcr-apex-v1-patch-ef7c
+      # PR #110 travel_inside files layered on the live e990b781 image.
+      # This branch does not move the :latest tag.
+      - cursor/travel-inside-live-patch-c2b8
     paths:
       - 'Dockerfile.server-native-patch'
+      - 'patches/pr110/**'
+      - 'patches/pr110-layer-entry.patch'
       - 'scripts/native_smoke.py'
       - 'scripts/native_softpad_smoke.py'
       - 'scripts/pr92_material_smoke.py'
+      - 'scripts/pr110_gcode_check.py'
+      - 'scripts/pr110_slice_one.py'
       - 'scripts/pr114_printer_slice.py'
       - 'scripts/pr114_gcode_check.py'
       - '.github/workflows/ghcr-server-native-patch.yml'
@@ -90,7 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           new=ghcr.io/kdho77/vertexslice-server@${{ steps.build.outputs.digest }}
-          live=ghcr.io/kdho77/vertexslice-server@sha256:7070135f806402fdb61a894c5ef1680865ec7ea1ac54b17d08c9c6ecb8c0f8c3
+          live=ghcr.io/kdho77/vertexslice-server@sha256:e990b7811c83e3487d1f04e2971ea24d0429fc31ca90b9a52b3b8405cdea46d3
           docker pull "$live"
           mkdir -p "$PWD/gcode-check"
           slice() {
@@ -104,10 +111,14 @@ jobs:
           slice "$new" apex_v2 new_v2.gcode
           slice "$new" apex_v1 new_v1.gcode
           slice "$live" apex_v2 live_v2.gcode
-          python3 scripts/pr114_gcode_check.py \
-            "$PWD/gcode-check/new_v2.gcode" \
+          slice "$live" apex_v1 live_v1.gcode
+          python3 scripts/pr110_gcode_check.py \
             "$PWD/gcode-check/live_v2.gcode" \
+            "$PWD/gcode-check/new_v2.gcode"
+          python3 scripts/pr110_gcode_check.py \
+            "$PWD/gcode-check/live_v1.gcode" \
             "$PWD/gcode-check/new_v1.gcode"
+          python3 -c "import pathlib, sys; sys.path.insert(0, 'scripts'); from pr114_gcode_check import check_v1; ok = check_v1(pathlib.Path('gcode-check/new_v1.gcode').read_text()); raise SystemExit(0 if ok else 1)"
       - name: Apex V1 belt-index unit tests inside the image
         run: |
           img=ghcr.io/kdho77/vertexslice-server@${{ steps.build.outputs.digest }}
@@ -115,10 +126,5 @@ jobs:
             -v "$PWD/tests:/app/tests:ro" \
             -w /app \
             "$img" /app/venv/bin/python -m unittest tests.test_apex_v1_belt_index
-      - name: Point latest at the verified image
-        run: |
-          docker buildx imagetools create \
-            --tag ghcr.io/kdho77/vertexslice-server:latest \
-            "ghcr.io/kdho77/vertexslice-server@${{ steps.build.outputs.digest }}"
       - name: Digest
         run: echo "digest=${{ steps.build.outputs.digest }}"
