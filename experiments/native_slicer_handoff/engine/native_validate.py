@@ -383,6 +383,24 @@ def _raw_same_island_notch(seg: LineString, raw) -> bool:
     return _shares_loop(raw, start, end)
 
 
+def _worst_segment_tokens(worst) -> str:
+    """Compact tokens for the segment that contributed the most outside length.
+
+    Existing tokens stay in front. These are appended only when a segment was
+    counted, so a clean slice keeps the historical detail string.
+    ``check`` is ``buf`` for the 0.6 mm buffer loop and ``raw`` for the
+    same-island notch loop. ``kind`` is ``travel`` or ``extrude``.
+    """
+    if not worst:
+        return ""
+    _added, check, extruding, seg_len, buf_mm, raw_mm = worst
+    kind = "extrude" if extruding else "travel"
+    return (
+        f" check={check} kind={kind} seg_len={seg_len:.2f}"
+        f" buf_mm={buf_mm:.2f} raw_mm={raw_mm:.2f}"
+    )
+
+
 def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, scan=None) -> dict:
     """Check every XY move against that layer's outline.
 
@@ -400,6 +418,8 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, sc
     lead_ins = 0
     lead_outside = 0
     first_layer = None
+    # Largest contribution to outside_mm. check is the loop that counted it.
+    worst = None
     if len(layers) != len(zones):
         return {
             "outside": len(zones) + 1,
@@ -449,7 +469,19 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, sc
                 if first_layer is None:
                     first_layer = layer_i
                 outside += 1
-                outside_mm += float(leaked[index]) if not hop else float(seg.difference(raw_zone).length)
+                buf_mm = float(leaked[index])
+                if raw_zone is None or raw_zone.is_empty:
+                    raw_mm = buf_mm
+                else:
+                    raw_piece = seg.difference(raw_zone)
+                    raw_mm = 0.0 if raw_piece.is_empty else float(raw_piece.length)
+                # A hop's reported millimetres are the raw leak. Every other
+                # counted segment reports the 0.6 mm buffer leak. Same totals
+                # as before; the split is only for the diagnostic token.
+                added = raw_mm if hop else buf_mm
+                outside_mm += added
+                if worst is None or added > worst[0]:
+                    worst = (added, "buf", bool(extruding), float(seg.length), buf_mm, raw_mm)
                 if was_z and extruding:
                     lead_outside += 1
         # Long travels the 0.6 mm buffer covers. The raw outline still sees
@@ -464,7 +496,12 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, sc
             if first_layer is None:
                 first_layer = layer_i
             outside += 1
-            outside_mm += float(seg.difference(raw_zone).length)
+            raw_piece = seg.difference(raw_zone)
+            raw_mm = 0.0 if raw_piece.is_empty else float(raw_piece.length)
+            outside_mm += raw_mm
+            buf_mm = float(leaked[index])
+            if worst is None or raw_mm > worst[0]:
+                worst = (raw_mm, "raw", False, float(seg.length), buf_mm, raw_mm)
         if paths is not None and not paths.is_empty:
             for index, move in enumerate(moves):
                 extruding, was_z = move[4], move[5]
@@ -496,6 +533,7 @@ def motion_defects(text: str, zones, toolpaths, *, island_hops: bool = False, sc
             f"segments_outside={outside} mm={outside_mm:.2f} "
             f"extruding_lead_ins={lead_ins} lead_ins_outside={lead_outside}"
             + ("" if first_layer is None else f" layer={first_layer}")
+            + _worst_segment_tokens(worst if outside else None)
         ),
     }
 

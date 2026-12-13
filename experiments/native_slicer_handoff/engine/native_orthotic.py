@@ -7211,6 +7211,94 @@ class _CorridorCache:
         return found
 
 
+def _kept_outside_mm(points, zone, cover) -> float:
+    """Middle of ``points`` outside the 0.05 mm outline, ignoring end stubs.
+
+    Same piece rules as the same-island notch meter: a stub on an endpoint
+    that is already off the outline does not count, and a piece of 0.05 mm
+    or less does not count. The outline walk is kept only when every printed
+    edge stays under that.
+    """
+    if zone is None or cover is None or not points or len(points) < 2:
+        return 0.0
+    leaked = LineString(points).difference(cover)
+    if leaked.is_empty:
+        return 0.0
+    start = Point(points[0])
+    end = Point(points[-1])
+    start_out = float(start.distance(zone)) > 0.02
+    end_out = float(end.distance(zone)) > 0.02
+    kept = 0.0
+    for piece in _line_parts(leaked):
+        if piece.length <= 0.05:
+            continue
+        if start_out and float(piece.distance(start)) <= 0.05:
+            continue
+        if end_out and float(piece.distance(end)) <= 0.05:
+            continue
+        kept += float(piece.length)
+    return kept
+
+
+def _repair_outline_travel(path, zone, zone_prep, grid):
+    """Walk only the printed segments the travel check rejects.
+
+    A dorsal graze keeps a bead-clear chord when the 2.5 mm inset has no
+    route. A scallop inside the 0.6 mm buffer is still one raw notch. The
+    outline walk replaces that segment. A segment that already passes, and a
+    walk that would move farther outside the 0.05 mm outline, stay as they are.
+    """
+    if zone is None or zone_prep is None or not path or len(path) < 2:
+        return None
+    printed = [_printed_point(point) for point in path]
+    if _path_stays_in_zone(printed, zone, zone_prep):
+        return None
+    cache = _travel_cache(zone, None)
+    cover = zone.buffer(0.05)
+    out = [path[0]]
+    changed = False
+    for start, end, left, right in zip(path, path[1:], printed, printed[1:]):
+        if _segment_stays_in_zone(left[0], left[1], right[0], right[1], zone, zone_prep):
+            out.append(end)
+            continue
+        walked = _walk_raw_notch(start, end, cache)
+        if not walked or len(walked) < 2:
+            out.append(end)
+            continue
+        walked = [(float(point[0]), float(point[1])) for point in walked]
+        walked[0] = (float(start[0]), float(start[1]))
+        walked[-1] = (float(end[0]), float(end[1]))
+        walked = _dedupe_path(walked)
+        walked_printed = [_printed_point(point) for point in walked]
+        if not _path_stays_in_zone(walked_printed, zone, zone_prep):
+            out.append(end)
+            continue
+        if grid is not None and _path_hits_grid(walked, grid):
+            out.append(end)
+            continue
+        # Score each printed edge. The notch meter does the same, so a
+        # polyline that looks clean as one line can still add a counted leak
+        # once it is split. Keep the chord when any walked edge would.
+        walked_kept = sum(
+            _kept_outside_mm([a, b], zone, cover)
+            for a, b in zip(walked_printed, walked_printed[1:])
+        )
+        if walked_kept > 0.05:
+            out.append(end)
+            continue
+        out.extend(walked[1:])
+        changed = True
+    if not changed:
+        return None
+    repaired = _dedupe_path(out)
+    repaired_printed = [_printed_point(point) for point in repaired]
+    if not _path_stays_in_zone(repaired_printed, zone, zone_prep):
+        return None
+    if grid is not None and _path_hits_grid(repaired, grid):
+        return None
+    return repaired
+
+
 def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
     """Replace a travel that would cross a printed wall, on every material.
 
@@ -7271,10 +7359,22 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
                 continue
         routed = corridors.for_loop(home).route(path[0], path[-1]) if same_island else None
         if not hits and graze and not usable(routed):
-            # The chord already misses every bead. A shallow boundary walk
-            # would put it back on the dorsal wall, so only the inset route
-            # is allowed to replace it.
-            updated.append((kind, _pin_travel_ends(_drop_collinear_travel(path, grid), grid), width, speed, tag))
+            # The chord already misses every bead. The inset route is the
+            # one that leaves the dorsal wall. Keeping that chord is right
+            # when the printed millimetre still passes the travel check.
+            # A scallop inside the 0.6 mm buffer does not: one segment, a
+            # few millimetres outside the raw outline, tag unchanged.
+            kept_path = _pin_travel_ends(_drop_collinear_travel(path, grid), grid)
+            printed = [_printed_point(point) for point in kept_path]
+            if zone is None or _path_stays_in_zone(printed, zone, zone_prep):
+                updated.append((kind, kept_path, width, speed, tag))
+                continue
+            repaired = _repair_outline_travel(kept_path, zone, zone_prep, grid)
+            if repaired is not None:
+                repaired_tag = "interior" if tag in ("fallback", "unrouted") else tag
+                updated.append((kind, repaired, width, speed, repaired_tag))
+                continue
+            updated.append((kind, kept_path, width, speed, tag))
             continue
         if not usable(routed):
             routed = _route_zero_cross(path[0], path[-1], outers, inners, grid)
