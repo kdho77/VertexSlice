@@ -560,7 +560,12 @@ def main(argv=None) -> int:
     print("NATIVE VALIDATION")
     print("This entry is not Orca and it does not treat SLICER-SKIP as a pass.")
     print(f"production detect_slicer: {detected}")
-    if detected != "orcaslicer":
+    if detected == "vertexslice":
+        print(
+            "Production validate() runs the native belt checks on this header. "
+            "That is not SLICER-SKIP. The rules below were executed anyway."
+        )
+    elif detected != "orcaslicer":
         print(
             "The production CLI would return SLICER-SKIP on this header. "
             "That skip is not a pass. The rules below were executed anyway."

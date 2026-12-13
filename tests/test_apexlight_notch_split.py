@@ -244,7 +244,11 @@ class NotchWallRoute(unittest.TestCase):
         """A barrier across the belt mouth used to raise travel_wall_crossing.
 
         No wall-free path stays inside the outline, so the flags-off chord is
-        kept and marked for a retract. The slice does not raise.
+        kept. The function returns it instead of raising. The chord is still
+        outside the outline, so the incoming ``unrouted`` tag stays
+        ``unrouted`` and travel_inside cannot report unrouted=0. Emit still
+        retracts: with no layer plan the selective rule treats it as leaving
+        the footprint.
         """
         import native_orthotic
 
@@ -252,7 +256,7 @@ class NotchWallRoute(unittest.TestCase):
         barrier = [(120.0, 0.0), (150.0, 0.0), (150.0, 0.02), (120.0, 0.02), (120.0, 0.0)]
         _moves, routed, _straight, after = self._route(layer, extra_outer=barrier)
         travel = next(item for item in routed if item[0] == "travel")
-        self.assertEqual(travel[4], "fallback")
+        self.assertEqual(travel[4], "unrouted")
         self.assertGreater(after["totals"]["perimeter_crossings"] + after["totals"]["inner_crossings"], 0)
         out = native_orthotic._Out()
         out.selective_retract = True
