@@ -1267,6 +1267,74 @@ def _components(geom):
     return []
 
 
+def _nearest_closed_ring(coords, start):
+    """Start a closed ring at the vertex nearest ``start`` and close it again."""
+    body = [(float(x), float(y)) for x, y in coords]
+    if len(body) >= 2 and body[0] == body[-1]:
+        body = body[:-1]
+    if len(body) < 3:
+        return []
+    if start is not None:
+        sx, sy = float(start[0]), float(start[1])
+        best = min(range(len(body)), key=lambda i: (body[i][0] - sx) ** 2 + (body[i][1] - sy) ** 2)
+        body = body[best:] + body[:best]
+    return body + [body[0]]
+
+
+def _infill_wall_gap(infill, walls) -> float | None:
+    """Closest approach of any infill chain to a wall centerline."""
+    wall_lines = []
+    for _feature, pts, _w, _s in walls:
+        if len(pts) >= 2:
+            wall_lines.append(LineString(pts))
+    if not wall_lines:
+        return None
+    wall_geom = unary_union(wall_lines)
+    gaps = []
+    for pts in infill:
+        if len(pts) >= 2:
+            gaps.append(float(LineString(pts).distance(wall_geom)))
+    if not gaps:
+        return None
+    return min(gaps)
+
+
+def _seal_one_wall_moat(infill, region, walls, design_gap: float):
+    """Trace the one-wall clip when gyroid stops short of it.
+
+    The clip is the old inner-wall centerline, 0.770 mm inside the outer
+    wall. A coarse field on a thin section can sit inside that line and
+    leave the band empty. Tracing the clip puts a full bead on it. A layer
+    that already reaches the design gap is left unchanged, so a field that
+    bonds at 0.230 mm does not gain an extra loop.
+    """
+    if region is None or region.is_empty:
+        return infill
+    # A field that already reaches the clip stays as it was. An empty field,
+    # or one that stops short, leaves the old inner-wall band empty.
+    if infill:
+        gap = _infill_wall_gap(infill, walls)
+        if gap is not None and gap <= design_gap + 0.05:
+            return infill
+        cursor = infill[-1][-1] if infill[-1] else None
+    else:
+        cursor = None
+    rings = []
+    for poly in _components(region):
+        coords = _nearest_closed_ring(poly.exterior.coords, cursor)
+        if len(coords) >= 4 and _length(coords) > 0.2:
+            rings.append(coords)
+            cursor = coords[0]
+        for hole in poly.interiors:
+            hole_ring = _nearest_closed_ring(hole.coords, cursor)
+            if len(hole_ring) >= 4 and _length(hole_ring) > 0.2:
+                rings.append(hole_ring)
+                cursor = hole_ring[0]
+    if not rings:
+        return infill
+    return infill + rings
+
+
 def _aligned_bounds(bounds, origin, step: float):
     """Expand ``bounds`` onto the grid that starts at ``origin``.
 
@@ -1808,8 +1876,14 @@ def _plan_layer(
     spacing_only: bool = False,
     material_profile=None,
     phase_clock=None,
+    wall_loops: int = 2,
 ):
-    """Two walls, then gyroid at the requested density. A thin section stays walls only.
+    """Walls, then gyroid at the requested density. A thin section stays walls only.
+
+    ``wall_loops`` 2 is the historical shell: an outer centerline and one
+    inner centerline. ``wall_loops`` 1 drops that inner centerline. The
+    caller passes 1 only for Extra Soft and Soft on the ApexCore family.
+    The default is 2, so a direct call stays on the two-wall path.
 
     Each loop is its own wall. A hole (a name letter) is walled on its boundary.
     A separate outer (the leader) is walled on its own. Bottom shells are the
@@ -1843,7 +1917,12 @@ def _plan_layer(
     inner_inset = wall_w / 2.0 + (wall_w - OVERLAP)
     outers = _rings(material.buffer(-outer_inset))
     bond_material = _belt_bond_material(material, wall_w)
-    inners = _rings(bond_material.buffer(-inner_inset).intersection(material))
+    # One wall keeps the outer centerline and does not draw the inner one.
+    # Two walls are the rings this function has always built.
+    if int(wall_loops) <= 1:
+        inners = []
+    else:
+        inners = _rings(bond_material.buffer(-inner_inset).intersection(material))
     # Largest loop first, so the layer starts and ends on the foot, not the leader.
     outers.sort(key=lambda poly: poly.area, reverse=True)
     inners.sort(key=lambda poly: poly.area, reverse=True)
@@ -1857,7 +1936,13 @@ def _plan_layer(
     for poly in outers:
         walls.append(("outer", _rotate_bottom(_pin_belt_edge(poly.exterior.coords, touching)), wall_w, outer_mm_s))
         for hole in poly.interiors:
-            walls.append(("inner", _HoleRing(_rotate_bottom(hole.coords)), wall_w, inner_mm_s))
+            # A cavity still gets its one perimeter. With a single shell that
+            # perimeter is an outer wall, so the file has no inner-wall type.
+            # Two walls keep the historical inner tag and inner feed.
+            if int(wall_loops) <= 1:
+                walls.append(("outer", _HoleRing(_rotate_bottom(hole.coords)), wall_w, outer_mm_s))
+            else:
+                walls.append(("inner", _HoleRing(_rotate_bottom(hole.coords)), wall_w, inner_mm_s))
     # A single polygon was already inset above. Buffering it again asks the
     # same question: did the half-bead inset leave a wall.
     if material.geom_type == "Polygon":
@@ -1881,9 +1966,19 @@ def _plan_layer(
     # Nearest gyroid chain starts beside the nozzle, which has just finished
     # the last wall. None on a walls-only layer.
     gyroid_start = walls[-1][1][-1] if walls and walls[-1][1] else None
-    if inners:
+    # The clip sits one bead-overlap short of the wall it bonds to. On two
+    # walls that wall is the inner centerline. On one wall it is the outer
+    # centerline, so the clip lands on the old inner centerline (0.770 mm
+    # in) and that band is infill instead of an empty ring. The bead overlap
+    # is OVERLAP either way.
+    region = None
+    if int(wall_loops) <= 1 and outers:
+        gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
+        region = bond_material.buffer(-(outer_inset + gap)).intersection(material)
+    elif inners:
         gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
         region = bond_material.buffer(-(inner_inset + gap)).intersection(material)
+    if region is not None:
         bond_region = region
         if not region.is_empty and region.area > 1.0:
             if bottom_shell:
@@ -1951,6 +2046,9 @@ def _plan_layer(
                             cursor = pad[-1][-1]
                 else:
                     infill.extend(gyroid_call(region, section["c"], base_scale, start=gyroid_start))
+            if int(wall_loops) <= 1:
+                design_gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
+                infill = _seal_one_wall_moat(infill, region, walls, design_gap)
             sparse = bool(infill)
     plan = {
         "walls": walls,
@@ -8117,6 +8215,11 @@ def build_gcode(
         core_emit = _normalize_core_emit(emit)
     else:
         raise NativeUnsupported(f"unsupported native material {material}")
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from validation.apex_insole_densities import shell_wall_loops
+
+    wall_loops = shell_wall_loops(material, int(density_percent))
     scale_for_percent(int(density_percent))
     clock = PhaseClock(phase_profile)
     section_token = clock.begin("mesh_section_s")
@@ -8132,9 +8235,11 @@ def build_gcode(
         clock.end(section_token)
     count = len(sections)
     plans = []
+    shells = []
     for ordinal, section in enumerate(sections):
         bottom = ordinal < BOTTOM_SHELL_LAYERS
         top = TOP_SHELL_LAYERS > 0 and ordinal >= count - TOP_SHELL_LAYERS
+        shells.append(bottom or top)
         plans.append(
             _plan_layer(
                 section,
@@ -8143,6 +8248,7 @@ def build_gcode(
                 modifiers=modifiers[ordinal],
                 material_profile=profile,
                 phase_clock=clock,
+                wall_loops=wall_loops,
             )
         )
     # ApexLight does not print a leading slice that never meets the belt.
@@ -8157,6 +8263,7 @@ def build_gcode(
         if skip:
             sections = sections[skip:]
             plans = plans[skip:]
+            shells = shells[skip:]
             modifiers = modifiers[skip:]
     moves_by_layer = []
     prev = None
@@ -8187,7 +8294,7 @@ def build_gcode(
         "max_deviation_mm": 0.0,
         "max_volume_deviation_pct": 0.0,
     }
-    for section, plan, mods in zip(sections, plans, modifiers):
+    for section, plan, mods, is_shell in zip(sections, plans, modifiers, shells):
         # The first emitted ApexLight layer starts on the belt point of its
         # own outer wall. The seam moves there. The wall is not extended.
         if profile is not None and not first_printed:
@@ -8206,13 +8313,18 @@ def build_gcode(
             and _layer_busy(moves) < slow_margin
             and _spacing_time_differs(density_percent, mods)
         ):
+            # The shadow is the spacing field of this same shell. A bottom
+            # shell is concentric on both flags. Planning it as gyroid gave
+            # the fixed field a different minimum-layer scale, so the walls
+            # no longer matched the spacing file.
             shadow = _plan_layer(
                 section,
-                bottom_shell=False,
+                bottom_shell=is_shell,
                 density_percent=int(density_percent),
                 modifiers=mods,
                 spacing_only=True,
                 phase_clock=clock,
+                wall_loops=wall_loops,
             )
             shadow_token = clock.begin("travel_s")
             _shadow, scale = _slow(_emit_paths(section, shadow), MIN_LAYER_S)
@@ -8477,6 +8589,7 @@ def build_gcode(
     if grams is not None:
         report["filament_g"] = round(grams, 2)
     report["density_percent"] = int(density_percent)
+    report["wall_loops"] = int(wall_loops)
     report["material"] = material
     report["regions"] = [
         {"percent": int(region["percent"]), "pattern": (region.get("pattern") or "gyroid")}
