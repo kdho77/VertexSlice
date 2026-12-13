@@ -127,6 +127,8 @@ def run_apex_core(
             "x_center_mm": prep_meta.get("x_center_mm"),
             "binary": "",
         }
+        if isinstance(native_report.get("slice_phases"), dict):
+            stats["slice_phases"] = native_report["slice_phases"]
         if prep_meta.get("regions_applied") is not None:
             stats["regions_applied"] = prep_meta["regions_applied"]
         if owned:

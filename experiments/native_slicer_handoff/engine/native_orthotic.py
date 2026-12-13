@@ -16,6 +16,7 @@ import math
 import os
 import struct
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +43,7 @@ from constants import (
 from extrusion import bead_area, extrusion_length
 from gyroid import gyroid_chains
 from meshio import read_stl
+from phase_clock import PhaseClock
 from toolpath_opt import (
     FlowPath,
     baseline_retract_reason,
@@ -1805,6 +1807,7 @@ def _plan_layer(
     modifiers=None,
     spacing_only: bool = False,
     material_profile=None,
+    phase_clock=None,
 ):
     """Two walls, then gyroid at the requested density. A thin section stays walls only.
 
@@ -1814,6 +1817,21 @@ def _plan_layer(
     its own gyroid period. A softer element keeps the base centerlines and
     scales extrusion. Equal density is the base field.
     """
+    timing = phase_clock is not None and phase_clock.enabled
+    t_plan = time.perf_counter() if timing else 0.0
+    gyroid_s = 0.0
+    if timing:
+
+        def gyroid_call(*args, **kwargs):
+            nonlocal gyroid_s
+            t0 = time.perf_counter()
+            try:
+                return _gyroid_in(*args, **kwargs)
+            finally:
+                gyroid_s += time.perf_counter() - t0
+
+    else:
+        gyroid_call = _gyroid_in
     polys = section["polys"]
     material = unary_union(polys)
     wall_w = SPARSE_WALL_W
@@ -1876,7 +1894,7 @@ def _plan_layer(
                 # approved mm^3 per mm on those same centerlines. The wall-bond
                 # band stays at multiplier 1 either way.
                 flow_of = hardness_multiplier if material_profile is None else material_profile.sparse_scale
-                field = _gyroid_in(
+                field = gyroid_call(
                     region, section["c"], scale_for_percent(REFERENCE_PERCENT), start=gyroid_start
                 )
                 zones = []
@@ -1907,7 +1925,7 @@ def _plan_layer(
                     active_mods.append((poly, percent, scale))
                 pieces = _split_density(region, active_mods)
                 if any(percent is not None for _piece, percent, _scale in pieces):
-                    full = _gyroid_in(region, section["c"], base_scale, start=gyroid_start)
+                    full = gyroid_call(region, section["c"], base_scale, start=gyroid_start)
                     outside = [piece for piece, percent, _scale in pieces if percent is None]
                     if outside:
                         kept = _order_chains(
@@ -1920,7 +1938,7 @@ def _plan_layer(
                     for piece, percent, scale in pieces:
                         if percent is None or piece is None or piece.is_empty or piece.area < 0.5:
                             continue
-                        pad = _gyroid_in(
+                        pad = gyroid_call(
                             piece,
                             section["c"],
                             _piece_scale(percent, scale),
@@ -1932,9 +1950,9 @@ def _plan_layer(
                         if pad:
                             cursor = pad[-1][-1]
                 else:
-                    infill.extend(_gyroid_in(region, section["c"], base_scale, start=gyroid_start))
+                    infill.extend(gyroid_call(region, section["c"], base_scale, start=gyroid_start))
             sparse = bool(infill)
-    return {
+    plan = {
         "walls": walls,
         "infill": infill,
         "sparse": sparse,
@@ -1946,6 +1964,10 @@ def _plan_layer(
         "inners": inners,
         "density_percent": density_percent,
     }
+    if timing:
+        phase_clock.add("gyroid_s", gyroid_s)
+        phase_clock.add("layer_plan_s", max(0.0, time.perf_counter() - t_plan - gyroid_s))
+    return plan
 
 
 def _travel_cache(material, walls=None):
@@ -7707,6 +7729,7 @@ def build_gcode(
     retract_optimize=None,
     motion_optimize=None,
     emit=None,
+    phase_profile: bool | None = None,
 ) -> tuple[str, dict]:
     _WALL_INDEX.clear()
     _SKIP_INWARD.clear()
@@ -7721,13 +7744,18 @@ def build_gcode(
     else:
         raise NativeUnsupported(f"unsupported native material {material}")
     scale_for_percent(int(density_percent))
-    sections = sections_of(triangles, x_offset)
-    open_worst = max((section.get("open_mm", 0.0) for section in sections), default=0.0)
-    if open_worst > OPEN_CHAIN_MAX_MM:
-        raise NativeUnsupported(
-            f"non-manifold or unreadable mesh: {open_worst:.1f} mm open slice chain"
-        )
-    modifiers = _modifier_layers(sections, regions or [], x_offset)
+    clock = PhaseClock(phase_profile)
+    section_token = clock.begin("mesh_section_s")
+    try:
+        sections = sections_of(triangles, x_offset)
+        open_worst = max((section.get("open_mm", 0.0) for section in sections), default=0.0)
+        if open_worst > OPEN_CHAIN_MAX_MM:
+            raise NativeUnsupported(
+                f"non-manifold or unreadable mesh: {open_worst:.1f} mm open slice chain"
+            )
+        modifiers = _modifier_layers(sections, regions or [], x_offset)
+    finally:
+        clock.end(section_token)
     count = len(sections)
     plans = []
     for ordinal, section in enumerate(sections):
@@ -7740,6 +7768,7 @@ def build_gcode(
                 density_percent=int(density_percent),
                 modifiers=modifiers[ordinal],
                 material_profile=profile,
+                phase_clock=clock,
             )
         )
     # ApexLight does not print a leading slice that never meets the belt.
@@ -7788,8 +7817,12 @@ def build_gcode(
         # The first emitted ApexLight layer starts on the belt point of its
         # own outer wall. The seam moves there. The wall is not extended.
         if profile is not None and not first_printed:
+            seat_token = clock.begin("layer_plan_s")
             _seat_first_wall_on_belt(plan)
+            clock.end(seat_token)
+        travel_token = clock.begin("travel_s")
         moves = _emit_paths(section, plan, infill_mm_s, retract_optimize=retract_on)
+        clock.end(travel_token)
         has_gyroid = any(kind == "gyroid" for kind, _pts, _w, _s, _tag in moves)
         if (
             use_fixed
@@ -7805,14 +7838,22 @@ def build_gcode(
                 density_percent=int(density_percent),
                 modifiers=mods,
                 spacing_only=True,
+                phase_clock=clock,
             )
+            shadow_token = clock.begin("travel_s")
             _shadow, scale = _slow(_emit_paths(section, shadow), MIN_LAYER_S)
+            clock.end(shadow_token)
+            scale_token = clock.begin("layer_plan_s")
             moves = _scale_extrusion(moves, scale)
+            clock.end(scale_token)
         else:
+            slow_token = clock.begin("layer_plan_s")
             moves, _scale = _slow(moves, MIN_LAYER_S)
+            clock.end(slow_token)
         # The approved first printed layer is F600. That is the first slice
         # that meets the belt, not a tip that only floats above it.
         if not first_printed and any(kind != "travel" for kind, _pts, _w, _s, _tag in moves):
+            cap_token = clock.begin("layer_plan_s")
             capped = []
             for kind, pts, width, speed, tag in moves:
                 if kind == "travel":
@@ -7822,6 +7863,8 @@ def build_gcode(
             moves = capped
             first_printed = True
             first_printed_index = len(moves_by_layer)
+            clock.end(cap_token)
+        route_token = clock.begin("travel_s")
         entry = _layer_entry(prev, moves, plan)
         # An entry that would leave this outline is walked on the previous
         # layer, whose outline still contains the nozzle. After the advance
@@ -7875,9 +7918,11 @@ def build_gcode(
             moves = _enforce_apexlight_zero_cross(
                 moves, {"index": section["index"], "c": section["c"]}, plan.get("material")
             )
+        clock.end(route_token)
         moves_by_layer.append(moves)
         prev = _end_point(moves) or prev
         prev_plan = plan
+    emit_token = clock.begin("emit_s")
     out = _Out()
     if profile is not None:
         out.retract_mm = profile.retract_mm
@@ -8006,7 +8051,12 @@ def build_gcode(
     # Comments, M73, and Klipper layer lines only. G1 extrusion and travel stay as emitted.
     if profile is not None:
         text = _stamp_print_metadata(text, rewrite_m73=True)
-    report = _validate(sections, plans, moves_by_layer, text)
+    clock.end(emit_token)
+    validate_token = clock.begin("validate_s")
+    try:
+        report = _validate(sections, plans, moves_by_layer, text)
+    finally:
+        clock.end(validate_token)
     report["filament_mm"] = round(out.filament, 2)
     if grams is not None:
         report["filament_g"] = round(grams, 2)
@@ -8037,6 +8087,9 @@ def build_gcode(
             toolpath_opt["selective_retract"] = True
             toolpath_opt["apexlight_selective_retract"] = True
         report["toolpath_opt"] = toolpath_opt
+    summary = clock.summary()
+    if summary is not None:
+        report["slice_phases"] = summary
     return text, report
 
 
@@ -8075,6 +8128,7 @@ def slice_stl(
     motion_optimize=None,
     emit=None,
     printer: str | None = None,
+    phase_profile: bool | None = None,
 ) -> tuple[str, dict]:
     try:
         triangles = read_stl(Path(path))
@@ -8090,6 +8144,7 @@ def slice_stl(
         retract_optimize=retract_optimize,
         motion_optimize=motion_optimize,
         emit=emit,
+        phase_profile=phase_profile,
     )
     # Omitted and apex_v2 leave the sliced text untouched.
     if printer is None or str(printer).strip() == "" or str(printer).strip().lower() == "apex_v2":

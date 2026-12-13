@@ -17,7 +17,14 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.requests import Request
 from starlette.responses import Response
 
-from server import build_info
+from server import build_info, runtime_fingerprint
+from server.phase_profile import (
+    REGION_PHASE_KEYS,
+    format_phase_tokens,
+    new_phase_clock,
+    phase_profile_enabled,
+    phase_summary,
+)
 from server.job_store import StoredJob, job_store_from_env
 from server.jobs import (
     DEFAULT_RETENTION_S,
@@ -92,7 +99,13 @@ if os.environ.get("VERTEXSLICE_SLICE_CHILD") != "1":
 @app.get("/health")
 def health():
     # "build" keys OrthoCAD's G-code cache: a different build never reuses cached G-code.
-    return {"status": "ok", "service": "vertexslice-slicer", "build": build_info.current_build()}
+    # runtime_fingerprint is additive. It names the loaded runtime files.
+    return {
+        "status": "ok",
+        "service": "vertexslice-slicer",
+        "build": build_info.current_build(),
+        "runtime_fingerprint": runtime_fingerprint.current_fingerprint(),
+    }
 
 
 @app.get("/v1/materials")
@@ -200,13 +213,28 @@ async def _validated_slice(
     )
 
 
-def _phase_headers(stats: dict, prep_s: float, region_s: float) -> dict[str, str]:
-    """Prep and region are new. X-Slice-Seconds stays the slice elapsed_s string."""
-    return {
+def _phase_headers(
+    stats: dict,
+    prep_s: float,
+    region_s: float,
+    region_phases: dict | None = None,
+) -> dict[str, str]:
+    """Prep and region are new. X-Slice-Seconds stays the slice elapsed_s string.
+
+    Slice and region phase headers are added only when that slice measured them.
+    """
+    headers = {
         "X-Slice-Seconds": str(stats.get("elapsed_s", "")),
         "X-Prep-Seconds": f"{max(0.0, prep_s):.3f}",
         "X-Region-Verify-Seconds": f"{max(0.0, region_s):.3f}",
     }
+    profiling = phase_profile_enabled()
+    raw = stats.get("slice_phases") if isinstance(stats, dict) else None
+    if profiling and isinstance(raw, dict):
+        headers["X-Slice-Phases"] = format_phase_tokens(phase_summary(raw))
+    if profiling and isinstance(region_phases, dict):
+        headers["X-Region-Phases"] = format_phase_tokens(phase_summary(region_phases, keys=REGION_PHASE_KEYS))
+    return headers
 
 
 def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
@@ -240,6 +268,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
         sliced_text = gcode_path.read_text(encoding="utf-8", errors="replace")
         region_report = None
         region_s = 0.0
+        region_phases = None
         if is_3mf_file(dest, filename=prepared.filename):
             from server.region_infill import format_region_failure, verify_sliced_regions
 
@@ -248,6 +277,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
             # The chain already prepared this 3MF. Drop the meshes after the
             # check so they are not copied onto the HTTP headers.
             placement = stats.pop("_region_placement", None)
+            region_clock = new_phase_clock(keys=REGION_PHASE_KEYS) if phase_profile_enabled() else None
             t_region = time.perf_counter()
             region_report = verify_sliced_regions(
                 dest,
@@ -259,10 +289,13 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                 y_offset_fallback=stats.get("belt_y_mach_offset_mm"),
                 engine=engine,
                 placement=placement,
+                phase_clock=region_clock,
             )
             region_s = time.perf_counter() - t_region
+            if region_clock is not None:
+                region_phases = region_clock.summary()
             if region_report["prepared"] and region_report["verified"] < region_report["prepared"]:
-                phase = _phase_headers(stats, prep_s, region_s)
+                phase = _phase_headers(stats, prep_s, region_s, region_phases)
                 raise HTTPException(
                     status_code=422,
                     detail=format_region_failure(region_report),
@@ -287,7 +320,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                 )
             except PrinterLimitError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
-        phase = _phase_headers(stats, prep_s, region_s)
+        phase = _phase_headers(stats, prep_s, region_s, region_phases)
         headers = {
             **phase,
             "X-Peak-RSS-KB": str(stats.get("peak_rss_kb") or ""),
@@ -379,6 +412,14 @@ def log_startup() -> None:
         slice_executor_from_env(),
         native_time_limit_s(),
         shown,
+    )
+    fingerprint = runtime_fingerprint.current_fingerprint()
+    logger.info(
+        "startup runtime_fingerprint files_sha256=%s git_sha=%s image=%s deployment_id=%s",
+        fingerprint["files_sha256"],
+        fingerprint["git_sha"] or "unset",
+        fingerprint["image"] or "unset",
+        fingerprint["deployment_id"] or "unset",
     )
 
     def _wait_for_build() -> None:
