@@ -5351,12 +5351,10 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_
     grid = _previous_wall_grid(prev_moves)
 
     def usable(path):
-        return (
-            path is not None
-            and len(path) >= 2
-            and not _path_hits_grid(path, grid)
-            and _path_stays_in_zone(path, zone, zone_prep)
-        )
+        # Same gate as the whole-chord park. An island hop is outside the
+        # 0.6 mm rim. A vertex where the path changes side of a bead is a
+        # crossing even though each half ends on that vertex.
+        return _whole_chord_park_ok(path, zone, zone_prep, grid)
 
     if usable([start, end]):
         return [start, end]
@@ -6283,6 +6281,22 @@ def _path_stays_in_zone(path, zone, zone_prep) -> bool:
         if not _segment_stays_in_zone(left[0], left[1], right[0], right[1], zone, zone_prep):
             return False
     return True
+
+
+def _whole_chord_park_ok(path, zone, zone_prep, grid) -> bool:
+    """True when a whole layer-entry chord may be tagged interior.
+
+    The 0.6 mm rim is strict: ``_path_stays_in_zone`` would still allow an
+    island hop. ``_path_hits_grid`` misses a door that stops on a wall vertex
+    and leaves on the other side. Both have to fail this gate.
+    """
+    if not path or len(path) < 2:
+        return False
+    return (
+        _path_strictly_in_rim(path, zone, zone_prep)
+        and not _path_hits_grid(path, grid)
+        and not _changes_wall_side(path, grid)
+    )
 
 
 def _path_strictly_in_rim(path, zone, zone_prep) -> bool:
@@ -8236,12 +8250,11 @@ def build_gcode(
                     parked = routed
             if parked is not None:
                 prev_zone, prev_prep = _layer_zone_prep(prev_plan)
-                # The whole chord is parked only when it stays in the previous
-                # rim and does not cut a bead. The same interior tag as the split.
-                if (
-                    _path_stays_in_zone(parked, prev_zone, prev_prep)
-                    and not _path_hits_grid(parked, _previous_wall_grid(moves_by_layer[-1]))
-                ):
+                # The whole chord uses the same interior gate as the split.
+                # An island hop is not the 0.6 mm rim. A vertex that changes
+                # side of a bead is a crossing and must not skip the retract.
+                prev_grid = _previous_wall_grid(moves_by_layer[-1])
+                if _whole_chord_park_ok(parked, prev_zone, prev_prep, prev_grid):
                     moves_by_layer[-1].append(("travel", parked, None, PROD_TRAVEL, "interior"))
                     entry = None
         if entry is not None:

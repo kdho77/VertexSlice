@@ -11,6 +11,8 @@ on:
       - 'experiments/native_slicer_handoff/engine/**'
       - 'tests/test_native_*.py'
       - 'tests/test_apexlight_*.py'
+      - 'validation/belt_gcode_gate.py'
+      - 'validation/tests/test_belt_gcode_gate_parser.py'
       - '.github/workflows/native-engine-tests.yml'
   push:
     branches:
@@ -19,6 +21,8 @@ on:
       - 'experiments/native_slicer_handoff/engine/**'
       - 'tests/test_native_*.py'
       - 'tests/test_apexlight_*.py'
+      - 'validation/belt_gcode_gate.py'
+      - 'validation/tests/test_belt_gcode_gate_parser.py'
       - '.github/workflows/native-engine-tests.yml'
 
 permissions:
@@ -38,3 +42,4 @@ jobs:
         run: |
           python -m pip install -q 'numpy==2.2.6' 'shapely==2.1.2'
           python -m unittest tests.test_native_layer_entry_split -v
+          python validation/tests/test_belt_gcode_gate_parser.py -v

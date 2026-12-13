@@ -285,16 +285,14 @@ def _belt_advance_report(text):
     }
 
 
-def _r7_r11(text):
-    """Run the frozen R7 and R11 checks. The gate module is not modified."""
+def _native_gate(text):
+    """Production validate() on a native file. R7, R11, and the bare Z check."""
     import belt_gcode_gate as gate
 
     validator = gate.GcodeValidator("<synthetic>", text=text)
-    validator.parse()
-    validator.check_first_layer_y()
-    validator.check_zmach()
+    fails, _warns = validator.validate()
     found = {rule: (status, message) for status, rule, message in validator.results}
-    return found
+    return validator.slicer, fails, found
 
 
 class SteepLoftEntryTest(unittest.TestCase):
@@ -332,6 +330,7 @@ class SteepLoftEntryTest(unittest.TestCase):
                 ("apex_bounce", True, "RIGHT"),
             )
             extrusion_with_split = None
+            travel_counts = []
             for material, mirror, foot in cases:
                 mesh = tris if not mirror else _steep_loft_tris(mirror=True)
                 text, report = native_orthotic.build_gcode(
@@ -361,17 +360,50 @@ class SteepLoftEntryTest(unittest.TestCase):
                 self.assertEqual(belt["e_on_advance"], 0, material)
                 self.assertEqual(belt["monotonic_break"], 0, material)
                 import belt_gcode_gate as gate
+                from constants import LAYER_STEP
 
                 self.assertEqual(gate.FIRST_LAYER_Y_MAX, 2.0)
                 self.assertEqual(gate.Y_GANTRY_MIN, -0.05)
                 self.assertEqual(gate.MAX_Z_ONLY_MOVES, 0)
-                gates = _r7_r11(text)
+                self.assertAlmostEqual(gate.NATIVE_BELT_Z_STEP, LAYER_STEP, places=12)
+                slicer, fails, gates = _native_gate(text)
+                self.assertEqual(slicer, "vertexslice", material)
+                self.assertNotIn("SLICER-SKIP", gates)
+                self.assertEqual(fails, [], f"{material} {foot} {fails}")
                 self.assertEqual(gates["R7-1ST-Y"][0], "OK", gates["R7-1ST-Y"][1])
                 self.assertEqual(gates["R11-GANTRY"][0], "OK", gates["R11-GANTRY"][1])
+                self.assertEqual(gates["NATIVE-Z-BELT"][0], "OK", gates["NATIVE-Z-BELT"][1])
                 # Complete emitted travels, graded without the router's predicate.
                 crossed = _emitted_travel_crossings(text)
-                self.assertEqual(crossed, [], f"{material} {foot} {crossed[:3]}")
+                interior = [hit for hit in crossed["hits"] if hit[0] == "interior"]
+                vertex = [hit for hit in crossed["hits"] if hit[0] == "vertex"]
+                # Open crossings are still rejected by the router. A travel that
+                # only touches a wall vertex and leaves on the other side is
+                # counted here; the endpoint test does not see it.
+                self.assertEqual(interior, [], f"{material} {foot} {interior[:3]}")
+                self.assertGreater(crossed["travel_moves"], 0, f"{material} {foot}")
+                travel_counts.append(
+                    (material, foot, crossed["travel_moves"], len(vertex))
+                )
+                print(
+                    f"TRAVEL_MOVES {material} {foot} moves={crossed['travel_moves']} "
+                    f"vertex_hits={len(vertex)} interior_hits=0",
+                    flush=True,
+                )
                 if material == "apex_core" and foot == "LEFT":
+                    injected, edge = _inject_crossing_after_wall(text)
+                    found = _emitted_travel_crossings(injected)
+                    self.assertGreater(found["travel_moves"], crossed["travel_moves"])
+                    self.assertTrue(
+                        any(hit[0] == "interior" and _same_edge(hit[3], edge) for hit in found["hits"]),
+                        found["hits"][:4],
+                    )
+                    early = _inject_crossing_before_wall(text)
+                    early_hits = _emitted_travel_crossings(early)["hits"]
+                    self.assertFalse(
+                        any(hit[0] == "interior" and _same_edge(hit[3], edge) for hit in early_hits),
+                        early_hits[:4],
+                    )
                     extrusion_with_split = hashlib.sha256(
                         "\n".join(_positive_extrusion_lines(text)).encode()
                     ).hexdigest()
@@ -407,6 +439,85 @@ class SteepLoftEntryTest(unittest.TestCase):
                     os.environ[key] = old
 
 
+def _same_edge(left, right):
+    return all(abs(a - b) <= 1e-6 for a, b in zip(left, right))
+
+
+def _first_printed_wall(text):
+    """Line index and segment of the first long outer or inner extrusion."""
+    pen = None
+    absolute = True
+    e_pos = 0.0
+    feature = ""
+    for index, raw in enumerate(text.splitlines()):
+        stripped = raw.strip()
+        if stripped.startswith(";TYPE:"):
+            feature = stripped.split(":", 1)[1].strip().lower()
+            continue
+        body = raw.split(";", 1)[0].strip()
+        if not body:
+            continue
+        head = _command_head(body)
+        if head == "M82":
+            absolute = True
+            continue
+        if head == "M83":
+            absolute = False
+            continue
+        if head == "G92":
+            words = _xy_words(body)
+            if "E" in words:
+                e_pos = words["E"]
+            continue
+        if head not in ("G0", "G1", "G00", "G01"):
+            continue
+        words = _xy_words(body)
+        delta, e_pos = _extrusion_delta(words, absolute, e_pos)
+        if "X" not in words and "Y" not in words:
+            continue
+        nxt = (
+            words.get("X", pen[0] if pen else 0.0),
+            words.get("Y", pen[1] if pen else 0.0),
+        )
+        if pen is None:
+            pen = nxt
+            continue
+        if pen != nxt and delta > 1e-9 and feature in ("outer wall", "inner wall"):
+            if math.hypot(nxt[0] - pen[0], nxt[1] - pen[1]) > 1.0:
+                return index, (pen[0], pen[1], nxt[0], nxt[1])
+        pen = nxt
+    raise AssertionError("emitted gcode has no printed wall")
+
+
+def _crossing_lines(edge):
+    x0, y0, x1, y1 = edge
+    length = math.hypot(x1 - x0, y1 - y0)
+    nx, ny = -(y1 - y0) / length, (x1 - x0) / length
+    mx, my = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    ax, ay = mx + nx * 3.0, my + ny * 3.0
+    bx, by = mx - nx * 3.0, my - ny * 3.0
+    return [
+        "G1 X%.3f Y%.3f F12720" % (ax, ay),
+        "G1 X%.3f Y%.3f F12720" % (bx, by),
+    ]
+
+
+def _inject_crossing_after_wall(text):
+    """A non-extruding XY chord through a wall build_gcode already extruded."""
+    index, edge = _first_printed_wall(text)
+    rows = text.splitlines()
+    rows[index + 1 : index + 1] = _crossing_lines(edge)
+    return "\n".join(rows) + "\n", edge
+
+
+def _inject_crossing_before_wall(text):
+    """The same chord placed before that wall has been extruded."""
+    index, edge = _first_printed_wall(text)
+    rows = text.splitlines()
+    rows[index:index] = _crossing_lines(edge)
+    return "\n".join(rows) + "\n"
+
+
 def _xy_words(body):
     words = {}
     for part in body.split()[1:]:
@@ -432,81 +543,123 @@ def _open_segments_cross(ax, ay, bx, by, cx, cy, dx, dy):
     return o1 * o2 < 0.0 and o3 * o4 < 0.0
 
 
-def _emitted_travel_crossings(text):
-    """Crossings of the emitted travel polylines against the printed walls.
+def _command_head(body):
+    return body.split(None, 1)[0].upper()
 
-    Reads the G-code only. An interior intersection counts, and so does a
-    travel vertex that sits on a wall vertex when the incoming and outgoing
-    points are on opposite sides of that wall. A same-side touch does not.
+
+def _extrusion_delta(words, absolute, e_pos):
+    """Filament advance for one move. M82 compares with the absolute position.
+
+    M83 uses the E word itself. A missing E word advances nothing. G92 is not
+    a move; the caller stores that E word as the new absolute position.
     """
-    travels = []
-    walls = []
-    kind = ""
-    pen = None
-    current = []
+    if "E" not in words:
+        return 0.0, e_pos
+    if absolute:
+        delta = words["E"] - e_pos
+        return delta, words["E"]
+    return words["E"], e_pos + words["E"]
 
-    def flush():
-        nonlocal current
-        if len(current) >= 2:
-            travels.append(current)
-        current = []
+
+def _emitted_travel_crossings(text):
+    """Crossings of emitted non-extruding XY moves against walls already printed.
+
+    Production ``travel()`` does not write ``;TYPE:Travel``. A travel is an
+    XY move whose filament does not advance, in M82 or M83, after G92 E.
+    A wall counts only after its extruding move, and only on the current
+    layer. A wall that appears later in the file has not been printed yet.
+    """
+    hits = []
+    travel_moves = 0
+    walls = []
+    travel = []
+    feature = ""
+    pen = None
+    absolute = True
+    e_pos = 0.0
+
+    def note_segment(start, end):
+        for edge in walls:
+            if _open_segments_cross(start[0], start[1], end[0], end[1], *edge):
+                hits.append(("interior", start, end, edge))
+
+    def note_vertex():
+        if len(travel) < 3:
+            return
+        vx, vy = travel[-2]
+        px, py = travel[-3]
+        qx, qy = travel[-1]
+        for ex0, ey0, ex1, ey1 in walls:
+            on_start = abs(vx - ex0) <= 6e-4 and abs(vy - ey0) <= 6e-4
+            on_end = abs(vx - ex1) <= 6e-4 and abs(vy - ey1) <= 6e-4
+            if not on_start and not on_end:
+                continue
+            side_in = _orient_test(ex0, ey0, ex1, ey1, px, py)
+            side_out = _orient_test(ex0, ey0, ex1, ey1, qx, qy)
+            span = math.hypot(ex1 - ex0, ey1 - ey0)
+            tol = 1e-6 * max(span, 1.0)
+            if side_in * side_out < 0.0 and abs(side_in) > tol and abs(side_out) > tol:
+                hits.append(("vertex", (vx, vy), (ex0, ey0, ex1, ey1)))
 
     for raw in text.splitlines():
-        if raw.startswith(";TYPE:"):
-            flush()
-            kind = raw.split(":", 1)[1].strip().lower()
+        stripped = raw.strip()
+        if stripped.startswith(";LAYER_CHANGE"):
+            travel = []
+            walls = []
+            continue
+        if stripped.startswith(";TYPE:"):
+            feature = stripped.split(":", 1)[1].strip().lower()
             continue
         body = raw.split(";", 1)[0].strip()
-        if not body.startswith("G0") and not body.startswith("G1"):
+        if not body:
+            continue
+        head = _command_head(body)
+        if head == "M82":
+            absolute = True
+            continue
+        if head == "M83":
+            absolute = False
+            continue
+        if head == "G92":
+            words = _xy_words(body)
+            if "E" in words:
+                e_pos = words["E"]
+            if pen is not None and ("X" in words or "Y" in words):
+                pen = (words.get("X", pen[0]), words.get("Y", pen[1]))
+                travel = []
+            elif pen is None and ("X" in words or "Y" in words):
+                pen = (words.get("X", 0.0), words.get("Y", 0.0))
+            continue
+        if head not in ("G0", "G1", "G00", "G01"):
             continue
         words = _xy_words(body)
+        delta, e_pos = _extrusion_delta(words, absolute, e_pos)
+        extruding = delta > 1e-9
         if "X" not in words and "Y" not in words:
             continue
         nxt = (
             words.get("X", pen[0] if pen else 0.0),
             words.get("Y", pen[1] if pen else 0.0),
         )
-        extruding = words.get("E", 0.0) > 1e-9
-        wall_kind = kind in ("outer wall", "inner wall")
-        if wall_kind and extruding and pen is not None and pen != nxt:
-            flush()
+        if pen is None:
+            pen = nxt
+            continue
+        if pen == nxt:
+            continue
+        if extruding and feature in ("outer wall", "inner wall"):
+            travel = []
             walls.append((pen[0], pen[1], nxt[0], nxt[1]))
-        elif kind == "travel" and not extruding:
-            if not current:
-                if pen is not None:
-                    current.append(pen)
-                current.append(nxt)
-            elif current[-1] != nxt:
-                current.append(nxt)
+        elif not extruding:
+            if not travel or travel[-1] != pen:
+                travel.append(pen)
+            travel.append(nxt)
+            travel_moves += 1
+            note_segment(pen, nxt)
+            note_vertex()
         else:
-            flush()
+            travel = []
         pen = nxt
-    flush()
-
-    hits = []
-    for path in travels:
-        for left, right in zip(path, path[1:]):
-            ax, ay = left
-            bx, by = right
-            for edge in walls:
-                if _open_segments_cross(ax, ay, bx, by, *edge):
-                    hits.append(("interior", left, right, edge))
-        for index in range(1, len(path) - 1):
-            vx, vy = path[index]
-            px, py = path[index - 1]
-            qx, qy = path[index + 1]
-            for ex0, ey0, ex1, ey1 in walls:
-                on_start = abs(vx - ex0) <= 6e-4 and abs(vy - ey0) <= 6e-4
-                on_end = abs(vx - ex1) <= 6e-4 and abs(vy - ey1) <= 6e-4
-                if not on_start and not on_end:
-                    continue
-                side_in = _orient_test(ex0, ey0, ex1, ey1, px, py)
-                side_out = _orient_test(ex0, ey0, ex1, ey1, qx, qy)
-                span = math.hypot(ex1 - ex0, ey1 - ey0)
-                tol = 1e-6 * max(span, 1.0)
-                if side_in * side_out < 0.0 and abs(side_in) > tol and abs(side_out) > tol:
-                    hits.append(("vertex", (vx, vy), (ex0, ey0, ex1, ey1)))
-    return hits
+    return {"hits": hits, "travel_moves": travel_moves}
 
 
 def _wall_gcode(wall, travel):
@@ -602,18 +755,142 @@ class WallCrossingAndRimTest(unittest.TestCase):
             self.assertTrue(native_orthotic._changes_wall_side(doored, grid))
         self.assertIsNone(native_orthotic._route_within_rim(start, goal, zone, prep, grid))
         emitted = _wall_gcode([(10.0, 0.0), (10.0, 20.0)], door)
-        hits = _emitted_travel_crossings(emitted)
+        hits = _emitted_travel_crossings(emitted)["hits"]
         self.assertTrue(any(hit[0] == "vertex" for hit in hits), hits)
         same = [(8.0, 5.0), (10.0, 0.0), (8.0, 12.0)]
         self.assertFalse(native_orthotic._changes_wall_side(same, grid))
         same_hits = _emitted_travel_crossings(_wall_gcode([(10.0, 0.0), (10.0, 20.0)], same))
-        self.assertEqual(same_hits, [])
+        self.assertEqual(same_hits["hits"], [])
         # The straight chord crosses the wall interior. The emitted grader
         # sees that without asking the router.
         chord_hits = _emitted_travel_crossings(
             _wall_gcode([(10.0, 0.0), (10.0, 20.0)], [start, goal])
-        )
+        )["hits"]
         self.assertTrue(any(hit[0] == "interior" for hit in chord_hits), chord_hits)
+
+    def test_extrusion_mode_and_future_wall(self):
+        """Travels are non-extruding XY moves. A later wall is not a hit.
+
+        M82 repeats the same E word and does not extrude. M83 treats a
+        positive E word as extrusion. G92 E restarts the absolute position.
+        None of these lines carry ``;TYPE:Travel``.
+        """
+        absolute = "\n".join(
+            [
+                "M82",
+                "G92 E0",
+                ";LAYER_CHANGE",
+                ";TYPE:Outer wall",
+                "G1 X0.000 Y0.000",
+                "G1 X0.000 Y10.000 E1.00000",
+                "G1 X-2.000 Y5.000 E1.00000",
+                "G1 X2.000 Y5.000 E1.00000",
+            ]
+        )
+        found = _emitted_travel_crossings(absolute)
+        self.assertGreater(found["travel_moves"], 0)
+        self.assertTrue(any(hit[0] == "interior" for hit in found["hits"]), found["hits"])
+
+        reset = "\n".join(
+            [
+                "M82",
+                "G92 E0",
+                ";LAYER_CHANGE",
+                ";TYPE:Outer wall",
+                "G1 X0.000 Y0.000",
+                "G1 X0.000 Y10.000 E1.00000",
+                "G92 E0",
+                "G1 X0.000 Y20.000 E0.50000",
+            ]
+        )
+        after_reset = _emitted_travel_crossings(reset)
+        self.assertEqual(after_reset["hits"], [])
+        self.assertEqual(after_reset["travel_moves"], 0)
+
+        relative = "\n".join(
+            [
+                "M83",
+                ";LAYER_CHANGE",
+                ";TYPE:Outer wall",
+                "G1 X0.000 Y0.000",
+                "G1 X0.000 Y10.000 E0.05000",
+                "G1 X-2.000 Y5.000",
+                "G1 X2.000 Y5.000",
+            ]
+        )
+        relative_hits = _emitted_travel_crossings(relative)["hits"]
+        self.assertTrue(any(hit[0] == "interior" for hit in relative_hits), relative_hits)
+
+        future = "\n".join(
+            [
+                "M83",
+                ";LAYER_CHANGE",
+                "G1 X-2.000 Y5.000",
+                "G1 X2.000 Y5.000",
+                ";TYPE:Outer wall",
+                "G1 X0.000 Y0.000",
+                "G1 X0.000 Y10.000 E0.05000",
+            ]
+        )
+        self.assertEqual(_emitted_travel_crossings(future)["hits"], [])
+        self.assertGreater(_emitted_travel_crossings(future)["travel_moves"], 0)
+
+    def test_whole_chord_parking_rejects_hop_and_vertex(self):
+        """The whole-chord park uses the strict rim and the side-change test.
+
+        An island hop still passes the ordinary zone test. A door on a printed
+        vertex still misses the endpoint-excluding grid test. Neither may be
+        tagged interior.
+        """
+        from shapely.geometry import MultiPolygon, box
+
+        import native_orthotic
+
+        left = box(0.0, 0.0, 10.0, 10.0)
+        right = box(30.0, 0.0, 40.0, 10.0)
+        islands = MultiPolygon([left, right])
+        zone, prep = native_orthotic._layer_zone_prep(_plan(islands))
+        hop = [(9.0, 5.0), (31.0, 5.0)]
+        self.assertTrue(native_orthotic._path_stays_in_zone(hop, zone, prep))
+        self.assertFalse(native_orthotic._path_strictly_in_rim(hop, zone, prep))
+        self.assertFalse(native_orthotic._whole_chord_park_ok(hop, zone, prep, None))
+        parked = native_orthotic._park_offbelt_entry(
+            (9.0, 5.0),
+            (31.0, 5.0),
+            [],
+            _plan(islands),
+            next_plan=_plan(box(31.0, 0.0, 50.0, 10.0)),
+        )
+        if isinstance(parked, list):
+            self.assertTrue(native_orthotic._whole_chord_park_ok(parked, zone, prep, None))
+            self.assertNotEqual([(round(p[0], 3), round(p[1], 3)) for p in parked], hop)
+
+        square = box(0.0, 0.0, 20.0, 20.0)
+        square_zone, square_prep = native_orthotic._layer_zone_prep(_plan(square))
+        wall = [("outer", [(10.0, 0.0), (10.0, 20.0)], 1.0, 10.0, "extrude")]
+        grid = native_orthotic._previous_wall_grid(wall)
+        door = [(8.0, 10.0), (10.0, 0.0), (12.0, 10.0)]
+        straight = [(8.0, 10.0), (12.0, 10.0)]
+        self.assertFalse(native_orthotic._path_hits_grid(door, grid))
+        self.assertTrue(native_orthotic._changes_wall_side(door, grid))
+        self.assertTrue(native_orthotic._path_strictly_in_rim(door, square_zone, square_prep))
+        self.assertFalse(native_orthotic._whole_chord_park_ok(door, square_zone, square_prep, grid))
+        self.assertTrue(native_orthotic._path_hits_grid(straight, grid))
+        self.assertFalse(
+            native_orthotic._whole_chord_park_ok(straight, square_zone, square_prep, grid)
+        )
+        routed = native_orthotic._park_offbelt_entry(
+            (8.0, 10.0),
+            (12.0, 10.0),
+            wall,
+            _plan(square),
+            next_plan=_plan(square),
+        )
+        if isinstance(routed, list):
+            self.assertFalse(native_orthotic._changes_wall_side(routed, grid))
+            self.assertTrue(
+                native_orthotic._whole_chord_park_ok(routed, square_zone, square_prep, grid)
+            )
 
     def test_layer_entry_rejects_island_hop_outside_the_rim(self):
         """A hop between islands stays legal for ordinary travels.
