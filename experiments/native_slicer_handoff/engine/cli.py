@@ -33,9 +33,7 @@ REPO = ENGINE.parents[2]
 
 
 def _for_printer(text: str, printer: str) -> str:
-    """Apex V2 returns the same string. Apex V1 is bookends and X placement only."""
-    if printer == "apex_v2":
-        return text
+    """Clamp non-extruding Y below 0. Apex V1 also rewrites bookends and X."""
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))
     from constants import TEMP_C
@@ -227,7 +225,7 @@ def main(argv=None) -> int:
         "--printer",
         choices=("apex_v2", "apex_v1"),
         default="apex_v2",
-        help="Machine profile. apex_v2 (default) writes the sliced file unchanged.",
+        help="Machine profile. Every printer clamps non-extruding Y below 0 to Y0.090. apex_v1 also shifts X and rewrites bookends.",
     )
     args = parser.parse_args(argv)
 
@@ -283,7 +281,7 @@ def main(argv=None) -> int:
         return 0
     sections = slice_mesh(triangles)
     text, report = build_gcode(sections, ramp_flow=not args.no_ramp_ceiling)
-    # Delivery checks stay on the sliced toolpath. apex_v2 writes that text.
+    # Delivery checks stay on the sliced toolpath. The written file is the printer export.
     exported = _for_printer(text, args.printer)
     gcode_path = Path(args.gcode)
     gcode_path.parent.mkdir(parents=True, exist_ok=True)

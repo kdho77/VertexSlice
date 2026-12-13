@@ -149,11 +149,19 @@ class PrinterIdentityTests(unittest.TestCase):
         self.assertIn("apex_v1", str(caught.exception))
         self.assertIn("apex_v2", str(caught.exception))
 
-    def test_v2_export_is_the_same_string(self):
-        text = synthetic_v2()
+    def test_v2_export_is_the_same_string_when_travel_y_is_legal(self):
+        text = synthetic_v2().replace("Y-0.106", "Y1.106").replace("Y-0.310", "Y1.310").replace("Y-0.029", "Y1.029")
+        self.assertNotIn("Y-", text)
         self.assertIs(export_gcode(text, None, nozzle_c=225, material_bed_c=0), text)
         self.assertIs(export_gcode(text, "apex_v2", nozzle_c=999, material_bed_c=70), text)
-        self.assertEqual(text.encode("utf-8"), export_gcode(text, "apex_v2", nozzle_c=225).encode("utf-8"))
+
+    def test_v2_clamps_negative_travel_y(self):
+        text = synthetic_v2()
+        exported = export_gcode(text, "apex_v2", nozzle_c=225, material_bed_c=0)
+        self.assertEqual(motion_summary(exported)["negative_y_travels"], 0)
+        self.assertGreaterEqual(motion_summary(exported)["travel_y_min"], 0.0)
+        self.assertAlmostEqual(motion_summary(exported)["extrusion_e"], motion_summary(text)["extrusion_e"], places=5)
+        self.assertEqual(motion_summary(exported)["layers"], motion_summary(text)["layers"])
 
     def test_translation_is_the_center_difference(self):
         self.assertEqual(APEX_V1_X_TRANSLATION_MM, -5.0)
@@ -172,7 +180,10 @@ class PrinterIdentityTests(unittest.TestCase):
             materials,
             ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"],
         )
+        v2 = payload["printers"][0]
+        self.assertEqual(v2["y_travel_floor_mm"], 0.090)
         v1 = payload["printers"][1]
+        self.assertEqual(v1["y_travel_floor_mm"], 0.090)
         self.assertEqual(v1["x_center_mm"], 135.0)
         self.assertEqual(v1["x_translation_mm"], -5.0)
         self.assertEqual(v1["bed_x_mm"], 270.0)
@@ -300,7 +311,8 @@ class ApexV1GcodeTests(unittest.TestCase):
             spec = resolve_material(material_id)
             self.assertEqual(expected_bed[material_id], bed)
             same = export_gcode(self.v2, "apex_v2", nozzle_c=spec.nozzle_c, material_bed_c=spec.bed_c)
-            self.assertIs(same, self.v2)
+            self.assertEqual(motion_summary(same)["negative_y_travels"], 0)
+            self.assertAlmostEqual(motion_summary(same)["extrusion_e"], v2_stats["extrusion_e"], places=5)
             exported = export_gcode(
                 self.v2,
                 "apex_v1",
@@ -376,8 +388,10 @@ class ApiPrinterTests(unittest.TestCase):
             )
         self.assertEqual(omitted.status_code, 200, omitted.text)
         self.assertEqual(explicit.status_code, 200, explicit.text)
-        self.assertEqual(omitted.content, payload.encode("utf-8"))
+        expected = export_gcode(payload, "apex_v2", nozzle_c=225, material_bed_c=0).encode("utf-8")
+        self.assertEqual(omitted.content, expected)
         self.assertEqual(explicit.content, omitted.content)
+        self.assertNotEqual(omitted.content, payload.encode("utf-8"))
         self.assertEqual(omitted.headers["x-printer"], "apex_v2")
         self.assertEqual(explicit.headers["x-printer"], "apex_v2")
 
@@ -456,6 +470,38 @@ class ApiPrinterTests(unittest.TestCase):
         self.assertIn("printer limit:", body["error"])
         self.assertEqual(result.status_code, 422, result.text)
 
+    def test_default_printer_negative_extrusion_is_422(self):
+        from fastapi.testclient import TestClient
+
+        payload = synthetic_v2(extrusion_y="-0.010")
+        with mock.patch("server.app.slice_stl", self._fake(payload)):
+            client = TestClient(self.app)
+            sync = client.post(
+                "/v1/slice",
+                data={"profile_id": PROFILE},
+                files={"model": ("synthetic.stl", b"solid s\nendsolid s\n", "model/stl")},
+            )
+            accepted = client.post(
+                "/v1/slice/jobs",
+                data={"profile_id": PROFILE, "printer": "apex_v2"},
+                files={"model": ("synthetic.stl", b"solid s\nendsolid s\n", "model/stl")},
+            )
+            job_id = accepted.json()["job_id"]
+            deadline = time.monotonic() + 5
+            body = {}
+            while time.monotonic() < deadline:
+                body = client.get(f"/v1/slice/jobs/{job_id}").json()
+                if body["status"] == "failed":
+                    break
+                time.sleep(0.02)
+            result = client.get(f"/v1/slice/jobs/{job_id}/result")
+        self.assertEqual(sync.status_code, 422, sync.text)
+        self.assertIn("printer limit:", sync.json()["detail"])
+        self.assertIn("Y", sync.json()["detail"])
+        self.assertEqual(body["status"], "failed")
+        self.assertIn("printer limit:", body["error"])
+        self.assertEqual(result.status_code, 422, result.text)
+
     def test_printers_endpoint(self):
         from fastapi.testclient import TestClient
 
@@ -480,8 +526,10 @@ class EngineEntrypointTests(unittest.TestCase):
             exported, _report = native.slice_stl(Path("synthetic.stl"), printer="apex_v1", material="apex_bounce")
             with self.assertRaises(native.NativeUnsupported):
                 native.slice_stl(Path("synthetic.stl"), printer="nope")
-        self.assertIs(plain, payload)
-        self.assertIs(named, payload)
+        clamped = export_gcode(payload, "apex_v2", nozzle_c=225, material_bed_c=0)
+        self.assertEqual(plain, clamped)
+        self.assertEqual(named, clamped)
+        self.assertEqual(motion_summary(plain)["negative_y_travels"], 0)
         self.assertEqual(report["layers"], 2)
         self.assertIn("M140 S70", exported)
         self.assertIn("M104 S220", exported)
@@ -500,7 +548,11 @@ class EngineEntrypointTests(unittest.TestCase):
         self.assertIn("apex_v1", help_text)
         self.assertIn("apex_v2", help_text)
         payload = synthetic_v2()
-        self.assertIs(cli._for_printer(payload, "apex_v2"), payload)
+        self.assertEqual(
+            cli._for_printer(payload, "apex_v2"),
+            export_gcode(payload, "apex_v2", nozzle_c=225, material_bed_c=0),
+        )
+        self.assertEqual(motion_summary(cli._for_printer(payload, "apex_v2"))["negative_y_travels"], 0)
 
     def test_stored_job_defaults_missing_printer_to_apex_v2(self):
         from datetime import datetime, timezone
