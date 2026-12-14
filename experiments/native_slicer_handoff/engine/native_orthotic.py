@@ -5510,7 +5510,18 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_
             return routed
     # The chord leaves this outline. Hand the in-rim prefix to this layer and
     # the in-rim suffix to the next one, at whatever distance or angle.
-    return _split_layer_entry_handoff(start, end, prev_moves, prev_plan, next_plan, next_moves)
+    # A bead ride that still sits in this rim has no handoff. Jog it off the
+    # bead without a vertex below Y 0. The export floor would pull that
+    # vertex back to Y 0.090, onto the bead.
+    split = _split_layer_entry_handoff(
+        start, end, prev_moves, prev_plan, next_plan, next_moves
+    )
+    if split is not None:
+        return split
+    routed = _route_nonnegative_belt_detour(start, end, zone, zone_prep, grid)
+    if usable(routed):
+        return routed
+    return None
 
 
 def _layer_entry(prev, moves, plan):
@@ -6471,6 +6482,76 @@ def _detour_off_walls(start, end, grid):
             for path in candidates:
                 if not _path_hits_grid(path, grid):
                     return path
+    return None
+
+
+def _route_nonnegative_belt_detour(start, end, zone, zone_prep, grid):
+    """Jog off a belt bead without a vertex below Y 0.
+
+    The export floor rewrites a non-extruding Y below 0 to Y 0.090. A detour
+    that dips below 0 is pulled back onto the bead, which is the chord this
+    jog was avoiding. Y 0 is kept. The +Y side is tried first. A horizontal
+    chord whose corner bead blocks that side takes the dip toward the belt,
+    stopped at Y 0. The caller tags the result interior, so it has to pass
+    the same gate as a whole-chord park.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if zone is None or zone_prep is None:
+        return None
+    if not _belt_point(start) or not _belt_point(end):
+        return None
+    dx = end[0] - start[0]
+    dy = end[1] - start[1]
+    length = math.hypot(dx, dy)
+    if length < 1e-6:
+        return None
+    nx, ny = -dy / length, dx / length
+    mx = (start[0] + end[0]) * 0.5
+    my = (start[1] + end[1]) * 0.5
+    # The sign that points +Y. A horizontal chord has ny = ±1.
+    plus = 1.0 if ny >= 0.0 else -1.0
+
+    def accept(path):
+        kept = []
+        for point in path:
+            y = float(point[1])
+            # A tiny negative from 0.09 - 0.09 must not become a floor rewrite.
+            if -1e-6 <= y < 0.0:
+                y = 0.0
+            if y < 0.0:
+                return None
+            kept.append((float(point[0]), y))
+        kept[0] = start
+        kept[-1] = end
+        if _whole_chord_park_ok(kept, zone, zone_prep, grid):
+            return kept
+        return None
+
+    def consider(dist, sign):
+        ox = nx * dist * sign
+        oy = ny * dist * sign
+        candidates = (
+            [start, (mx + ox, my + oy), end],
+            [start, (start[0] + ox, start[1] + oy), (end[0] + ox, end[1] + oy), end],
+        )
+        for path in candidates:
+            found = accept(path)
+            if found is not None:
+                return found
+        return None
+
+    # Clear the bead before a 0.05 mm graze. A short jog that still passes
+    # is only used when the longer one leaves the rim or hits a wall.
+    for dist in (0.4, 0.8, 1.2, 2.0, 0.2, 0.09, 0.05):
+        found = consider(dist, plus)
+        if found is not None:
+            return found
+    # Largest clearance that can still sit on Y 0, then the shorter dips.
+    for dist in (abs(BELT_Y), 0.05, 0.02, 0.2, 0.4, 0.8, 1.2, 2.0):
+        found = consider(dist, -plus)
+        if found is not None:
+            return found
     return None
 
 
