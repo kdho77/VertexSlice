@@ -133,6 +133,67 @@ class BeltYFloorEntryTest(unittest.TestCase):
         )
         self.assertIsNone(routed)
 
+    def test_floor_of_a_clear_dip_does_not_cut_the_outer_wall(self):
+        """A dip below Y 0 can miss every bead and still cut one after the floor.
+
+        The export floor sets that vertex to Y 0.090. The next segment then
+        crosses the lip. The travel check has to walk around the lip while
+        the vertex is still negative, and the replacement stays at Y >= 0.
+        """
+        from shapely.geometry import Polygon
+
+        import native_orthotic
+
+        path = [
+            (132.989, 0.626),
+            (133.082, BELT_Y),
+            (133.456, -0.313),
+            (131.248, 0.799),
+            (129.648, BELT_Y),
+        ]
+        wall = [
+            (133.075, 0.512),
+            (133.082, BELT_Y),
+            (133.082, 3.0),
+            (150.0, 3.0),
+            (150.0, 0.512),
+            (133.075, 0.512),
+        ]
+        zone = Polygon([(100.0, BELT_Y), (180.0, BELT_Y), (180.0, 40.0), (100.0, 40.0)])
+        edges, _vertices = native_orthotic._printed_wall_edges(
+            [("outer", wall, 1.0, 20.0, "extrude")], "outer"
+        )
+        grid = native_orthotic._PrintedEdgeGrid(edges)
+        self.assertFalse(native_orthotic._path_hits_grid(path, grid))
+        self.assertTrue(native_orthotic._y_floor_perimeter_cross(path, grid))
+        updated = native_orthotic._enforce_apexlight_zero_cross(
+            [("outer", wall, 1.0, 20.0, "extrude"), ("travel", path, 0.0, 200.0, "interior")],
+            zone=zone,
+        )
+        travels = [move for move in updated if move[0] == "travel"]
+        self.assertEqual(len(travels), 1)
+        routed = travels[0][1]
+        self.assertGreaterEqual(min(point[1] for point in routed), 0.0)
+        self.assertFalse(native_orthotic._y_floor_perimeter_cross(routed, grid))
+        self.assertFalse(native_orthotic._path_hits_grid(routed, grid))
+        self.assertLess(max(point[1] for point in routed), 8.0)
+
+    def test_outline_walk_keeps_a_vertex_below_the_belt(self):
+        """The comb's ring walk is not the belt-entry rim helper.
+
+        A second ``_shorter_ring_arc`` later in the module used to replace
+        this one. The comb then snapped every vertex to Y >= 0, and a
+        production foot's G-code changed even though its entry already passed.
+        """
+        from shapely.geometry import LinearRing
+
+        import native_orthotic
+
+        ring = LinearRing([(0.0, 0.0), (0.0, -2.0), (1.0, -2.0), (1.0, 0.0), (1.0, 10.0), (0.0, 10.0)])
+        arc = native_orthotic._shorter_ring_arc(ring, (0.0, 0.0), (1.0, 0.0))
+        self.assertIsNotNone(arc)
+        self.assertTrue(any(point[1] < 0.0 for point in arc))
+
 
 if __name__ == "__main__":
     unittest.main()

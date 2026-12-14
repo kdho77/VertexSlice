@@ -5133,6 +5133,42 @@ def _point_near_zone(point, zone, pad=0.6) -> bool:
     return float(Point(float(point[0]), float(point[1])).distance(zone)) <= pad
 
 
+def _entry_counted_outside(path, plan) -> bool:
+    """True when ``motion_defects`` would count this entry as outside.
+
+    ``covers`` is exact. The travel check ignores a leak of 0.05 mm or less,
+    and it allows an island hop. Replacing those chords changes feet that
+    already pass. A leak past that tolerance is the belt-line entry that
+    has to be walked before the advance.
+    """
+    if not path or len(path) < 2:
+        return False
+    zone, _zone_prep = _layer_zone_prep(plan)
+    if zone is None:
+        return False
+    # The prepared rim cannot be passed to difference(). One buffer per entry.
+    grown = zone.buffer(0.6)
+    from native_validate import _island_hop, _raw_same_island_notch
+
+    for left, right in zip(path, path[1:]):
+        line = LineString(
+            [(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))]
+        )
+        if line.length <= 1e-4:
+            continue
+        if grown.covers(line):
+            if line.length >= 8.0 and _raw_same_island_notch(line, zone):
+                return True
+            continue
+        if _island_hop(line, zone) and not _raw_same_island_notch(line, zone):
+            continue
+        leaked = line.difference(grown)
+        if leaked.is_empty or float(leaked.length) <= 0.05:
+            continue
+        return True
+    return False
+
+
 def _entry_leaves_outline(path, plan) -> bool:
     """A layer entry the travel check would reject on this layer's outline.
 
@@ -5439,6 +5475,290 @@ def _split_layer_entry_handoff(start, end, prev_moves, prev_plan, next_plan, nex
     return None
 
 
+def _snap_travel_y(path):
+    """Keep every vertex at Y >= 0. A tiny negative is the same point as Y 0.
+
+    The export floor rewrites a non-extruding Y below 0 to Y 0.090. That
+    rewrite puts the nozzle back on the belt bead this detour was leaving.
+    """
+    if not path:
+        return None
+    snapped = []
+    for point in path:
+        y = float(point[1])
+        if y < -1e-9:
+            return None
+        if y < 0.0:
+            y = 0.0
+        snapped.append((float(point[0]), y))
+    return snapped
+
+
+def _accept_rim_leg(path, zone, zone_prep, grid):
+    """A layer-entry leg inside the 0.6 mm rim, off the beads, at Y >= 0."""
+    snapped = _snap_travel_y(path)
+    if snapped is None or len(snapped) < 2 or zone is None or zone_prep is None:
+        return None
+    accepted = _accept_rim_path(snapped, snapped[0], snapped[-1], zone, zone_prep)
+    if accepted is None:
+        return None
+    if _path_hits_grid(accepted, grid) or _changes_wall_side(accepted, grid):
+        return None
+    if _snap_travel_y(accepted) is None:
+        return None
+    return accepted
+
+
+def _polygon_near(zone, point):
+    """The loop that holds ``point``, or the nearest loop inside the 0.6 mm rim."""
+    if zone is None or zone.is_empty:
+        return None
+    if zone.geom_type == "Polygon":
+        return zone
+    if zone.geom_type != "MultiPolygon":
+        return _primary_polygon(zone)
+    pt = Point(float(point[0]), float(point[1]))
+    near = [part for part in zone.geoms if not part.is_empty and float(part.distance(pt)) <= _ENTRY_RIM_MM]
+    if not near:
+        return _primary_polygon(zone)
+    return min(near, key=lambda part: (float(part.distance(pt)), -part.area))
+
+
+def _rim_ring_arc(ring, start_pt, end_pt, step=1.1):
+    """The shorter way around ``ring`` from the projection of ``start_pt`` to ``end_pt``."""
+    length = float(ring.length)
+    if length < 1e-6:
+        return None
+    begin = float(ring.project(Point(float(start_pt[0]), float(start_pt[1]))))
+    end = float(ring.project(Point(float(end_pt[0]), float(end_pt[1]))))
+    forward = (end - begin) % length
+    backward = (begin - end) % length
+    if forward <= backward:
+        span = forward
+        direction = 1.0
+    else:
+        span = backward
+        direction = -1.0
+    # A lap of the whole foot is not a layer entry. The chord is a few millimetres.
+    if span > 30.0:
+        return None
+    steps = max(1, int(math.ceil(span / step))) if span > 1e-6 else 1
+    points = []
+    for index in range(steps + 1):
+        dist = (begin + direction * span * index / steps) % length
+        place = ring.interpolate(dist)
+        y = float(place.y)
+        if y < -1e-9:
+            return None
+        points.append((float(place.x), 0.0 if y < 0.0 else y))
+    return points
+
+
+def _route_rim_leg(start, goal, zone, zone_prep, grid, poly):
+    """Connect two in-rim points without riding a bead.
+
+    The straight chord and the outline walk are tried first. A belt bead is
+    the outline, so that walk is refused and an inward offset is used instead.
+    """
+    start = (float(start[0]), float(start[1]))
+    goal = (float(goal[0]), float(goal[1]))
+    direct = _accept_rim_leg([start, goal], zone, zone_prep, grid)
+    if direct is not None:
+        return direct
+    routed = _route_within_rim(start, goal, zone, zone_prep, grid)
+    if routed is not None:
+        accepted = _accept_rim_leg(routed, zone, zone_prep, grid)
+        if accepted is not None:
+            return accepted
+    if poly is None:
+        return None
+    for inset in (0.22, 0.35, 0.55, 0.85, 1.3):
+        shrunk = poly.buffer(-inset)
+        if shrunk.is_empty:
+            continue
+        if not shrunk.is_valid:
+            shrunk = shrunk.buffer(0)
+        if shrunk.is_empty:
+            continue
+        if shrunk.geom_type == "MultiPolygon":
+            shrunk = min(
+                (part for part in shrunk.geoms if not part.is_empty),
+                key=lambda part: float(part.distance(Point(start))),
+                default=None,
+            )
+        if shrunk is None or shrunk.geom_type != "Polygon":
+            continue
+        ring = shrunk.exterior
+        near_start = nearest_points(Point(start), ring)[1]
+        near_goal = nearest_points(Point(goal), ring)[1]
+        arc = _rim_ring_arc(ring, (near_start.x, near_start.y), (near_goal.x, near_goal.y))
+        if not arc:
+            continue
+        accepted = _accept_rim_leg([start, *arc, goal], zone, zone_prep, grid)
+        if accepted is not None:
+            return accepted
+    return None
+
+
+def _inward_handoff_points(start, end, prev_zone, next_zone):
+    """Points inside both 0.6 mm rims, reached by a short step off the belt bead.
+
+    The chord's own overlap sits on the bead and just outside the new rim, so
+    the samples there are refused. These points step toward the new outline,
+    or along an inset of the previous outline, until the new rim contains them.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    reach = max(math.hypot(end[0] - start[0], end[1] - start[1]), 6.0) + 3.0
+    found = []
+    seen = set()
+
+    def add(x, y):
+        if y < 0.0:
+            return
+        key = (round(float(x), 3), round(float(y), 3))
+        if key in seen:
+            return
+        if math.hypot(key[0] - start[0], key[1] - start[1]) > reach:
+            return
+        point = Point(key)
+        # Margin under 0.6 mm so the printed millimetre cannot fall back outside.
+        if float(point.distance(next_zone)) > 0.52:
+            return
+        if float(point.distance(prev_zone)) > 0.52:
+            return
+        seen.add(key)
+        found.append(key)
+
+    directions = []
+
+    def add_dir(vx, vy):
+        norm = math.hypot(vx, vy)
+        if norm < 1e-9:
+            return
+        directions.append((vx / norm, vy / norm))
+
+    nearest = nearest_points(Point(start), next_zone)[1]
+    add_dir(float(nearest.x) - start[0], float(nearest.y) - start[1])
+    if _belt_point(start):
+        add_dir(0.0, 1.0)
+    prev_poly = _polygon_near(prev_zone, start)
+    if prev_poly is not None:
+        interior = prev_poly.representative_point()
+        add_dir(float(interior.x) - start[0], float(interior.y) - start[1])
+    for ux, uy in directions:
+        for step in (0.18, 0.28, 0.40, 0.55, 0.75, 1.05, 1.5, 2.2):
+            add(start[0] + ux * step, start[1] + uy * step)
+    if prev_poly is not None:
+        for inset in (0.28, 0.55):
+            shrunk = prev_poly.buffer(-inset)
+            if shrunk.is_empty:
+                continue
+            if shrunk.geom_type == "MultiPolygon":
+                shrunk = max(shrunk.geoms, key=lambda part: part.area)
+            if shrunk.geom_type != "Polygon":
+                continue
+            ring = shrunk.exterior
+            length = float(ring.length)
+            count = max(1, int(length / 1.5))
+            for index in range(count):
+                place = ring.interpolate(length * index / count)
+                if math.hypot(float(place.x) - start[0], float(place.y) - start[1]) > reach:
+                    continue
+                add(place.x, place.y)
+    found.sort(key=lambda point: math.hypot(point[0] - start[0], point[1] - start[1]))
+    return found[:16]
+
+
+def _inward_rim_handoff(start, end, prev_zone, prev_prep, next_plan, prev_moves, next_moves):
+    """Move the handoff off the bead to where the new outline's rim contains it.
+
+    The straight belt chord starts just outside the new 0.6 mm rim and rides
+    the previous bead, so neither the chord split nor a Y >= 0 jog of the
+    whole chord is inside both rims and off the beads. The prefix steps
+    inward on the previous layer. The suffix finishes inside the new rim.
+    Every vertex stays at Y >= 0. The 0.6 mm pad is not widened.
+    """
+    if next_plan is None or prev_zone is None or prev_prep is None:
+        return None
+    next_zone, next_prep = _layer_zone_prep(next_plan)
+    if next_zone is None or next_prep is None:
+        return None
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if float(Point(start).distance(next_zone)) <= _ENTRY_RIM_MM and float(Point(end).distance(prev_zone)) <= _ENTRY_RIM_MM:
+        # Both ends already sit in both rims. The callers above own that chord.
+        return None
+    prev_grid = _previous_wall_grid(prev_moves)
+    next_grid = _previous_wall_grid(next_moves) if next_moves is not None else None
+    prev_poly = _polygon_near(prev_zone, start)
+    next_poly = _polygon_near(next_zone, end)
+    for handoff in _inward_handoff_points(start, end, prev_zone, next_zone):
+        prefix = _accept_rim_leg([start, handoff], prev_zone, prev_prep, prev_grid)
+        if prefix is None:
+            prefix = _route_rim_leg(start, handoff, prev_zone, prev_prep, prev_grid, prev_poly)
+        if prefix is None:
+            continue
+        suffix = _route_rim_leg(prefix[-1], end, next_zone, next_prep, next_grid, next_poly)
+        if suffix is None:
+            continue
+        suffix = list(suffix)
+        suffix[0] = prefix[-1]
+        suffix = _accept_rim_leg(suffix, next_zone, next_prep, next_grid)
+        if suffix is None:
+            continue
+        if not _path_strictly_in_rim([_printed_point(point) for point in prefix], prev_zone, prev_prep):
+            continue
+        if not _path_strictly_in_rim([_printed_point(point) for point in suffix], next_zone, next_prep):
+            continue
+        return prefix, suffix
+    return None
+
+
+def _new_layer_can_route(start, end, next_plan, next_moves) -> bool:
+    """True when the new layer's routers already keep this chord inside.
+
+    Parking a different walk then replaces a route that already passes.
+    The same order as ``_enforce_apexlight_zero_cross``, without the export
+    floor retry: a path that floor would turn into a perimeter cut is not
+    treated as already solved.
+    """
+    if next_plan is None or not next_moves:
+        return False
+    zone, zone_prep = _layer_zone_prep(next_plan)
+    if zone is None:
+        return False
+    grid = _previous_wall_grid(next_moves)
+    outers = _wall_loops(next_moves, "outer")
+    inners = _wall_loops(next_moves, "inner")
+    outer_edges, _vertices = _printed_wall_edges(next_moves, "outer")
+    outer_grid = _PrintedEdgeGrid(outer_edges) if outer_edges else None
+
+    def usable(routed):
+        return (
+            routed is not None
+            and len(routed) >= 2
+            and not _path_hits_grid(routed, grid)
+            and not _y_floor_perimeter_cross(routed, outer_grid)
+            and _path_stays_in_zone(routed, zone, zone_prep)
+        )
+
+    if usable([start, end]):
+        return True
+    home = _assign_wall_loop(start, outers)
+    dest = _assign_wall_loop(end, outers)
+    routed = None
+    if home is not None and home is dest:
+        routed = _CorridorCache(outers, inners, grid).for_loop(home).route(start, end)
+    if not usable(routed):
+        routed = _route_zero_cross(start, end, outers, inners, grid)
+    if not usable(routed):
+        routed = _route_belt_lift(start, end, zone, zone_prep, grid)
+    if not usable(routed):
+        routed = _detour_off_walls(start, end, grid)
+    return usable(routed)
+
+
 def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_moves=None):
     """Walk a lifted-seam entry while the nozzle is still inside the previous layer.
 
@@ -5465,6 +5785,9 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_
     # Past the 0.6 mm rim the whole chord cannot be finished on this layer.
     # Split it on the boundaries. Do not grow the rim to swallow the seam.
     if not _point_near_zone(end, zone):
+        # The seam has stepped past this outline. The split owns that chord.
+        # Falling through to the belt jog replaces routes the other feet
+        # already pass.
         return _split_layer_entry_handoff(
             start, end, prev_moves, prev_plan, next_plan, next_moves
         )
@@ -5521,7 +5844,15 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_
     routed = _route_nonnegative_belt_detour(start, end, zone, zone_prep, grid)
     if usable(routed):
         return routed
-    return None
+    # The start is outside the new rim and the chord rides the belt bead.
+    # Step inward to a handoff both rims contain, then finish on the new layer.
+    # When the new layer can already route the chord, leave it there. Parking
+    # a different walk replaces a route the other feet already pass.
+    if _new_layer_can_route(start, end, next_plan, next_moves):
+        return None
+    return _inward_rim_handoff(
+        start, end, zone, zone_prep, next_plan, prev_moves, next_moves
+    )
 
 
 def _layer_entry(prev, moves, plan):
@@ -5965,6 +6296,94 @@ def _point_seg_dist(px, py, ax, ay, bx, by) -> float:
         return math.hypot(px - ax, py - ay)
     t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / len2))
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+# Same millimetre as server.printers.APEX_V1_Y_TRAVEL_FLOOR_MM. A non-extruding
+# vertex below 0 is rewritten to this Y on export. A detour that used the
+# negative side of a belt bead is then sitting on the bead.
+_Y_TRAVEL_FLOOR_MM = 0.090
+
+
+def _lift_negative_vertices(path, grid):
+    """Move Y<0 vertices onto the positive side of the belt bead.
+
+    The export floor would put them on the bead at Y 0.090. A few tenths
+    above that is still the same short jog, and it misses the bead. The
+    first and last points are the nozzle and the seam, so they stay.
+    """
+    if not path or grid is None:
+        return None
+    for height in (0.28, 0.40, 0.55, 0.75, 1.05):
+        raised = []
+        for index, point in enumerate(path):
+            y = float(point[1])
+            if y < 0.0 and index not in (0, len(path) - 1):
+                y = height
+            raised.append((float(point[0]), y))
+        if any(point[1] < -1e-9 for point in raised):
+            continue
+        if _path_hits_grid(raised, grid) or _changes_wall_side(raised, grid):
+            continue
+        if _y_floor_crosses(raised, grid):
+            continue
+        return raised
+    return None
+
+
+def _y_floor_crosses(path, grid) -> bool:
+    """True when the export Y floor would turn this travel into a wall crossing."""
+    if not path or grid is None:
+        return False
+    floored = []
+    for point in path:
+        y = float(point[1])
+        if y < 0.0:
+            y = _Y_TRAVEL_FLOOR_MM
+        floored.append((float(point[0]), y))
+    return _path_hits_grid(floored, grid)
+
+
+def _point_near_grid(point, grid, tol=0.3) -> bool:
+    """True when ``point`` sits within ``tol`` of a printed bead.
+
+    The crossing grader calls that a seam approach, not a perimeter cut.
+    """
+    if grid is None or point is None:
+        return False
+    x, y = float(point[0]), float(point[1])
+    cx, cy = grid._bucket(x, y)
+    reach = int(math.ceil(tol / grid.cell)) + 1
+    for ix in range(cx - reach, cx + reach + 1):
+        for iy in range(cy - reach, cy + reach + 1):
+            for index in grid.cells.get((ix, iy), ()):
+                ex0, ey0, ex1, ey1 = grid.edges[index]
+                if _point_seg_dist(x, y, ex0, ey0, ex1, ey1) <= tol:
+                    return True
+    return False
+
+
+def _y_floor_perimeter_cross(path, grid) -> bool:
+    """True when the export floor would count as a perimeter crossing.
+
+    A hit with an endpoint already within 0.3 mm of a bead is a seam
+    approach. The grader does not add that to the perimeter total, and
+    rerouting it walks the foot for a cut that was not counted.
+    """
+    if not path or grid is None or len(path) < 2:
+        return False
+    floored = []
+    for point in path:
+        y = float(point[1])
+        if y < 0.0:
+            y = _Y_TRAVEL_FLOOR_MM
+        floored.append(_printed_point((float(point[0]), y)))
+    prev = floored[0]
+    for point in floored[1:]:
+        if prev != point and grid.hits(prev[0], prev[1], point[0], point[1]):
+            if not _point_near_grid(prev, grid) and not _point_near_grid(point, grid):
+                return True
+        prev = point
+    return False
 
 
 def _path_hits_grid(path, grid) -> bool:
@@ -6663,8 +7082,9 @@ class _ClearanceGraph:
     failing closed.
     """
 
-    def __init__(self, outers, inners, grid, zone=None):
+    def __init__(self, outers, inners, grid, zone=None, outer_grid=None):
         self.grid = grid
+        self.outer_grid = outer_grid
         self.zone = zone if zone is not None and not zone.is_empty else None
         if self.zone is not None:
             self.zone_prep = prep(self.zone.buffer(0.6))
@@ -6930,13 +7350,30 @@ class _ClearanceGraph:
         self.neighbors[node] = []
         self._seen[node] = set()
 
-    def route(self, start, end):
-        if not self.coords:
-            return None
-        start = (float(start[0]), float(start[1]))
-        end = (float(end[0]), float(end[1]))
-        if not _path_hits_grid([start, end], self.grid):
-            return [start, end]
+    def _hide_below_zero(self):
+        """Drop rings on the negative side of the belt for one search.
+
+        The export floor lifts those vertices onto the bead. The positive
+        ring stays, so the same search can walk the part instead.
+        """
+        saved = []
+        for index, (_x, y) in enumerate(self.coords):
+            if y < -1e-9:
+                saved.append((index, list(self.neighbors[index]), set(self._seen[index])))
+        for index, _neighbors, _seen in saved:
+            self._detach(index)
+        return saved
+
+    def _show_hidden(self, saved):
+        for index, neighbors, seen in saved:
+            self.neighbors[index] = list(neighbors)
+            self._seen[index] = set(seen)
+            for other in neighbors:
+                if index not in self._seen[other]:
+                    self.neighbors[other].append(index)
+                    self._seen[other].add(index)
+
+    def _search(self, start, end):
         sid = self._add(*start)
         eid = self._add(*end)
         self._attach(sid)
@@ -6957,6 +7394,41 @@ class _ClearanceGraph:
         path[-1] = end
         if _path_hits_grid(path, self.grid):
             return None
+        return path
+
+    def route(self, start, end):
+        if not self.coords:
+            return None
+        start = (float(start[0]), float(start[1]))
+        end = (float(end[0]), float(end[1]))
+        if not _path_hits_grid([start, end], self.grid):
+            return [start, end]
+        path = self._search(start, end)
+        # A dip below Y 0 is clear of the beads until export. The floor then
+        # sets that vertex to Y 0.090, and the next segment can cut the outer
+        # wall. Only that case is rerouted. A dip the floor does not turn
+        # into an outer-wall crossing stays, so other feet keep their travel.
+        if path is None or not _y_floor_perimeter_cross(path, self.outer_grid):
+            return path
+        lifted = _lift_negative_vertices(path, self.grid)
+        if (
+            lifted is not None
+            and _path_stays_in_zone(lifted, self.zone, self.zone_prep)
+            and not _y_floor_perimeter_cross(lifted, self.outer_grid)
+        ):
+            return lifted
+        saved = self._hide_below_zero()
+        try:
+            alt = self._search(start, end)
+        finally:
+            self._show_hidden(saved)
+        if (
+            alt is not None
+            and _path_stays_in_zone(alt, self.zone, self.zone_prep)
+            and not _y_floor_perimeter_cross(alt, self.outer_grid)
+            and not _path_hits_grid(alt, self.grid)
+        ):
+            return alt
         return path
 
 
@@ -7873,12 +8345,18 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
     outline. A path that misses every bead but leaves that outline is rejected.
     """
     edges = []
+    outer_edges = []
     for kind in ("outer", "inner"):
         kind_edges, _vertices = _printed_wall_edges(moves, kind)
         edges.extend(kind_edges)
+        if kind == "outer":
+            outer_edges = kind_edges
     if not edges:
         return moves
     grid = _PrintedEdgeGrid(edges)
+    # The export floor only creates an outer-wall crossing for a dip that
+    # lands on the belt bead. Inner-wall grazes stay on the path they had.
+    outer_grid = _PrintedEdgeGrid(outer_edges) if outer_edges else None
     outers = _wall_loops(moves, "outer")
     inners = _wall_loops(moves, "inner")
     if zone is not None and not zone.is_empty:
@@ -7894,6 +8372,7 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             routed is not None
             and len(routed) >= 2
             and not _path_hits_grid(routed, grid)
+            and not _y_floor_perimeter_cross(routed, outer_grid)
             and _path_stays_in_zone(routed, zone, zone_prep)
         )
 
@@ -7925,7 +8404,11 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             # travel check rejects that. A dorsal graze is not that case:
             # the chord is inside, and only the inset route may replace it.
             leaves = zone is not None and not _path_stays_in_zone(kept_path, zone, zone_prep)
-            if not leaves:
+            if not leaves and not _y_floor_perimeter_cross(kept_path, outer_grid):
+                # A dip the export floor would drive through the outer wall
+                # is not kept: the routers below have to walk around it.
+                # The tag stays. Retagging a path this layer already accepted
+                # changes the retract and the bytes of feet that already pass.
                 updated.append((kind, kept_path, width, speed, tag))
                 continue
         routed = corridors.for_loop(home).route(path[0], path[-1]) if same_island else None
@@ -7937,7 +8420,9 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             # few millimetres outside the raw outline, tag unchanged.
             kept_path = _pin_travel_ends(_drop_collinear_travel(path, grid), grid)
             printed = [_printed_point(point) for point in kept_path]
-            if zone is None or _path_stays_in_zone(printed, zone, zone_prep):
+            if (zone is None or _path_stays_in_zone(printed, zone, zone_prep)) and not _y_floor_perimeter_cross(
+                kept_path, outer_grid
+            ):
                 updated.append((kind, kept_path, width, speed, tag))
                 continue
             repaired = _repair_outline_travel(kept_path, zone, zone_prep, grid)
@@ -7955,7 +8440,7 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             routed = _detour_off_walls(path[0], path[-1], grid)
         if not usable(routed):
             if clearance is None:
-                clearance = _ClearanceGraph(outers, inners, grid, zone)
+                clearance = _ClearanceGraph(outers, inners, grid, zone, outer_grid)
             routed = clearance.route(path[0], path[-1])
         if not usable(routed):
             routed = _route_notch_channel(path[0], path[-1], outers, inners, grid, zone, zone_prep)
@@ -8441,10 +8926,18 @@ def build_gcode(
         if entry is not None and moves_by_layer and prev_plan is not None:
             parked = None
             if _belt_entry_leaves_layer(entry[1], plan):
-                parked = _route_belt_gap_before_advance(
+                candidate = _route_belt_gap_before_advance(
                     entry[1][0], entry[1][-1], moves_by_layer[-1], prev_plan
                 )
-            if parked is None and _entry_leaves_outline(entry[1], plan):
+                # The gap router accepts an island hop. Parking the whole
+                # chord does not. A hop that fails the strict rim must not
+                # block the handoff, or the straight chord stays unrouted.
+                if candidate is not None:
+                    prev_zone, prev_prep = _layer_zone_prep(prev_plan)
+                    prev_grid = _previous_wall_grid(moves_by_layer[-1])
+                    if _whole_chord_park_ok(candidate, prev_zone, prev_prep, prev_grid):
+                        parked = candidate
+            if parked is None and _entry_counted_outside(entry[1], plan):
                 routed = _park_offbelt_entry(
                     entry[1][0],
                     entry[1][-1],

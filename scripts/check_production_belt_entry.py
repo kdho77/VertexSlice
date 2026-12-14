@@ -1,15 +1,17 @@
-"""Regression for two production belt-entry meshes.
+"""Regression for the four production belt-entry meshes.
 
 The meshes are not in this repo. Each one carries an engraved name, and the
-files are several megabytes. Pass the two STL paths. The script checks the
-sha256 values, slices them on the native ApexLight production path (infill
-26, toe_first), and requires travel_inside to pass with every non-extruding
-vertex at Y >= 0.
+files are several megabytes. Pass the four STL paths in any order. The script
+checks the sha256 values, slices them on the native ApexLight production path
+(infill 26, toe_first), and requires travel_inside to pass, every
+non-extruding vertex at Y >= 0, and no perimeter crossing.
 
-    python3 scripts/check_production_belt_entry.py RIGHT.stl LEFT.stl
+    python3 scripts/check_production_belt_entry.py A.stl B.stl C.stl D.stl
 
-Right sha256 0b1d472608429d535c683ee25155e072e75c1793a86bf75f8eb7dc68d86d7209
-Left  sha256 e2efbba224ee46cfc4370257aec7c8059c04b737d0d09d17dbbdb39165815710
+6db30cdf R  0b1d472608429d535c683ee25155e072e75c1793a86bf75f8eb7dc68d86d7209
+181d91f8 L  e2efbba224ee46cfc4370257aec7c8059c04b737d0d09d17dbbdb39165815710
+e8b55b0b R  679e70418f32a3b699022a29998a55c826d0d5f7dc504bbf7677c42b31091e39
+b9c7e372 L  1046ca4302cb852bd6ce6a9c38f6833e262b2c1dd9f72e0882330ba843cb6fb4
 """
 from __future__ import annotations
 
@@ -21,8 +23,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 EXPECTED = {
-    "right": "0b1d472608429d535c683ee25155e072e75c1793a86bf75f8eb7dc68d86d7209",
-    "left": "e2efbba224ee46cfc4370257aec7c8059c04b737d0d09d17dbbdb39165815710",
+    "0b1d472608429d535c683ee25155e072e75c1793a86bf75f8eb7dc68d86d7209": "6db30cdf-R",
+    "e2efbba224ee46cfc4370257aec7c8059c04b737d0d09d17dbbdb39165815710": "181d91f8-L",
+    "679e70418f32a3b699022a29998a55c826d0d5f7dc504bbf7677c42b31091e39": "e8b55b0b-R",
+    "1046ca4302cb852bd6ce6a9c38f6833e262b2c1dd9f72e0882330ba843cb6fb4": "b9c7e372-L",
 }
 
 
@@ -93,19 +97,44 @@ def _slice(stl: Path) -> str:
         return Path(gcode_path).read_text(encoding="utf-8", errors="replace")
 
 
+def _perimeter_crossings(text: str) -> tuple[int, int]:
+    sys.path.insert(0, str(REPO / "validation" / "seam_fuse_gates"))
+    from ctc_frozen import analyze
+
+    totals = analyze(text)["totals"]
+    return int(totals["perimeter_crossings"]), int(totals["outer_only_crossings"])
+
+
 def main() -> None:
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: check_production_belt_entry.py RIGHT.stl LEFT.stl")
-    paths = {"right": Path(sys.argv[1]), "left": Path(sys.argv[2])}
-    for label, path in paths.items():
+    if len(sys.argv) != 5:
+        raise SystemExit("usage: check_production_belt_entry.py A.stl B.stl C.stl D.stl")
+    seen = {}
+    for raw in sys.argv[1:]:
+        path = Path(raw)
         digest = _sha256(path)
-        if digest != EXPECTED[label]:
-            raise SystemExit(f"{label} sha256 {digest} != {EXPECTED[label]}")
+        label = EXPECTED.get(digest)
+        if label is None:
+            raise SystemExit(f"{path} sha256 {digest} is not one of the four production meshes")
+        if label in seen:
+            raise SystemExit(f"{label} passed more than once")
+        seen[label] = path
+    missing = [label for label in EXPECTED.values() if label not in seen]
+    if missing:
+        raise SystemExit(f"missing meshes: {', '.join(missing)}")
+    for label, path in seen.items():
         text = _slice(path)
         min_y = _min_travel_y(text)
         if min_y < -1e-9:
             raise SystemExit(f"{label} non-extruding Y {min_y} is below 0")
-        print(f"{label} sha256 ok bytes {len(text.encode())} min_travel_y {min_y:.3f}")
+        perimeter, outer_only = _perimeter_crossings(text)
+        if perimeter or outer_only:
+            raise SystemExit(
+                f"{label} perimeter crossings {perimeter} outer-only {outer_only}"
+            )
+        print(
+            f"{label} sha256 ok bytes {len(text.encode())} "
+            f"min_travel_y {min_y:.3f} perimeter {perimeter}"
+        )
 
 
 if __name__ == "__main__":
