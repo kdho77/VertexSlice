@@ -35,7 +35,6 @@ from server.jobs import (
     slice_workers_from_env,
 )
 from server.printers import (
-    DEFAULT_PRINTER_ID,
     PrinterLimitError,
     UnknownPrinter,
     export_gcode,
@@ -306,20 +305,18 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                         **phase,
                     },
                 )
-        # Apex V2 is the string the slicer wrote. Region checks use that
-        # placement. Apex V1 rewrites bookends and X only after the check.
-        gcode_text = sliced_text
-        if prepared.printer_id != DEFAULT_PRINTER_ID:
-            material_spec = resolve_material(prepared.material_id)
-            try:
-                gcode_text = export_gcode(
-                    sliced_text,
-                    prepared.printer_id,
-                    nozzle_c=material_spec.nozzle_c,
-                    material_bed_c=material_spec.bed_c,
-                )
-            except PrinterLimitError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Region checks use the slicer's placement. Every printer then clamps
+        # non-extruding Y below 0. Apex V1 also rewrites bookends and X.
+        material_spec = resolve_material(prepared.material_id)
+        try:
+            gcode_text = export_gcode(
+                sliced_text,
+                prepared.printer_id,
+                nozzle_c=material_spec.nozzle_c,
+                material_bed_c=material_spec.bed_c,
+            )
+        except PrinterLimitError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         phase = _phase_headers(stats, prep_s, region_s, region_phases)
         headers = {
             **phase,

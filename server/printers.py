@@ -1,10 +1,13 @@
 """Machine profiles for Vertex Apex V2 and Apex V1.
 
-Both printers share the existing slicing profiles and material profiles.
-Apex V2 export is the slicer's own text. Apex V1 changes only the machine
-bookends, firmware commands, build-volume check, a constant X shift onto
-the 270 mm belt, and a forward belt index at the end of the job. Geometry,
-E values, speeds, and the Y start are not recomputed.
+Both printers share the existing slicing profiles, material profiles, and
+one Y rule. A non-extruding move below Y 0 is clamped to 0.090. An
+extruding move below Y 0 is rejected. Apex V2 keeps the slicer's text
+apart from that clamp. Apex V1 also replaces the machine bookends, the
+firmware commands, and the build-volume check, applies a constant X
+shift onto the 270 mm belt, and adds a forward belt index at the end of
+the job. Geometry, E values, speeds, and extruding coordinates are not
+recomputed.
 
 No iFactory / RepRapFirmware config and no Apex V1 sample G-code were found
 in this repo. ``M140`` / ``M190`` are emitted as specified. On a physical
@@ -167,7 +170,8 @@ _PRINTERS: dict[str, PrinterSpec] = {
         heated_belt=False,
         extrusion_mode="relative",
         belt_angle_deg=45.0,
-        y_travel_floor_mm=None,
+        # Same floor Apex V1 already applies. None would leave travels below Y 0.
+        y_travel_floor_mm=APEX_V1_Y_TRAVEL_FLOOR_MM,
     ),
     "apex_v1": PrinterSpec(
         printer_id="apex_v1",
@@ -265,14 +269,18 @@ def export_gcode(
 ) -> str:
     """Return export text for ``printer``.
 
-    Apex V2 returns the same string object. Callers that skip this function
-    on the default printer get the same bytes either way.
+    Every printer clamps non-extruding Y below 0. A file that already
+    satisfies the floor is returned as the same string. Apex V1 also
+    rewrites bookends and X before that clamp runs on the whole file,
+    including start, end, leaders, and belt-index moves.
     """
     printer_id = resolve_printer(printer)
     if printer_id == DEFAULT_PRINTER_ID:
-        return gcode
-    bed = bed_temperature_c(printer_id, material_bed_c)
-    return _adapt_apex_v1(gcode, nozzle_c=int(nozzle_c), bed_c=bed)
+        text = gcode
+    else:
+        bed = bed_temperature_c(printer_id, material_bed_c)
+        text = _adapt_apex_v1(gcode, nozzle_c=int(nozzle_c), bed_c=bed)
+    return apply_y_travel_floor(text)
 
 
 def _command_token(line: str) -> str:
@@ -557,6 +565,76 @@ def _model_start(lines: list[str], header_end: int) -> int | None:
     return None
 
 
+def _apply_y_travel_floor_line(
+    line: str,
+    x: float | None,
+    y: float | None,
+) -> tuple[str, float | None, float | None]:
+    """Clamp one non-extruding Y below 0. An extruding Y below 0 is refused.
+
+    This is the only Y-floor rewrite. Apex V1's X shift calls it, and so does
+    the whole-file pass used for every printer. G92 updates the tracked
+    position and is not rewritten. Unchanged lines are returned as the same
+    string.
+    """
+    token = _command_token(line)
+    if token == "G92":
+        words = _words(line)
+        if "X" in words:
+            x = words["X"]
+        if "Y" in words:
+            y = words["Y"]
+        return line, x, y
+    if token not in _MOTION:
+        return line, x, y
+
+    words = _words(line)
+    code, sep, comment = line.partition(";")
+    extruding = "E" in words and words["E"] > 1e-9 and ("X" in words or "Y" in words)
+    if "X" in words:
+        x = words["X"]
+    changed = False
+    if "Y" in words:
+        y_value = words["Y"]
+        if not extruding and y_value < 0.0:
+            y_value = APEX_V1_Y_TRAVEL_FLOOR_MM
+            code = _replace_axis(code, "Y", y_value)
+            changed = True
+        y = y_value
+    if extruding and y is not None and y < -1e-9:
+        where = f"Y{y:.3f}" if x is None else f"X{x:.3f} Y{y:.3f}"
+        raise PrinterLimitError(f"extrusion at {where} is below Y 0")
+    if not changed:
+        return line, x, y
+    return code + (sep + comment if sep else ""), x, y
+
+
+def apply_y_travel_floor(gcode: str) -> str:
+    """Clamp every non-extruding Y below 0, including start, end, and leaders.
+
+    Belt-index moves are ordinary motion lines and are covered here. An
+    extruding move below Y 0 raises ``PrinterLimitError``. A file with no
+    such travel is returned as the same string.
+    """
+    newline = "\r\n" if "\r\n" in gcode else "\n"
+    lines = gcode.splitlines()
+    out: list[str] = []
+    changed = False
+    position_x: float | None = None
+    position_y: float | None = None
+    for line in lines:
+        rewritten, position_x, position_y = _apply_y_travel_floor_line(line, position_x, position_y)
+        if rewritten != line:
+            changed = True
+        out.append(rewritten)
+    if not changed:
+        return gcode
+    text = newline.join(out)
+    if gcode.endswith(("\n", "\r")):
+        text += newline
+    return text
+
+
 def _shift_model_line(line: str, x: float | None, y: float | None) -> tuple[str | None, float | None, float | None]:
     """Shift one model line. ``None`` drops a firmware command that V1 must not keep."""
     token = _command_token(line)
@@ -570,26 +648,23 @@ def _shift_model_line(line: str, x: float | None, y: float | None) -> tuple[str 
 
     words = _words(line)
     code, sep, comment = line.partition(";")
-    extruding = "E" in words and words["E"] > 1e-9 and ("X" in words or "Y" in words)
     if "X" in words:
         x = round(words["X"] + APEX_V1_X_TRANSLATION_MM, 3)
         code = _replace_axis(code, "X", x)
-    if "Y" in words:
-        y_value = words["Y"]
-        if not extruding and y_value < 0.0:
-            y_value = APEX_V1_Y_TRAVEL_FLOOR_MM
-            code = _replace_axis(code, "Y", y_value)
-        y = y_value
+    shifted = code + (sep + comment if sep else "")
+    # The Y floor is the shared rule. X limits below are Apex V1 only.
+    clamped, x, y = _apply_y_travel_floor_line(shifted, x, y)
+    words = _words(clamped)
+    extruding = "E" in words and words["E"] > 1e-9 and ("X" in words or "Y" in words)
     if extruding:
         if x is None or y is None:
             raise PrinterLimitError("extrusion move has no X/Y position to check against Apex V1")
-        if x < APEX_V1_X_MIN_MM - 1e-9 or x > APEX_V1_X_MAX_MM + 1e-9 or y < -1e-9:
+        if x < APEX_V1_X_MIN_MM - 1e-9 or x > APEX_V1_X_MAX_MM + 1e-9:
             raise PrinterLimitError(
                 f"translated extrusion at X{x:.3f} Y{y:.3f} exceeds Apex V1 build volume "
                 f"(X [{APEX_V1_X_MIN_MM:.0f}, {APEX_V1_X_MAX_MM:.0f}], Y >= 0)"
             )
-    rewritten = code + (sep + comment if sep else "")
-    return rewritten, x, y
+    return clamped, x, y
 
 
 def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:

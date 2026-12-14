@@ -8622,8 +8622,8 @@ def build_gcode(
     return text, report
 
 
-def _export_printer(text: str, printer: str, material: str, emit) -> str:
-    """Machine bookends and X placement. The slice itself is already done."""
+def _export_printer(text: str, printer: str | None, material: str, emit) -> str:
+    """Y travel floor on every printer. Apex V1 also rewrites bookends and X."""
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))
     from server.printers import UnknownPrinter, export_gcode
@@ -8675,7 +8675,5 @@ def slice_stl(
         emit=emit,
         phase_profile=phase_profile,
     )
-    # Omitted and apex_v2 leave the sliced text untouched.
-    if printer is None or str(printer).strip() == "" or str(printer).strip().lower() == "apex_v2":
-        return text, report
+    # Omitted, Apex V2, and Apex V1 all clamp non-extruding Y below 0.
     return _export_printer(text, printer, material, emit), report

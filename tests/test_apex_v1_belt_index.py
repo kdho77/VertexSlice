@@ -1,8 +1,10 @@
 """Apex V1 belt index. Synthetic toolpaths only — no patient meshes.
 
-The end move is the only Apex V1 change under test. Apex V2 export must stay
-the same string the slicer produced. Belt travel below includes startup priming,
-the print, and the index, and must be a whole number of 740 mm revolutions.
+The end move is the Apex V1 change under test. Apex V2 keeps the slicer's
+text except the shared Y floor: a non-extruding Y below 0 becomes Y0.090.
+Files that already sit at or above that floor stay the same string. Belt
+travel below includes startup priming, the print, and the index, and must
+be a whole number of 740 mm revolutions.
 """
 from __future__ import annotations
 
@@ -251,11 +253,21 @@ class BeltIndexTests(unittest.TestCase):
         self.assertEqual(APEX_V1_BELT_REVOLUTION_MM, REVOLUTION)
         self.assertIsNone(get_printer("apex_v2").belt_revolution_mm)
 
-    def test_v1_body_matches_main_and_v2_is_byte_identical(self):
+    def test_v1_body_matches_main_and_v2_clamps_only_negative_travel_y(self):
         raw = synthetic_v2()
         v2 = export_gcode(raw, "apex_v2", nozzle_c=225, material_bed_c=0)
-        self.assertIs(v2, raw)
-        self.assertEqual(v2.encode("utf-8"), raw.encode("utf-8"))
+        # This fixture's three travels sit below Y 0. The floor rewrites only
+        # that Y word. Apex V2 still does not grow a belt-index move.
+        self.assertEqual(len(raw.splitlines()), len(v2.splitlines()))
+        changed = [(old, new) for old, new in zip(raw.splitlines(), v2.splitlines()) if old != new]
+        self.assertEqual(
+            changed,
+            [
+                ("G1 X140.000 Y-0.106 F12000", "G1 X140.000 Y0.090 F12000"),
+                ("G1 X160.000 Y-0.310 F12000", "G1 X160.000 Y0.090 F12000"),
+                ("G1 X120.000 Y-0.029 F12000", "G1 X120.000 Y0.090 F12000"),
+            ],
+        )
         self.assertNotIn("G1 Z709.82", v2)
         self.assertIn("G1 Z740 F300", v2)
         v1 = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
