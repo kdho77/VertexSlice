@@ -5,7 +5,7 @@ Runs each material through the same server path the HTTP handler uses
 and a JSON report to the output dir.
 Usage: python pr92_material_smoke.py /tmp/test_native_core_variants.py OUT_DIR
 """
-import asyncio, hashlib, importlib.util, io, json, re, sys, tempfile
+import asyncio, hashlib, importlib.util, inspect, io, json, re, sys, tempfile
 from pathlib import Path
 
 import os
@@ -41,7 +41,11 @@ def checks(text):
 
 async def one(material, stl):
     up = UploadFile(file=io.BytesIO(stl.read_bytes()), filename=stl.name)
-    prepared = await A._validated_slice(PROFILE, up, None, None, "toe_first", False, material)
+    # Live and main both take printer (PR #106). Omitted printer stays apex_v2.
+    kwargs = {}
+    if "printer" in inspect.signature(A._validated_slice).parameters:
+        kwargs["printer"] = None
+    prepared = await A._validated_slice(PROFILE, up, None, None, "toe_first", False, material, **kwargs)
     text, headers = A.run_prepared_slice(prepared)
     return text, prepared.overrides
 
@@ -109,12 +113,15 @@ def compare(new, live_dir):
             if m != "apex_light":
                 gate(r["first_extrusion_y"] == 0.09, f"{foot} {m} first extrusion Y0.090")
                 gate(str(r["first_extrusion_f"]) in ("600", "600.0"), f"{foot} {m} first extrusion F600")
+                # apex-v2-insole-95a is Soft 20%. #118 is one outer wall there.
+                gate(r["wall_loops"] == 1, f"{foot} {m} one outer wall")
+            else:
                 gate(r["wall_loops"] == 2, f"{foot} {m} two walls")
         core = new.get(f"{foot}/apex_core", {}); comfort = new.get(f"{foot}/apex_comfort", {})
         gate(core.get("sha256") and core.get("sha256") == comfort.get("sha256"), f"{foot} comfort byte-identical to core")
-        # Travel routes and retract lines differ from the live image. Extrusion
-        # moves (positive E and an X or Y) stay the same bytes.
-        for m in ("apex_core", "apex_light"):
+        # ApexLight extrusion stays the live bytes. Soft ApexCore is one wall
+        # (#118), so that extrusion is not the live file. Travels may differ.
+        for m, expect_same in (("apex_light", True), ("apex_core", False)):
             new_path = out / f"{foot}_{m}.gcode"
             live_path = live_dir / f"{foot}_{m}.gcode"
             present = new_path.is_file() and live_path.is_file()
@@ -122,7 +129,10 @@ def compare(new, live_dir):
             if not present:
                 continue
             same = _extrusion_moves(new_path.read_text()) == _extrusion_moves(live_path.read_text())
-            gate(same, f"{foot} {m} extrusion moves identical to live image")
+            if expect_same:
+                gate(same, f"{foot} {m} extrusion moves identical to live image")
+            else:
+                gate(not same, f"{foot} {m} extrusion moves differ from live (one wall)")
         forge = new.get(f"{foot}/apex_forge", {}).get("temps", [])
         gate("M109 S245" in forge and not any(t.endswith(" S225") for t in forge), f"{foot} forge M109 S245 only ({forge})")
         bounce = new.get(f"{foot}/apex_bounce", {}).get("temps", [])

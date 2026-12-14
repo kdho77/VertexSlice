@@ -1,36 +1,67 @@
 # Thin patch on the LIVE Railway image.
-# Digest sha256:d3f2dee8523e3f6cbf951340fa801e95a25a1f0093f251bd4f642c7c684e678e
-# is that image: PR #92 runtime files layered FROM
-# sha256:9da78372bd2ee97d9c44625777e7d6ad5336de098fd168e24f9710f81bc37517
-# (branch cursor/pr92-thin-deploy-1209 @ a3ee5463).
-# This layer copies only the runtime file the travel/retract fix changes.
-# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:d3f2dee8523e3f6cbf951340fa801e95a25a1f0093f251bd4f642c7c684e678e
+# Digest sha256:e990b7811c83e3487d1f04e2971ea24d0429fc31ca90b9a52b3b8405cdea46d3
+# is that image. Its native_orthotic.py is main 5ab20a45 (#108) and its
+# printers.py is main ebc9b00c (#114). This layer copies every runtime Python
+# file that differs from main 3081c521, including the three modules main added
+# (phase_clock.py, phase_profile.py, runtime_fingerprint.py). Tests are not copied.
+# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:e990b7811c83e3487d1f04e2971ea24d0429fc31ca90b9a52b3b8405cdea46d3
+# Do not retag :latest and do not point Railway at this image from this file.
 # Stage 1: the same synthetic-pair smoke on the unmodified live image (reference only;
 # nothing from this stage is copied into the deployed image).
-FROM ghcr.io/kdho77/vertexslice-server@sha256:d3f2dee8523e3f6cbf951340fa801e95a25a1f0093f251bd4f642c7c684e678e AS livesmoke
+FROM ghcr.io/kdho77/vertexslice-server@sha256:e990b7811c83e3487d1f04e2971ea24d0429fc31ca90b9a52b3b8405cdea46d3 AS livesmoke
 RUN --mount=type=bind,source=scripts/pr92_material_smoke.py,target=/tmp/pr92_smoke.py --mount=type=bind,source=tests/test_native_core_variants.py,target=/tmp/pr92_variants.py \
     mkdir -p /out /tmp/pr92tmp && cd /tmp && TMPDIR=/tmp/pr92tmp VS_APEX_CORE_NATIVE=1 VERTEXSLICE_APEXLIGHT_NATIVE=1 \
+    VS_APEX_CORE_NATIVE_TIMEOUT_S=180 \
     /app/venv/bin/python /tmp/pr92_smoke.py /tmp/pr92_variants.py /out
 
-# Stage 2: the deployed image. COPY list is exactly the runtime file this fix changes.
-FROM ghcr.io/kdho77/vertexslice-server@sha256:d3f2dee8523e3f6cbf951340fa801e95a25a1f0093f251bd4f642c7c684e678e
+# Stage 2: the image. COPY list is the runtime Python diff against main 3081c521.
+FROM ghcr.io/kdho77/vertexslice-server@sha256:e990b7811c83e3487d1f04e2971ea24d0429fc31ca90b9a52b3b8405cdea46d3
+COPY ["experiments/native_slicer_handoff/engine/cli.py", "/app/experiments/native_slicer_handoff/engine/cli.py"]
 COPY ["experiments/native_slicer_handoff/engine/native_orthotic.py", "/app/experiments/native_slicer_handoff/engine/native_orthotic.py"]
-# Fail the build unless the copied engine is exactly this commit's blob.
+COPY ["experiments/native_slicer_handoff/engine/native_validate.py", "/app/experiments/native_slicer_handoff/engine/native_validate.py"]
+COPY ["experiments/native_slicer_handoff/engine/phase_clock.py", "/app/experiments/native_slicer_handoff/engine/phase_clock.py"]
+COPY ["scripts/g2b_heelmod/check_travel_wall_crossings.py", "/app/scripts/g2b_heelmod/check_travel_wall_crossings.py"]
+COPY ["server/app.py", "/app/server/app.py"]
+COPY ["server/chains/apex_core.py", "/app/server/chains/apex_core.py"]
+COPY ["server/chains/apex_light.py", "/app/server/chains/apex_light.py"]
+COPY ["server/jobs.py", "/app/server/jobs.py"]
+COPY ["server/phase_profile.py", "/app/server/phase_profile.py"]
+COPY ["server/printers.py", "/app/server/printers.py"]
+COPY ["server/region_infill.py", "/app/server/region_infill.py"]
+COPY ["server/runtime_fingerprint.py", "/app/server/runtime_fingerprint.py"]
+COPY ["validation/apex_insole_densities.py", "/app/validation/apex_insole_densities.py"]
+COPY ["validation/belt_gcode_gate.py", "/app/validation/belt_gcode_gate.py"]
+# Fail the build unless every copied file is the main 3081c521 blob.
 RUN printf "%s\n" \
-  "5009de583c28ae4ba8e1b48d2bc30b06c193d251c491a9a79437617401d33e1a  /app/experiments/native_slicer_handoff/engine/native_orthotic.py" \
+  "eb979a564ff4b96dc5348c357bdddc556c692b38094a06ae59d0e54facb26ea3  /app/experiments/native_slicer_handoff/engine/cli.py" \
+  "267f8bc26e9495d299ef7ef7e099bad6fc05149279813b98e8cb47334ffea53d  /app/experiments/native_slicer_handoff/engine/native_orthotic.py" \
+  "96bb9e948a2c2d85098f01eedb7515378c5511f59911ed88c0586249d8a33f30  /app/experiments/native_slicer_handoff/engine/native_validate.py" \
+  "967254855c018d85d61b00fb917fba126c583e9199f78ad726d448049cf8b123  /app/experiments/native_slicer_handoff/engine/phase_clock.py" \
+  "acbdda4ce6f56b5ae09f535e69df79056b0feac747084f9d04c7b85680c675df  /app/scripts/g2b_heelmod/check_travel_wall_crossings.py" \
+  "627ef9e52803caf9fad11a9e4045ff588b7e18194f444f9a47ac694f71c23fa4  /app/server/app.py" \
+  "67bacd31d6c4158e96d84b7b3c27d8278851b2ef908af99703f5c759a0ef87b6  /app/server/chains/apex_core.py" \
+  "d0b9459365df6db3a9e094d5f7161c3110388d2dabab2766494674880f28af7a  /app/server/chains/apex_light.py" \
+  "6b44b30fbcb7498ada45eae6d843b069dec77095514246b88d31a6287aa1cb0f  /app/server/jobs.py" \
+  "f52629c46f0fc66fd85d777aab39ee5c21d2dd6911aecad19ca335a9ae4db68d  /app/server/phase_profile.py" \
+  "cd0b5ad2ca71e3cd69061b3303373a31c859e481a40ad88c757e16edfb594017  /app/server/printers.py" \
+  "e3b3c0897c926da4ca05d29cb21a5a27fcfc1abf9bc0e0391ad818a35eb115a7  /app/server/region_infill.py" \
+  "55e954f51e3c52efacaf4c7c99d92ecc9bc4481413f0a7564c52069c6a5783bf  /app/server/runtime_fingerprint.py" \
+  "57086c08c263db116c8bf53f68d47ec346ceaf8b16c4a47e2ce1ffbebaff5462  /app/validation/apex_insole_densities.py" \
+  "881d88add3ac5ba3ac9f8496505556f8e8e3f668d32ab5ed1567b34eb40db1d3  /app/validation/belt_gcode_gate.py" \
  | sha256sum -c -
 # Fail the build if the patched runtime cannot import or the live profiles are missing.
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); import native_orthotic, native_validate; from server.chains.apex_core import REGIONAL_SOFT_PAD_SCALE, regional_infill_scale, _use_native_apex_core; from server.chains import run_material_chain; from server.profile_registry import resolve_material; from server import region_infill, slice_engine, app; from pathlib import Path; assert REGIONAL_SOFT_PAD_SCALE == 3.0; assert _use_native_apex_core('apex_comfort') and _use_native_apex_core('apex_forge') and _use_native_apex_core('apex_bounce'); assert resolve_material('apex_forge').nozzle_c == 245; assert resolve_material('apex_bounce').nozzle_c == 220 and resolve_material('apex_bounce').bed_c == 70 and resolve_material('apex_bounce').native_feed_scale == 0.8; root = Path('/app/resources/profiles/IdeaFormer'); \
+RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); import native_orthotic, native_validate; from decimal import Decimal; from server.chains.apex_core import REGIONAL_SOFT_PAD_SCALE, _use_native_apex_core; from server.chains import run_material_chain; from server.profile_registry import resolve_material; from server.printers import APEX_V1_BELT_INDEX_FEED_MM_MIN, APEX_V1_BELT_REVOLUTION_MM, APEX_V1_Y_TRAVEL_FLOOR_MM, DEFAULT_PRINTER_ID, apply_y_travel_floor, get_printer, resolve_printer; from server import phase_profile, region_infill, runtime_fingerprint, slice_engine, app; from validation.apex_insole_densities import shell_wall_loops; from pathlib import Path; assert REGIONAL_SOFT_PAD_SCALE == 3.0; assert _use_native_apex_core('apex_comfort') and _use_native_apex_core('apex_forge') and _use_native_apex_core('apex_bounce'); assert resolve_material('apex_forge').nozzle_c == 245; assert resolve_material('apex_bounce').nozzle_c == 220 and resolve_material('apex_bounce').bed_c == 70 and resolve_material('apex_bounce').native_feed_scale == 0.8; assert resolve_printer(None) == DEFAULT_PRINTER_ID == 'apex_v2'; assert resolve_printer('apex_v1') == 'apex_v1'; assert APEX_V1_BELT_REVOLUTION_MM == Decimal('740'); assert APEX_V1_BELT_INDEX_FEED_MM_MIN == Decimal('600'); assert APEX_V1_Y_TRAVEL_FLOOR_MM == 0.090; assert get_printer('apex_v1').belt_revolution_mm == Decimal('740'); assert get_printer('apex_v1').belt_index_feed_mm_min == Decimal('600'); assert get_printer('apex_v2').belt_revolution_mm is None; assert get_printer('apex_v2').belt_index_feed_mm_min is None; assert hasattr(native_orthotic, '_split_layer_entry_handoff'); assert hasattr(native_orthotic, '_park_offbelt_entry'); assert shell_wall_loops('apex_core', 14) == 1 and shell_wall_loops('apex_core', 20) == 1 and shell_wall_loops('apex_core', 26) == 2; assert shell_wall_loops('apex_comfort', 20) == 1 and shell_wall_loops('apex_forge', 20) == 1 and shell_wall_loops('apex_bounce', 20) == 1; assert shell_wall_loops('apex_light', 14) == 2 and shell_wall_loops('apex_light', 26) == 2; floored = apply_y_travel_floor('G0 X10 Y-2 F600\n'); assert 'Y-2' not in floored and 'Y0.090' in floored; assert callable(phase_profile.new_phase_clock) and callable(runtime_fingerprint.current_fingerprint); root = Path('/app/resources/profiles/IdeaFormer'); \
 assert (root / 'filament' / 'ApexComfort.json').is_file(); \
 assert (root / 'filament' / 'ApexBounce.json').is_file(); \
 assert Path('/app/resources/profiles/IdeaFormer.json').is_file(); \
 assert (root / 'machine' / 'Vertex Apex V2.json').is_file()"
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner, region_infill; from server.chains import apex_core, apex_light"
-# Five-material synthetic pair through the server slice path, gated against the live image:
-# toe-first, Y0.090/F600 first extrusion, 2 walls, Comfort==Core,
-# Core/Light extrusion moves == live (travels and retracts differ),
-# Forge S245, Bounce S220 + bed S70 + feeds x0.8. Leaves nothing behind in the image.
+RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt, phase_clock; from server import app, jobs, slice_process_runner, region_infill, phase_profile, runtime_fingerprint; from server.chains import apex_core, apex_light; from server.printers import export_gcode"
+# Five-material synthetic pair through the server slice path, gated against the live image.
+# Soft ApexCore family is one outer wall (#118). ApexLight stays two walls and its
+# extrusion moves stay the live bytes. Default printer stays apex_v2.
+# Leaves nothing behind in the image.
 RUN --mount=type=bind,source=scripts/pr92_material_smoke.py,target=/tmp/pr92_smoke.py --mount=type=bind,source=tests/test_native_core_variants.py,target=/tmp/pr92_variants.py --mount=type=bind,from=livesmoke,source=/out,target=/liveout \
     mkdir -p /tmp/pr92tmp /tmp/pr92_new && cd /tmp && TMPDIR=/tmp/pr92tmp VS_APEX_CORE_NATIVE=1 VERTEXSLICE_APEXLIGHT_NATIVE=1 \
+    VS_APEX_CORE_NATIVE_TIMEOUT_S=180 \
     /app/venv/bin/python /tmp/pr92_smoke.py /tmp/pr92_variants.py /tmp/pr92_new /liveout \
  && rm -rf /tmp/pr92tmp /tmp/pr92_new

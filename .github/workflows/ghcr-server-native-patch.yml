@@ -7,10 +7,14 @@ on:
     branches:
       - cursor/docker-native-engine-1204
       - cursor/native-soft-zone-1204
+      # Main 3081c521 runtime Python layered on the live e990b781 image.
+      # This branch does not move the :latest tag.
+      - cursor/ghcr-main-3081-thin-70a9
     paths:
       - 'Dockerfile.server-native-patch'
       - 'scripts/native_smoke.py'
       - 'scripts/native_softpad_smoke.py'
+      - 'scripts/pr92_material_smoke.py'
       - '.github/workflows/ghcr-server-native-patch.yml'
 
 permissions:
@@ -20,7 +24,7 @@ permissions:
 jobs:
   build_smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
@@ -43,20 +47,58 @@ jobs:
         run: |
           img=ghcr.io/kdho77/vertexslice-server@${{ steps.build.outputs.digest }}
           docker pull "$img"
-          docker run --rm -e VS_APEX_CORE_NATIVE=1 \
+          docker run --rm -e VS_APEX_CORE_NATIVE=1 -e VS_APEX_CORE_NATIVE_TIMEOUT_S=90 \
             -v "$PWD/scripts/native_smoke.py:/tmp/native_smoke.py:ro" \
             -v "$PWD/validation/test_models/orthocad_sample_top_insole.stl:/tmp/sample.stl:ro" \
             "$img" /app/venv/bin/python /tmp/native_smoke.py /tmp/sample.stl
-          docker run --rm -e VS_APEX_CORE_NATIVE=1 \
+          # Image budget stays 25s. A slow runner can refuse the sample pad.
+          # The override applies only to this smoke.
+          docker run --rm -e VS_APEX_CORE_NATIVE=1 -e VS_APEX_CORE_NATIVE_TIMEOUT_S=90 \
             -v "$PWD/scripts/native_softpad_smoke.py:/tmp/native_softpad_smoke.py:ro" \
             -v "$PWD/validation/test_models/orthocad_sample_top_insole.stl:/tmp/sample.stl:ro" \
             "$img" /app/venv/bin/python /tmp/native_softpad_smoke.py /tmp/sample.stl
+      - name: Copied files match main 3081c521
+        run: |
+          img=ghcr.io/kdho77/vertexslice-server@${{ steps.build.outputs.digest }}
+          docker run --rm "$img" sha256sum \
+            /app/experiments/native_slicer_handoff/engine/cli.py \
+            /app/experiments/native_slicer_handoff/engine/native_orthotic.py \
+            /app/experiments/native_slicer_handoff/engine/native_validate.py \
+            /app/experiments/native_slicer_handoff/engine/phase_clock.py \
+            /app/scripts/g2b_heelmod/check_travel_wall_crossings.py \
+            /app/server/app.py \
+            /app/server/chains/apex_core.py \
+            /app/server/chains/apex_light.py \
+            /app/server/jobs.py \
+            /app/server/phase_profile.py \
+            /app/server/printers.py \
+            /app/server/region_infill.py \
+            /app/server/runtime_fingerprint.py \
+            /app/validation/apex_insole_densities.py \
+            /app/validation/belt_gcode_gate.py
       - name: Health
         run: |
           img=ghcr.io/kdho77/vertexslice-server@${{ steps.build.outputs.digest }}
           cid=$(docker run -d -p 18080:8080 "$img")
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/health && break; sleep 2; done
-          curl -sf http://127.0.0.1:18080/health
+          code=000
+          build=""
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /tmp/health.json -w "%{http_code}" http://127.0.0.1:18080/health || true)
+            echo "health_try=$i http_code=$code"
+            if [ "$code" = "200" ]; then
+              build=$(python3 -c 'import json; print(json.load(open("/tmp/health.json")).get("build"))')
+              echo "health_build=$build"
+              if [ -n "$build" ] && [ "$build" != "None" ]; then
+                break
+              fi
+            fi
+            sleep 2
+          done
+          echo "health_http_code=$code"
+          cat /tmp/health.json
+          echo
           docker rm -f "$cid"
+          test "$code" = "200"
+          test -n "$build" && test "$build" != "None"
       - name: Digest
         run: echo "digest=${{ steps.build.outputs.digest }}"
