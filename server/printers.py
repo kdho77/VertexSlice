@@ -43,11 +43,12 @@ APEX_V1_Y_TRAVEL_FLOOR_MM = 0.090
 APEX_V1_DEFAULT_BED_C = 60
 APEX_V2_BED_X_MM = 250.0
 
-# Calibrated Apex V1 belt circumference. The previous slicer returned the belt
-# to the same physical section with absolute ``G1 Z740`` (the end block the
-# Apex V1 exporter replaces). 740 is an integer, so it is exact. The end move
-# is derived from this length minus the startup travel measured from the start
-# G-code. Do not store the compensated figure (709.82 at the current start).
+# Physical Apex V1 belt circumference (confirmed 740 mm). Z zero is set once,
+# before priming, and is kept for the whole job: the priming advance is not
+# reset away. Every absolute print Z is offset by the priming advance measured
+# from the start block, and the job ends at absolute ``G1 Z740``. Priming,
+# printing and the index move together advance the belt exactly one
+# revolution, so every job starts on the same physical belt section.
 APEX_V1_BELT_REVOLUTION_MM = Decimal("740")
 # Explicit index feed from the Apex V1 end sequence. 600 mm/min is 10 mm/s.
 APEX_V1_BELT_INDEX_FEED_MM_MIN = Decimal("600")
@@ -110,7 +111,6 @@ G91
 G0 Z0.18
 G90
 
-G92 Z0
 G92 E0
 G1 E-1 F3900
 G1 E0
@@ -368,57 +368,76 @@ def apply_belt_line(frame: BeltFrame, line: str) -> BeltFrame:
     )
 
 
-def measure_startup_belt(lines: list[str]) -> tuple[Decimal, BeltFrame]:
-    """Physical belt travel before the post-prime ``G92 Z``, and the frame after it.
+def measure_priming_advance(lines: list[str]) -> tuple[Decimal, BeltFrame]:
+    """Belt advance of the Apex V1 start block, and the frame at its end.
 
-    The returned frame starts over at the reset (logical Z is whatever that
-    ``G92`` stored, travel is zero) so print moves are not mixed with priming.
-    ``G28 Y`` / ``G28 X`` in the start block are not belt motion.
+    Z zero is the ``G92 ... Z0`` before priming. The start block must not
+    reset Z after the belt has moved, because that reference is kept for the
+    whole job. The advance is the physical belt travel of the priming moves
+    (30.18 mm for the current start block), measured, not stored.
     """
     frame = _fresh_belt_frame()
-    advance: Decimal | None = None
+    for line in lines:
+        if _command_token(line) == "G92" and "Z" in _decimal_words(line) and frame.travel_mm != 0:
+            raise PrinterLimitError("Apex V1 start gcode must not reset Z after priming")
+        frame = apply_belt_line(frame, line)
+    if frame.travel_mm <= 0 or frame.logical_mm != frame.travel_mm:
+        raise PrinterLimitError("Apex V1 start gcode does not advance the belt from Z zero")
+    return frame.travel_mm, frame
+
+
+_Z_WORD_RE = re.compile(r"([Zz])([+-]?(?:\d+(?:\.\d*)?|\.\d+))")
+
+
+def _offset_model_z(lines: list[str], offset_mm: Decimal) -> list[str]:
+    """Add ``offset_mm`` to every absolute Z in the print toolpath.
+
+    The priming advance is no longer reset away, so absolute print Z moves by
+    the same amount and the toolpath stays where it physically printed before.
+    Relative Z moves are already physical and are left alone. A ``G92 Z``
+    inside the print would break the single belt reference, so it is refused.
+    """
+    absolute = True
+    out: list[str] = []
+
+    def _shift(match: re.Match) -> str:
+        value = Decimal(match.group(2)) + offset_mm
+        rendered = format(value, "f")
+        if "." in rendered:
+            rendered = rendered.rstrip("0").rstrip(".")
+        return match.group(1) + rendered
+
     for line in lines:
         token = _command_token(line)
-        if advance is None and token == "G92" and "Z" in _decimal_words(line) and frame.travel_mm != 0:
-            advance = frame.travel_mm
-            frame = BeltFrame(
-                logical_mm=_decimal_words(line)["Z"],
-                travel_mm=Decimal(0),
-                peak_mm=Decimal(0),
-                absolute=frame.absolute,
+        if token == "G90":
+            absolute = True
+        elif token == "G91":
+            absolute = False
+        elif token == "G92" and "Z" in _decimal_words(line):
+            raise PrinterLimitError(
+                "Apex V1 cannot keep one belt reference across a G92 Z reset inside the print"
             )
-            continue
+        elif token in _MOTION and absolute and "Z" in _decimal_words(line):
+            code, sep, comment = line.partition(";")
+            code, count = _Z_WORD_RE.subn(_shift, code, count=1)
+            if count != 1:
+                raise PrinterLimitError(f"could not offset Z on move {line.strip()!r}")
+            line = code + (sep + comment if sep else "")
+        out.append(line)
+    return out
+
+
+def assert_belt_forward(lines: list[str]) -> None:
+    """Refuse any backward belt move (negative Z delta) anywhere in the file."""
+    frame = _fresh_belt_frame()
+    for number, line in enumerate(lines, start=1):
+        before = frame.travel_mm
         frame = apply_belt_line(frame, line)
-    if advance is None:
-        raise PrinterLimitError("Apex V1 start gcode does not move the belt and then reset Z")
-    return advance, frame
-
-
-def belt_index_z_mm(
-    *,
-    startup_mm: Decimal,
-    logical_mm: Decimal,
-    net_mm: Decimal,
-    peak_mm: Decimal,
-    revolution_mm: Decimal,
-) -> Decimal:
-    """Absolute Z that lands on the indexed belt section without reversing.
-
-    Position from the section the job started on is ``startup_mm + net_mm``.
-    The move goes forward to the next multiple of ``revolution_mm``. It also
-    has to be at least ``peak_mm`` (the furthest the belt ran after the reset)
-    so the trailing edge of the insole clears the nozzle. A job that already
-    sits on the index advances one more revolution instead of a zero move.
-    """
-    if revolution_mm <= 0:
-        raise PrinterLimitError("belt revolution must be positive")
-    position = startup_mm + net_mm
-    discharge = peak_mm if peak_mm > 0 else Decimal(0)
-    for revolution_count in range(1, 100000):
-        delta = (revolution_count * revolution_mm) - position
-        if delta > 0 and delta >= discharge:
-            return logical_mm + delta
-    raise PrinterLimitError("belt index could not find a forward revolution")
+        if frame.travel_mm < before:
+            raise PrinterLimitError(
+                f"Apex V1 belt would move backward by {before - frame.travel_mm} mm "
+                f"at line {number}: {line.strip()!r}"
+            )
 
 
 def format_gcode_number(value: Decimal) -> str:
@@ -705,14 +724,24 @@ def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
     spec = get_printer("apex_v1")
     if spec.belt_revolution_mm is None or spec.belt_index_feed_mm_min is None:
         raise PrinterLimitError("Apex V1 has no belt revolution configured")
-    _advance, frame = measure_startup_belt(start)
+    advance, frame = measure_priming_advance(start)
+    model = _offset_model_z(model, advance)
     for line in fans:
         frame = apply_belt_line(frame, line)
     for line in model:
         frame = apply_belt_line(frame, line)
-    # Belt index is always the absolute revolution coordinate (740 mm). Startup
-    # priming advance is not subtracted from this commanded destination.
-    index_z = spec.belt_revolution_mm
+    revolution = spec.belt_revolution_mm
+    final_z = max(frame.logical_mm, frame.peak_mm)
+    if final_z > revolution:
+        raise PrinterLimitError(
+            f"Apex V1 print ends at belt Z {format(final_z, 'f')} mm "
+            f"({format(advance, 'f')} mm priming advance included), past the "
+            f"{format(revolution, 'f')} mm belt revolution. The print would cross the "
+            "belt seam, so it is not exported for Apex V1"
+        )
+    # Absolute end destination in the job's single Z reference. Priming,
+    # printing and this move add up to exactly one belt revolution.
+    index_z = revolution
     end = render_apex_v1_end_gcode(index_z, feed_mm_min=spec.belt_index_feed_mm_min).splitlines()
     out: list[str] = []
     out.extend(lines[:header_end])
@@ -733,6 +762,14 @@ def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
         raise PrinterLimitError("Apex V1 export still contains " + ", ".join(leaked))
     if _G92_Y_OFFSET_RE.search(text):
         raise PrinterLimitError("refusing to emit G92 Y0.25")
+    out_lines = text.splitlines()
+    assert_belt_forward(out_lines)
+    total_belt = commanded_belt_mm(out_lines)
+    if total_belt != revolution:
+        raise PrinterLimitError(
+            f"Apex V1 belt advance is {format(total_belt, 'f')} mm, not one "
+            f"{format(revolution, 'f')} mm revolution"
+        )
     return text
 
 

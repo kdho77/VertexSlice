@@ -283,7 +283,9 @@ class ApexV1GcodeTests(unittest.TestCase):
             else:
                 self.assertEqual(shifted.split()[2], original.split()[2])
             self.assertIn(original.split("F", 1)[1] if "F" in original else "", shifted if "F" in original else shifted)
-        self.assertIn("G1 Z0.651 F12000", self.v1)
+        # Print Z is offset by the 30.18 mm priming advance in the single V1 reference.
+        self.assertIn("G1 Z30.831 F12000", self.v1)
+        self.assertNotIn("G1 Z0.651 F12000", self.v1)
         v2_stats = motion_summary(self.v2)
         v1_stats = motion_summary(self.v1)
         self.assertEqual(v1_stats["layers"], v2_stats["layers"])
