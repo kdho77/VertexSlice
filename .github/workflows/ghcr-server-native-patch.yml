@@ -7,6 +7,7 @@ on:
     branches:
       - cursor/docker-native-engine-1204
       - cursor/native-soft-zone-1204
+      - cursor/leading-tip-graze-ffc5
     paths:
       - 'Dockerfile.server-native-patch'
       - 'scripts/native_smoke.py'
