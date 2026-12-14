@@ -1023,7 +1023,9 @@ class RegionalPresetMatrixTest(unittest.TestCase):
                                 handle.write(line + "\n")
                             if not region["verified"]:
                                 failures.append(f"{label} {region['reason']}")
-                            if gap >= 0.05:
+                            # Extra Soft and Soft are one wall. Their infill
+                            # reaches the outer wall, so it is not the 26% field.
+                            if base > 20 and gap >= 0.05:
                                 failures.append(f"{label} centerline gap {gap:.4f} mm")
                                 continue
                             try:
@@ -1665,11 +1667,17 @@ def _overlap_mm(report: dict) -> float | None:
 
 
 class FixedGyroidProofTest(unittest.TestCase):
-    """Flag off matches de83e057. Flag on keeps that shell and changes sparse E."""
+    """Unchanged presets match the main engine. Flag on keeps that shell.
+
+    Extra Soft and Soft are one wall, so their flag-off files differ from
+    main. Medium, Hard, and Extra Hard stay on main's two-wall bytes.
+    de83e057 is not the lock: later engine commits moved layer-entry
+    travels on every preset, including on main.
+    """
 
     SAMPLE = REPO / "validation" / "test_models" / "orthocad_sample_top_insole.stl"
     PRESETS = (14, 20, 26, 32, 38)
-    BASE = "de83e05760a1f00a2e4c621d65994ce911bcdba6"
+    BASE = "e480dd2e98aa828eef5d0298af5d66fe547203cf"
 
     def _keep(self, sections, plans, moves, text):
         return {"checks": [], "layers": len(sections), "foot": "LEFT", "leaders": 0, "ok": True}
@@ -1726,7 +1734,7 @@ class FixedGyroidProofTest(unittest.TestCase):
         self.assertAlmostEqual(on32, off26, places=3)
 
     def test_flag_off_bytes_and_flag_on_shell(self):
-        """Five presets, both feet. Flag off is the baseline file. Flag on changes sparse E only."""
+        """Five presets, both feet. Unchanged flag-off files match main. Flag on changes sparse E only."""
         import importlib.util
         import subprocess
 
@@ -1749,11 +1757,11 @@ class FixedGyroidProofTest(unittest.TestCase):
         source = subprocess.check_output(
             ["git", "show", f"{self.BASE}:experiments/native_slicer_handoff/engine/native_orthotic.py"]
         )
-        path = REPO / "experiments" / "native_slicer_handoff" / "engine" / "_native_orthotic_de83e057.py"
+        path = REPO / "experiments" / "native_slicer_handoff" / "engine" / "_native_orthotic_main.py"
         path.write_bytes(source)
         old_flag = os.environ.pop("VERTEXSLICE_APEXCORE_FIXED_GYROID", None)
         try:
-            spec = importlib.util.spec_from_file_location("native_orthotic_de83e057", path)
+            spec = importlib.util.spec_from_file_location("native_orthotic_main", path)
             baseline = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(baseline)
             saved = native_orthotic._validate
@@ -1774,7 +1782,11 @@ class FixedGyroidProofTest(unittest.TestCase):
                             print(f"PROOF {label}", flush=True)
                             current_off, _off = native_orthotic.slice_stl(placed, density_percent=percent)
                             previous, _prev = baseline.slice_stl(placed, density_percent=percent)
-                            self._assert_same_lines(current_off, previous, f"flag-off {label}")
+                            if percent <= 20:
+                                # Extra Soft and Soft are one wall. main is two walls.
+                                self.assertNotEqual(current_off, previous, f"flag-off {label}")
+                            else:
+                                self._assert_same_lines(current_off, previous, f"flag-off {label}")
                             native_orthotic._validate = saved
                             os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = "1"
                             try:
@@ -1842,7 +1854,9 @@ class FixedGyroidProofTest(unittest.TestCase):
                             with open("/tmp/matrix_results.txt", "a", encoding="utf-8") as handle:
                                 handle.write(line + "\n")
                         for percent, text in on_text.items():
-                            if percent == 26:
+                            if percent == 26 or percent <= 20:
+                                # 14% and 20% clip infill out to the outer wall.
+                                # That band is not in the two-wall 26% file.
                                 continue
                             gap = _centerline_gap(text, on_text[26])
                             print(f"CENTERLINE {foot} {percent} vs 26 gap={gap:.4f}", flush=True)
@@ -2277,8 +2291,10 @@ class NativeGeometryTest(unittest.TestCase):
         """A disconnected 0.5–1.0 mm² overlap stays in the 26% gyroid.
 
         The main pad still reads inside 16.5–23.5% on both feet. A slice with
-        no modifier matches da258489 extrusion for whole-part 20% and 26%.
-        The same pad alone keeps that base centerline and only changes E.
+        no modifier matches the main engine at 26%. Soft is one wall, so it
+        does not match da258489. The same pad alone keeps that base
+        centerline and only changes E. The sliver still differs from the
+        da258489 field, which cut the fragment out.
         """
         import importlib.util
         import subprocess
@@ -2301,31 +2317,51 @@ class NativeGeometryTest(unittest.TestCase):
         )
         path = REPO / "experiments" / "native_slicer_handoff" / "engine" / "_native_orthotic_da258489.py"
         path.write_bytes(source)
+        main_path = REPO / "experiments" / "native_slicer_handoff" / "engine" / "_native_orthotic_main_ref.py"
         try:
             spec = importlib.util.spec_from_file_location("native_orthotic_da258489", path)
             reference = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(reference)
+            main_source = subprocess.check_output(
+                [
+                    "git",
+                    "show",
+                    "e480dd2e98aa828eef5d0298af5d66fe547203cf:experiments/native_slicer_handoff/engine/native_orthotic.py",
+                ]
+            )
+            main_path.write_bytes(main_source)
+            main_spec = importlib.util.spec_from_file_location("native_orthotic_main_ref", main_path)
+            main_engine = importlib.util.module_from_spec(main_spec)
+            main_spec.loader.exec_module(main_engine)
 
             def _keep_text(sections, plans, moves, text):
                 return {"checks": [], "layers": len(sections), "foot": "LEFT", "leaders": 0, "outside_segments": 0, "ok": True}
 
             saved = native_orthotic._validate
             saved_old = reference._validate
+            saved_main = main_engine._validate
             native_orthotic._validate = _keep_text
             reference._validate = _keep_text
+            main_engine._validate = _keep_text
             try:
                 placed, _meta = prepare_belt_stl(self.SAMPLE)
                 for percent in (20, 26):
                     current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
                     previous, _old = reference.slice_stl(placed, density_percent=percent)
                     if percent == 20:
-                        # Deposited lines match. The two heel skims are walked.
-                        self.assertEqual(_extruding_lines(current), _extruding_lines(previous))
+                        # Soft is one wall. da258489 is two walls, so the
+                        # deposited lines are not that file.
+                        self.assertNotEqual(_extruding_lines(current), _extruding_lines(previous))
                     else:
-                        self.assertEqual(_extrusion_paths(current), _extrusion_paths(previous))
+                        # Medium matches main. da258489 predates the layer-entry
+                        # travels, so that older file is not the byte lock.
+                        main_text, _main = main_engine.slice_stl(placed, density_percent=percent)
+                        diff = _path_difference(_extrusion_paths(current), _extrusion_paths(main_text))
+                        self.assertIsNone(diff, diff)
             finally:
                 native_orthotic._validate = saved
                 reference._validate = saved_old
+                main_engine._validate = saved_main
 
             fixed = os.environ.get("VERTEXSLICE_APEXCORE_FIXED_GYROID")
             os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = "1"
@@ -2339,8 +2375,9 @@ class NativeGeometryTest(unittest.TestCase):
                             plain, dest_dir=work / "plain", x_center_mm=140, print_direction="toe_first"
                         )
                         base_text, _base_report = native_orthotic.slice_stl(meta["placed_main_stl"], density_percent=26)
-                        previous_base, _previous = reference.slice_stl(meta["placed_main_stl"], density_percent=26)
-                        self.assertEqual(_extrusion_paths(base_text), _extrusion_paths(previous_base))
+                        main_base, _main_base = main_engine.slice_stl(meta["placed_main_stl"], density_percent=26)
+                        diff = _path_difference(_extrusion_paths(base_text), _extrusion_paths(main_base))
+                        self.assertIsNone(diff, diff)
                         pad_regions = [{
                             "triangles": meta["placed_modifiers"][0]["triangles"],
                             "percent": 20,
@@ -2351,7 +2388,8 @@ class NativeGeometryTest(unittest.TestCase):
                             meta["placed_main_stl"], density_percent=26, regions=pad_regions
                         )
                         self.assertLess(_centerline_gap(pad_text, base_text), 0.05)
-                        self.assertEqual(_travel_lines(pad_text), _travel_lines(base_text))
+                        travel_diff = _path_difference(_travel_lines(pad_text), _travel_lines(base_text))
+                        self.assertIsNone(travel_diff, travel_diff)
                         plane, mid, placed_y = _fragment_anchor(_sparse_infill_by_z(base_text))
                         placed = np.asarray(meta["placed_modifiers"][0]["triangles"], dtype=float).reshape(-1, 3)
                         shift = float(placed[:, 0].max()) + pad_box[1]
@@ -2429,9 +2467,15 @@ class NativeGeometryTest(unittest.TestCase):
                     os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = fixed
         finally:
             path.unlink(missing_ok=True)
+            main_path.unlink(missing_ok=True)
 
     def test_global_presets_match_c3b5927_engine(self):
-        """Whole-part 20% and 26% extrusion matches the c3b5927 engine. No modifier."""
+        """Whole-part Medium matches main. Soft is one wall, so it does not.
+
+        c3b5927 still supplies the two-wall Soft file this is compared
+        against. Medium's travels moved in later commits, on main as well,
+        so Medium is locked to main (e480dd2e) rather than that older file.
+        """
         import importlib.util
         import subprocess
 
@@ -2446,10 +2490,22 @@ class NativeGeometryTest(unittest.TestCase):
         # to sit in the engine directory. It is not left there.
         path = REPO / "experiments" / "native_slicer_handoff" / "engine" / "_native_orthotic_c3b5927.py"
         path.write_bytes(source)
+        main_path = REPO / "experiments" / "native_slicer_handoff" / "engine" / "_native_orthotic_main_ref.py"
+        main_source = subprocess.check_output(
+            [
+                "git",
+                "show",
+                "e480dd2e98aa828eef5d0298af5d66fe547203cf:experiments/native_slicer_handoff/engine/native_orthotic.py",
+            ]
+        )
+        main_path.write_bytes(main_source)
         try:
             spec = importlib.util.spec_from_file_location("native_orthotic_c3b5927", path)
             old = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(old)
+            main_spec = importlib.util.spec_from_file_location("native_orthotic_main_ref", main_path)
+            main_engine = importlib.util.module_from_spec(main_spec)
+            main_spec.loader.exec_module(main_engine)
             self.assertEqual(old.DENSITY_SCALE[20], 4.0)
             from server.chains.apex_core import prepare_belt_stl
 
@@ -2471,25 +2527,29 @@ class NativeGeometryTest(unittest.TestCase):
             # what has to match.
             saved = native_orthotic._validate
             saved_old = old._validate
+            saved_main = main_engine._validate
             native_orthotic._validate = _keep_text
             old._validate = _keep_text
+            main_engine._validate = _keep_text
             try:
                 for percent in (20, 26):
                     current, _report = native_orthotic.slice_stl(placed, density_percent=percent)
                     reference, _old_report = old.slice_stl(placed, density_percent=percent)
                     if percent == 26:
-                        self.assertEqual(_extrusion_paths(current), _extrusion_paths(reference))
+                        main_text, _main = main_engine.slice_stl(placed, density_percent=percent)
+                        diff = _path_difference(_extrusion_paths(current), _extrusion_paths(main_text))
+                        self.assertIsNone(diff, diff)
                         continue
-                    # Same deposited lines. Two heel travels that left the
-                    # outline are walked, so the travel lines are not the
-                    # c3b5927 lines. 14/32/38 were already inside and do not move.
-                    self.assertEqual(_extruding_lines(current), _extruding_lines(reference))
-                    self.assertNotEqual(_extrusion_paths(current), _extrusion_paths(reference))
+                    # Soft is one wall. The deposited lines are not the
+                    # two-wall c3b5927 file.
+                    self.assertNotEqual(_extruding_lines(current), _extruding_lines(reference))
             finally:
                 native_orthotic._validate = saved
                 old._validate = saved_old
+                main_engine._validate = saved_main
         finally:
             path.unlink(missing_ok=True)
+            main_path.unlink(missing_ok=True)
 
     def test_preset_density_changes_infill_length(self):
         from shapely.geometry import LineString, Polygon
@@ -3666,6 +3726,21 @@ def _extrusion_paths(gcode: str) -> list[str]:
 def _extruding_lines(gcode: str) -> list[str]:
     """G1 lines that deposit plastic. Travel is not included."""
     return [line for line in _extrusion_paths(gcode) if line.startswith("G1") and " E" in line]
+
+
+def _path_difference(left: list[str], right: list[str]) -> str | None:
+    """First differing line, without difflib. Equal lists return None."""
+    if left == right:
+        return None
+    count = min(len(left), len(right))
+    for index in range(count):
+        if left[index] != right[index]:
+            return (
+                f"first difference at line {index + 1}\n"
+                f" current: {left[index]}\n"
+                f" base:    {right[index]}"
+            )
+    return f"line count {len(left)} vs {len(right)}"
 
 
 def _travel_lines(gcode: str) -> list[str]:

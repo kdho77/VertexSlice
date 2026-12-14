@@ -19,3 +19,25 @@ PROCESS_FILES: dict[str, str] = {
     "Hard": "0.42mm TPU Insole Hard @Vertex Apex V2.json",
     "Extra Hard": "0.42mm TPU Insole Extra Hard @Vertex Apex V2.json",
 }
+
+# Soft is 20%. Extra Soft is 14%. 16 is not a native preset; it is at or
+# below Soft, so the same rule includes it. 22 is not a preset and sits
+# above Soft, on the line toward Medium (26), so it stays two walls.
+SOFT_OR_SOFTER_MAX_PERCENT = KENDON_INFILL_DENSITY_PRESETS["Soft"]
+
+# ApexLight is not in this set. Any other id stays two walls at every hardness.
+ONE_WALL_MATERIALS = frozenset({"apex_core", "apex_comfort", "apex_forge", "apex_bounce"})
+
+
+def shell_wall_loops(material: str | None, density_percent: int) -> int:
+    """1 outer wall for Extra Soft and Soft on the ApexCore family, else 2.
+
+    The shell hardness is the base infill percent. A regional pad does not
+    change the count. Medium, Hard, and Extra Hard stay at 2. ApexLight stays
+    at 2 at every hardness.
+    """
+    key = "" if material is None else str(material).strip().lower()
+    percent = int(density_percent)
+    if key in ONE_WALL_MATERIALS and percent <= SOFT_OR_SOFTER_MAX_PERCENT:
+        return 1
+    return 2
