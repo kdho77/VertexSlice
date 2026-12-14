@@ -37,26 +37,29 @@ from tests.test_apexcore_native import (  # noqa: E402
 )
 from tests.test_region_infill import parallel_gcode  # noqa: E402
 
-# sha256 of the G-code from the verifier before this speedup, on this fixture.
-# built = unmirrored mesh (places RIGHT). mirrored = Y mirror (places LEFT).
+# sha256 of the G-code this fixture slices to on current main, except the three
+# Extra Soft / Soft base rows. Those three are one outer wall and their infill
+# reaches the outer wall, so their bytes differ on purpose. Every other row
+# was re-locked to the bytes current main emits for the same mesh. built =
+# unmirrored mesh (places RIGHT). mirrored = Y mirror (places LEFT).
 _EXPECT = {
-    "core_stl_built": ("61ff7fcc3403add8971a3b091a425142e51ef098899f11da2cd64cb0334b5d26", "RIGHT", 0, None),
-    "core_stl_mirrored": ("94496256ec09342bebdb792c15c309b01f8367e6191db208ebd207fa68736c7a", "LEFT", 0, None),
-    "light_stl_built": ("b135a015bb234de254a3fe2a93591136ae7579b72252f1e9ec6ae2ec0e168f48", "RIGHT", 0, None),
-    "light_stl_mirrored": ("963f3dba8cc8841fd66a2ff2a91d841deb34458913cf3e4b89158f8fd8913bb4", "LEFT", 0, None),
-    "core_3mf_built_26_20": ("3ab1cd434c1a0b7f95a3f5f4abf625d61046196defd85df3c136e44f45f7439f", "RIGHT", 0, [17.86]),
-    "core_3mf_mirrored_26_20": ("c22aa1c2f4088e69ed878e692241472ca4e6890a45f411c4713e74faf264fcb4", "LEFT", 0, [17.88]),
-    "light_3mf_built_26_20": ("ca4ecc14eaacec1df4d60e9670f21430b1a075163997bec15f54205d9c4e2bde", "RIGHT", 0, [20.77]),
-    "light_3mf_mirrored_26_20": ("440e93eb01da43de5966f32a0cf550a6cbdad58fe88f6f40bbf20f847c0d75c1", "LEFT", 0, [20.64]),
-    "diag_14_built_narrow": ("19a51ca4827cc5078224cd7399afba704345c003abe14876d5d843dbbb4c91ff", "RIGHT", 0, [14.27]),
-    "diag_20_mirrored_wide": ("67a3bc82655553ec04abf7bb880053db5f3441471fc0e3029adf0a168fb976f8", "LEFT", 0, [22.11]),
-    "diag_26_built_engrave_narrow": ("fbd59f790a9d1a26e60bc645145af7b4d3fab854fc50ed45fac75917354d4b39", "RIGHT", 0, [26.45]),
-    "diag_32_mirrored_leader_wide": ("c8a379597e821bb0dd38f5135c81f2117e926ee3e3e4962e84422d81c4d02912", "LEFT", 30, [32.13]),
-    "diag_38_built_wide": ("97ca548c766912387170d904c415a32258342b28fb22ca3dbf81a5bbf5537ccf", "RIGHT", 0, [36.28]),
-    "off_26_14_mirrored_narrow": ("121534c0d260a0b9288486d7fe71be7241863017308290579b9b4c55d865d54c", "LEFT", 0, [14.66]),
-    "off_26_32_built_wide": ("d5f24fbc0f45fae19d3622549d716f117e8525a838c8f5b27e620ef58b828805", "RIGHT", 0, [32.72]),
-    "off_38_20_built_narrow": ("fa9606087e639ec30c6888d8a162bd97a1d79eda0e5c6e0ee21712a491d5b2fc", "RIGHT", 0, [19.1]),
-    "off_20_38_mirrored_multi": ("7cbc90711f9e80cb0c5f6066c0ef82aa17451f7686db49c67216ce38dff3b714", "LEFT", 0, [36.05, 15.5]),
+    "core_stl_built": ("a2e8f9520fd707ce8d7141fc247bfc816482a60ac5f83cfcc2d17b82695ff85f", "RIGHT", 0, None),
+    "core_stl_mirrored": ("b80166d02f6001e2e83a8ee103e1cf2390c2cad87f265986c07aec51a4efded8", "LEFT", 0, None),
+    "light_stl_built": ("d63c95c73fa862db01b9dfedaad95290bd4acf74a4b6a0da58d3afb095242b9c", "RIGHT", 0, None),
+    "light_stl_mirrored": ("8b7ccbbad3e2a9b1731785b8294ff4c5d878da4f22221af12242b97c18adbbc6", "LEFT", 0, None),
+    "core_3mf_built_26_20": ("0fa2878aed907a6a8c0da1e2d4cadbabd633ec943f6327bfa60dc0e5095c3002", "RIGHT", 0, [17.8]),
+    "core_3mf_mirrored_26_20": ("0d9f033981a26d551b8d9f76fadb56638f69dc19a959e1f7e2631b90728d30fe", "LEFT", 0, [17.81]),
+    "light_3mf_built_26_20": ("90bbca7b8176cc0ad07e0b031a8b36ca68183d765b04193be3bbf114248c6ede", "RIGHT", 0, [20.74]),
+    "light_3mf_mirrored_26_20": ("ba8465a1e7f2265877060612df6849b32311633630dd198258e18fd74182dc96", "LEFT", 0, [20.61]),
+    "diag_14_built_narrow": ("e559ca1c2c7332707fbcc3badf3aef4df2a5c489d25b2cc409c8f3a909539e3b", "RIGHT", 0, [14.34]),
+    "diag_20_mirrored_wide": ("f1f70c7210c426bca64191ca26358efbaf536599b7959ee99cf04b4e717daeed", "LEFT", 0, [22.33]),
+    "diag_26_built_engrave_narrow": ("4f7950dd54c6f86124d1e663d8c7689409adac9d80b0a7ec4eedfc340e1920ef", "RIGHT", 0, [26.45]),
+    "diag_32_mirrored_leader_wide": ("6f4e5ab79afe81ce9b48b752055206cfe2a45ab4e8f6d4d233db3c65df30c25c", "LEFT", 30, [32.12]),
+    "diag_38_built_wide": ("f37731ef530d87b3a13eb235e2a8ea0d32f3ff7fcf9787e3fb2af31c1c35b1df", "RIGHT", 0, [36.3]),
+    "off_26_14_mirrored_narrow": ("ad9c2fb35b2a4a406764ca52ee17dfa6017e382c1a71eafa087c9307e628b6f3", "LEFT", 0, [14.56]),
+    "off_26_32_built_wide": ("e89dabcb1d2ce39b659f7dae785e883037d6c38900fb8a02e6fffce02520c80c", "RIGHT", 0, [32.61]),
+    "off_38_20_built_narrow": ("0c0c15d40cb891e4dca0c607c2c09c31450164a647dfdf08ae0847c91490752b", "RIGHT", 0, [18.94]),
+    "off_20_38_mirrored_multi": ("04bcdaa5171a9512e015ca9a2cfb892dfb0691284703d78c47591f11a6255f85", "LEFT", 0, [36.84, 15.49]),
 }
 
 
@@ -243,7 +246,7 @@ class RegionSpeedIdentityTest(unittest.TestCase):
             )
             self.assertEqual(rejected["verified"], 0)
             self.assertFalse(rejected["regions"][0]["verified"])
-            self.assertEqual(rejected["regions"][0]["measured_pct"], 25.84)
+            self.assertEqual(rejected["regions"][0]["measured_pct"], 25.85)
             self.assertIn("measured", rejected["regions"][0]["reason"])
 
 

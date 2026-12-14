@@ -19,7 +19,8 @@ read the same way when the caller does not name an engine.
 
 Each belt plane ``model Y + model Z = gcode Z`` is cut from the placed part
 mesh and from the modifier mesh. The wall band (two 1.00 mm beads, overlap
-0.230 mm) is removed, and the first three belt layers are bottom shells.
+0.230 mm, or one bead on an Extra Soft / Soft ApexCore-family shell) is
+removed, and the first three belt layers are bottom shells.
 What remains inside the modifier is the pad. What remains outside every
 modifier is the baseline. Sparse extrusions are clipped to those polygons
 in machine millimetres. The rate is deposited filament length (the E word,
@@ -244,9 +245,11 @@ def _intersection_volume(a: dict, b: dict) -> float:
 
 # Approved ApexCore process. Not read from a toolpath and not from the
 # requested density. Two 1.00 mm walls, 0.230 mm overlap, three bottom shells.
-# The outer centerline is half a bead in from the STL. Each further wall steps
-# by one bead minus the overlap. The sparse interior starts one bond past the
-# inner centerline, where a bead of the same width overlaps that wall by 0.230.
+# Extra Soft and Soft on the ApexCore family use one wall; the sparse
+# interior then starts one bond past the outer centerline. The outer
+# centerline is half a bead in from the STL. Each further wall steps by one
+# bead minus the overlap. The sparse interior starts one bond past the last
+# wall centerline, where a bead of the same width overlaps that wall by 0.230.
 APEX_WALL_LOOPS = 2
 APEX_WALL_WIDTH_MM = 1.0
 APEX_WALL_OVERLAP_MM = 0.230
@@ -1156,5 +1159,24 @@ def verify_sliced_regions(
         global_density_pct=global_density_pct,
         y_off=resolve_y_offset(material, y_offset_fallback, engine, gcode),
         part_tris=part_tris,
+        wall_inset_mm=_one_wall_inset_mm(material, global_density_pct),
         phase_clock=clock,
     )
+
+
+def _one_wall_inset_mm(material: str | None, density_percent: float) -> float | None:
+    """Sparse inset for a one-wall shell. None keeps the two-wall constant.
+
+    Medium and harder, and ApexLight at every hardness, return None so the
+    measurement uses ``SPARSE_INSET_MM`` exactly as before.
+    """
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from validation.apex_insole_densities import shell_wall_loops
+
+    if shell_wall_loops(material, density_percent) >= APEX_WALL_LOOPS:
+        return None
+    return sparse_inset_mm(1)

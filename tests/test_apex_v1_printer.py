@@ -23,8 +23,10 @@ sys.path.insert(0, str(REPO))
 ENGINE = REPO / "experiments" / "native_slicer_handoff" / "engine"
 sys.path.insert(0, str(ENGINE))
 
+from decimal import Decimal  # noqa: E402
+
 from server.printers import (  # noqa: E402
-    APEX_V1_END_GCODE,
+    APEX_V1_BELT_INDEX_FEED_MM_MIN,
     APEX_V1_START_GCODE,
     APEX_V1_X_TRANSLATION_MM,
     KLIPPER_COMMANDS,
@@ -32,6 +34,7 @@ from server.printers import (  # noqa: E402
     UnknownPrinter,
     export_gcode,
     motion_summary,
+    render_apex_v1_end_gcode,
     resolve_printer,
 )
 from server.profile_registry import resolve_material  # noqa: E402
@@ -190,6 +193,29 @@ class PrinterIdentityTests(unittest.TestCase):
         self.assertEqual(v1["default_bed_c"], 60)
         self.assertEqual(v1["firmware"], "reprapfirmware")
         self.assertNotIn("filament", v1)
+        self.assertEqual(v1["belt_revolution_mm"], 740.0)
+        self.assertEqual(v1["belt_index_feed_mm_min"], 600.0)
+        v2 = payload["printers"][0]
+        self.assertEqual(
+            set(v2),
+            {
+                "id",
+                "display_name",
+                "firmware",
+                "bed_x_mm",
+                "x_min_mm",
+                "x_max_mm",
+                "x_center_mm",
+                "x_translation_mm",
+                "default_bed_c",
+                "heated_belt",
+                "extrusion_mode",
+                "belt_angle_deg",
+                "y_axis",
+                "z_axis",
+                "y_travel_floor_mm",
+            },
+        )
 
 
 class ApexV1GcodeTests(unittest.TestCase):
@@ -207,7 +233,12 @@ class ApexV1GcodeTests(unittest.TestCase):
         )
         self.assertEqual(lines[fans:fans + 3], ["M106 S127", "M106 P1 S63", ";LAYER_CHANGE"])
         complete = lines.index("M117 Print Complete")
-        end = APEX_V1_END_GCODE.splitlines()
+        # Fixture print ends at Z 0.651. Startup priming is 30.18 mm, so the
+        # forward index that completes one 740 mm revolution is 709.82.
+        end = render_apex_v1_end_gcode(
+            Decimal("709.82"),
+            feed_mm_min=APEX_V1_BELT_INDEX_FEED_MM_MIN,
+        ).splitlines()
         self.assertEqual(lines[complete - len(end) + 1 : complete + 1], end)
         self.assertEqual(lines.count("M117 Print Complete"), 1)
         self.assertEqual(lines.count("M117 Apex V1 Printing"), 1)

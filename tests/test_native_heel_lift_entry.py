@@ -134,11 +134,24 @@ class HeelLiftEntryTest(unittest.TestCase):
     """Both feet and every native material, under the live production flags."""
 
     def test_lifted_seam_entry_stays_inside(self):
-        from check_travel_wall_crossings import analyze, apply_production_flags
+        from check_travel_wall_crossings import PRODUCTION_FLAGS, apply_production_flags
+
+        saved_flags = {key: os.environ.get(key) for key in PRODUCTION_FLAGS}
+        apply_production_flags()
+        try:
+            self._lifted_seam_entry_stays_inside()
+        finally:
+            for key, value in saved_flags.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+    def _lifted_seam_entry_stays_inside(self):
+        from check_travel_wall_crossings import analyze
         from meshio import write_binary_stl
         import native_orthotic
 
-        apply_production_flags()
         self.assertEqual(os.environ.get("VERTEXSLICE_WALL_SIMPLIFY"), "1")
         cases = (
             ("apex_core", False, "LEFT"),
