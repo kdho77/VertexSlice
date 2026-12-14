@@ -5,7 +5,7 @@ Runs each material through the same server path the HTTP handler uses
 and a JSON report to the output dir.
 Usage: python pr92_material_smoke.py /tmp/test_native_core_variants.py OUT_DIR
 """
-import asyncio, hashlib, importlib.util, io, json, re, sys, tempfile
+import asyncio, hashlib, importlib.util, inspect, io, json, re, sys, tempfile
 from pathlib import Path
 
 import os
@@ -41,7 +41,12 @@ def checks(text):
 
 async def one(material, stl):
     up = UploadFile(file=io.BytesIO(stl.read_bytes()), filename=stl.name)
-    prepared = await A._validated_slice(PROFILE, up, None, None, "toe_first", False, material)
+    # The live image's _validated_slice requires printer (PR #106).
+    # Omitted printer stays on apex_v2, so these slices match that image.
+    kwargs = {}
+    if "printer" in inspect.signature(A._validated_slice).parameters:
+        kwargs["printer"] = None
+    prepared = await A._validated_slice(PROFILE, up, None, None, "toe_first", False, material, **kwargs)
     text, headers = A.run_prepared_slice(prepared)
     return text, prepared.overrides
 
