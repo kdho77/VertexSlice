@@ -1,10 +1,10 @@
-"""Apex V1 belt index. Synthetic toolpaths only — no patient meshes.
+"""Apex V1 belt reference and end index. Synthetic toolpaths only, no patient meshes.
 
-The end move is the Apex V1 change under test. Apex V2 keeps the slicer's
-text except the shared Y floor: a non-extruding Y below 0 becomes Y0.090.
-Files that already sit at or above that floor stay the same string. Belt
-travel below includes startup priming, the print, and the index, and must
-be a whole number of 740 mm revolutions.
+Apex V1 sets Z zero once, before priming, and keeps it for the whole job.
+Every absolute print Z is offset by the measured priming advance (30.18 mm),
+the job ends with absolute ``G1 Z740 F600``, and priming + print + index is
+exactly one 740 mm belt revolution. A print past 740 is refused. Apex V2 keeps
+the slicer's text except the shared Y floor.
 """
 from __future__ import annotations
 
@@ -30,16 +30,17 @@ from server.printers import (  # noqa: E402
     PrinterLimitError,
     export_gcode,
     get_printer,
-    measure_startup_belt,
+    measure_priming_advance,
     motion_summary,
 )
 from server.profile_registry import resolve_material  # noqa: E402
 from tests.test_apex_v1_printer import synthetic_v2  # noqa: E402
 
 REVOLUTION = Decimal("740")
-# Captured from Apex V1 export of synthetic_v2() before the end sequence
-# changed. Everything before the end retract must stay byte-identical.
+PRIMING = Decimal("30.18")
 _END_MARK = "\nM83\nG1 E-1 F1800\n"
+# Apex V1 export of synthetic_v2() up to the end retract. Only the post-priming
+# G92 Z0 is gone and print Z is +30.18 versus the previous reference.
 GOLDEN_V1_BODY = """\
 ; HEADER_BLOCK_START
 ; synthetic paired-foot toolpath.
@@ -75,7 +76,6 @@ G91
 G0 Z0.18
 G90
 
-G92 Z0
 G92 E0
 G1 E-1 F3900
 G1 E0
@@ -88,7 +88,7 @@ M106 P1 S63
 ;Z:0.651
 ; foot left leader
 G1 X135.000 Y0.090 F12000
-G1 Z0.651 F12000
+G1 Z30.831 F12000
 G1 X125.000 Y0.090 E0.50000 F600
 G1 X145.000 Y1.200 E0.25000 F2100
 G1 X155.000 Y0.090 F12000
@@ -100,20 +100,6 @@ G1 X115.000 Y0.090 F12000
 G1 X115.000 Y0.090 E0.40000 F600
 G1 X140.000 Y3.500 E0.20000 F3600"""
 
-# final logical Z, absolute index Z, total belt mm. Hand-checked against
-# startup 30.18 mm and a 740 mm revolution. The forward move is at least the
-# print's own belt span, and it never goes backwards.
-BELT_CASES = (
-    ("200", "709.82", "740"),
-    ("280", "709.82", "740"),
-    ("322.8", "709.82", "740"),
-    ("340", "709.82", "740"),
-    ("400", "1449.82", "1480"),
-    ("709.82", "1449.82", "1480"),
-    ("710", "1449.82", "1480"),
-    ("800", "2189.82", "2220"),
-    ("1500", "3669.82", "3700"),
-)
 INSOLE_SIZES = (
     ("small", "200"),
     ("medium", "280"),
@@ -126,7 +112,7 @@ _MOTION = {"G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03"}
 
 
 def insole_gcode(*, final_z: str, foot: str, regional: bool) -> str:
-    """One synthetic insole. ``final_z`` is belt travel after the start reset."""
+    """One synthetic insole. ``final_z`` is the slicer's last absolute belt Z."""
     x_lead = "130.000" if foot == "left" else "180.000"
     x_end = "150.000" if foot == "left" else "200.000"
     if regional:
@@ -238,28 +224,72 @@ def _model_moves(gcode: str, stop: str) -> list[str]:
     return moves
 
 
+def z_deltas(gcode: str) -> list[Decimal]:
+    """Every belt (Z) delta in file order. G92 moves nothing."""
+    logical = Decimal(0)
+    absolute = True
+    deltas = []
+    for raw in gcode.splitlines():
+        code = _code(raw)
+        if not code:
+            continue
+        token = code.split()[0].upper()
+        words = _words(code)
+        if token == "G90":
+            absolute = True
+        elif token == "G91":
+            absolute = False
+        elif token == "G92" and "Z" in words:
+            logical = words["Z"]
+        elif token in _MOTION and "Z" in words:
+            step = words["Z"] - logical if absolute else words["Z"]
+            logical += step
+            deltas.append(step)
+    return deltas
+
+
+def belt_breakdown(gcode: str) -> tuple[Decimal, Decimal, Decimal]:
+    """(priming, print, index) physical belt travel, split at the start and end markers."""
+    lines = gcode.splitlines()
+    first_model = lines.index(";LAYER_CHANGE")
+    end_at = len(lines) - 1 - lines[::-1].index("M83")
+    priming = commanded_belt_mm("\n".join(lines[:first_model]))
+    whole_to_end = commanded_belt_mm("\n".join(lines[:end_at]))
+    return priming, whole_to_end - priming, commanded_belt_mm(gcode) - whole_to_end
+
+
+def _offset(value: str) -> str:
+    return format(Decimal(value) + PRIMING, "f")
+
+
 class BeltIndexTests(unittest.TestCase):
-    def test_startup_advance_is_measured_from_the_start_block(self):
+    def test_priming_advance_is_measured_and_z_is_zeroed_before_priming(self):
         lines = APEX_V1_START_GCODE.format(bed_temp=60, nozzle_temp=225).splitlines()
-        advance, frame = measure_startup_belt(lines)
-        self.assertEqual(advance, Decimal("30.18"))
-        self.assertEqual(frame.logical_mm, Decimal(0))
-        self.assertEqual(frame.travel_mm, Decimal(0))
+        advance, frame = measure_priming_advance(lines)
+        self.assertEqual(advance, PRIMING)
+        self.assertEqual(frame.logical_mm, PRIMING)
         self.assertTrue(frame.absolute)
-        # 30 mm absolute prime plus the relative 0.18 mm hop, nothing else.
-        self.assertIn("G1 Z30 E40 F200", lines)
+        z_resets = [index for index, line in enumerate(lines) if line.startswith("G92") and " Z" in line]
+        self.assertEqual(z_resets, [lines.index("G92 X0 Y0 Z0 E0")])
+        self.assertLess(z_resets[0], lines.index("G1 Z30 E40 F200"))
+        self.assertNotIn("G92 Z0", lines)
         self.assertIn("G0 Z0.18", lines)
-        self.assertEqual(get_printer("apex_v1").belt_revolution_mm, APEX_V1_BELT_REVOLUTION_MM)
+        self.assertIn("G92 E0", lines)
+        self.assertEqual(get_printer("apex_v1").belt_revolution_mm, REVOLUTION)
         self.assertEqual(APEX_V1_BELT_REVOLUTION_MM, REVOLUTION)
         self.assertIsNone(get_printer("apex_v2").belt_revolution_mm)
 
-    def test_v1_body_matches_main_and_v2_clamps_only_negative_travel_y(self):
+    def test_start_reset_after_priming_is_refused(self):
+        lines = APEX_V1_START_GCODE.format(bed_temp=60, nozzle_temp=225).splitlines()
+        lines.insert(lines.index("G92 E0"), "G92 Z0")
+        with self.assertRaises(PrinterLimitError):
+            measure_priming_advance(lines)
+
+    def test_v2_output_is_byte_identical(self):
         raw = synthetic_v2()
         v2 = export_gcode(raw, "apex_v2", nozzle_c=225, material_bed_c=0)
-        # This fixture's three travels sit below Y 0. The floor rewrites only
-        # that Y word. Apex V2 still does not grow a belt-index move.
-        self.assertEqual(len(raw.splitlines()), len(v2.splitlines()))
         changed = [(old, new) for old, new in zip(raw.splitlines(), v2.splitlines()) if old != new]
+        self.assertEqual(len(raw.splitlines()), len(v2.splitlines()))
         self.assertEqual(
             changed,
             [
@@ -268,9 +298,18 @@ class BeltIndexTests(unittest.TestCase):
                 ("G1 X120.000 Y-0.029 F12000", "G1 X120.000 Y0.090 F12000"),
             ],
         )
-        self.assertNotIn("G1 Z709.82", v2)
         self.assertIn("G1 Z740 F300", v2)
-        v1 = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
+        self.assertIn("G1 Z0.651 F12000", v2)
+        self.assertNotIn("G1 Z740 F600", v2)
+        for final_z in ("200", "322.8", "709.82", "800", "1500"):
+            raw = insole_gcode(final_z=final_z, foot="right", regional=True)
+            for printer in ("apex_v2", None):
+                with self.subTest(final_z=final_z, printer=printer):
+                    out = export_gcode(raw, printer, nozzle_c=225, material_bed_c=0)
+                    self.assertIs(out, raw)
+
+    def test_v1_body_golden(self):
+        v1 = export_gcode(synthetic_v2(), "apex_v1", nozzle_c=225, material_bed_c=0)
         self.assertEqual(_body(v1), GOLDEN_V1_BODY)
         self.assertTrue(
             v1.endswith(
@@ -280,136 +319,116 @@ class BeltIndexTests(unittest.TestCase):
                 "; total layer number: 2\n"
             )
         )
-        self.assertNotIn("Z740", v1)
-        self.assert_indexed(v1, index_z="709.82", total="740")
-        self.assert_toolpath_preserved(raw, v1)
+        self.assert_indexed(v1)
+        self.assert_toolpath_preserved(synthetic_v2(), v1)
 
-    def test_configured_revolution_and_startup_are_not_hardcoded(self):
-        raw = synthetic_v2()
-        spec = get_printer("apex_v1")
-        custom = replace(
-            spec,
-            belt_revolution_mm=Decimal("800"),
-            belt_index_feed_mm_min=Decimal("450"),
-        )
-        with mock.patch("server.printers.get_printer", return_value=custom):
-            exported = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
-        self.assertIn("G1 Z769.82 F450", exported)
-        self.assertNotIn("G1 Z709.82", exported)
-        self.assertEqual(commanded_belt_mm(exported), Decimal("800"))
-
-        longer_prime = APEX_V1_START_GCODE.replace("G1 Z30 E40 F200", "G1 Z25 E40 F200")
-        with mock.patch("server.printers.APEX_V1_START_GCODE", longer_prime):
-            shifted = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
-        advance, _frame = measure_startup_belt(
-            longer_prime.format(bed_temp=60, nozzle_temp=225).splitlines()
-        )
-        self.assertEqual(advance, Decimal("25.18"))
-        self.assertIn("G1 Z714.82 F600", shifted)
-        self.assertEqual(commanded_belt_mm(shifted), REVOLUTION)
-        self.assertEqual(_body(shifted).count("G1 Z25 E40 F200"), 1)
-
-    def test_material_size_foot_and_hardness_matrix(self):
-        expected = {final: (index_z, total) for final, index_z, total in BELT_CASES}
+    def test_normal_length_prints(self):
         for material_id in MATERIALS:
             spec = resolve_material(material_id)
             bed = 60 if spec.bed_c == 0 else spec.bed_c
             for size, final_z in INSOLE_SIZES:
-                index_z, total = expected[final_z]
                 for foot in ("left", "right"):
                     for regional in (False, True):
                         raw = insole_gcode(final_z=final_z, foot=foot, regional=regional)
                         with self.subTest(material=material_id, size=size, foot=foot, regional=regional):
-                            v2 = export_gcode(raw, "apex_v2", nozzle_c=spec.nozzle_c, material_bed_c=spec.bed_c)
-                            self.assertIs(v2, raw)
-                            self.assertEqual(v2.encode("utf-8"), raw.encode("utf-8"))
-                            self.assertNotIn("G1 Z709.82", v2)
-                            self.assertEqual(v2.count("G1 Z740 F300"), 1)
-                            v1 = export_gcode(
-                                raw,
-                                "apex_v1",
-                                nozzle_c=spec.nozzle_c,
-                                material_bed_c=spec.bed_c,
-                            )
-                            self.assert_indexed(v1, index_z=index_z, total=total)
-                            self.assertIn(f"M104 S{spec.nozzle_c}", v1)
-                            self.assertIn(f"M109 S{spec.nozzle_c}", v1)
-                            self.assertIn(f"M140 S{bed}", v1)
-                            self.assertIn(f"M190 S{bed}", v1)
-                            self.assert_toolpath_preserved(raw, v1)
+                            v1 = export_gcode(raw, "apex_v1", nozzle_c=spec.nozzle_c, material_bed_c=spec.bed_c)
+                            self.assert_indexed(v1)
                             body = _body(v1)
-                            self.assertIn(f"G1 Z{final_z} F12000", body)
-                            self.assertNotIn(f"G1 Z{index_z}", body)
+                            self.assertIn(f"G1 Z{_offset(final_z)} F12000", body)
+                            self.assertNotIn(f"G1 Z{final_z} F12000", body)
+                            self.assertIn(f"M109 S{spec.nozzle_c}", v1)
+                            self.assertIn(f"M190 S{bed}", v1)
                             self.assertNotIn("M104 S0", body)
                             self.assertNotIn("M140 S0", body)
-                            if regional:
-                                self.assertIn("; REGION hardness=firm", body)
-                            else:
-                                self.assertIn("; uniform hardness", body)
-                                self.assertNotIn("; REGION", body)
+                            self.assert_toolpath_preserved(raw, v1)
+                            priming, printing, index = belt_breakdown(v1)
+                            self.assertEqual(priming, PRIMING)
+                            self.assertEqual(printing, Decimal(final_z))
+                            self.assertEqual(index, REVOLUTION - PRIMING - Decimal(final_z))
 
-    def test_jobs_longer_than_one_revolution_stay_forward(self):
-        expected = {final: (index_z, total) for final, index_z, total in BELT_CASES}
-        for final_z in ("400", "709.82", "710", "800", "1500"):
-            index_z, total = expected[final_z]
+    def test_740_boundary_is_allowed_with_no_backward_move(self):
+        raw = insole_gcode(final_z="709.82", foot="left", regional=False)
+        v1 = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
+        self.assertIn("G1 Z740 F12000", _body(v1))
+        self.assert_indexed(v1)
+        self.assertEqual(belt_breakdown(v1), (PRIMING, Decimal("709.82"), Decimal(0)))
+
+    def test_oversized_prints_are_rejected(self):
+        for final_z in ("709.83", "710", "800", "1500"):
             raw = insole_gcode(final_z=final_z, foot="left", regional=False)
             with self.subTest(final_z=final_z):
-                v2 = export_gcode(raw, None, nozzle_c=225, material_bed_c=0)
-                self.assertIs(v2, raw)
-                v1 = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
-                self.assert_indexed(v1, index_z=index_z, total=total)
-                self.assertGreater(Decimal(index_z), Decimal(final_z))
-                self.assert_toolpath_preserved(raw, v1)
-                self.assertNotIn("Z740", v1)
+                with self.assertRaises(PrinterLimitError) as caught:
+                    export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
+                message = str(caught.exception)
+                self.assertIn(f"belt Z {_offset(final_z)} mm", message)
+                self.assertIn("past the 740 mm belt revolution", message)
+                self.assertIn("belt seam", message)
+                self.assertIs(export_gcode(raw, "apex_v2", nozzle_c=225, material_bed_c=0), raw)
 
-    def test_consecutive_jobs_return_to_the_same_belt_section(self):
-        """Different lengths. Each file ends on a revolution, so the next start matches."""
-        phase = Decimal(0)
-        index_lines = []
-        for final_z in ("200", "340", "800", "1500"):
+    def test_three_consecutive_prints_return_to_the_same_belt_section(self):
+        position = Decimal(0)
+        rows = []
+        for final_z in ("200", "322.8", "600"):
             raw = insole_gcode(final_z=final_z, foot="right", regional=True)
-            v2 = export_gcode(raw, "apex_v2", nozzle_c=245, material_bed_c=0)
-            self.assertIs(v2, raw)
             v1 = export_gcode(raw, "apex_v1", nozzle_c=245, material_bed_c=0)
             travel = commanded_belt_mm(v1)
-            self.assertEqual(travel % REVOLUTION, 0)
-            self.assertGreater(travel, 0)
-            phase += travel
-            index_lines.append(next(line for line in v1.splitlines() if line.startswith("G1 Z") and "F600" in line))
-            self.assert_toolpath_preserved(raw, v1)
-        self.assertEqual(phase % REVOLUTION, 0)
-        self.assertEqual(index_lines[0], "G1 Z709.82 F600")
-        self.assertEqual(index_lines[1], "G1 Z709.82 F600")
-        self.assertEqual(index_lines[2], "G1 Z2189.82 F600")
-        self.assertEqual(index_lines[3], "G1 Z3669.82 F600")
-        self.assertGreater(len(set(index_lines)), 1)
+            position += travel
+            rows.append((final_z, *belt_breakdown(v1), travel, position % REVOLUTION))
+            self.assertEqual(travel, REVOLUTION)
+            self.assertEqual(position % REVOLUTION, 0)
+        self.assertEqual(position, 3 * REVOLUTION)
+        self.assertEqual([row[1] for row in rows], [PRIMING] * 3)
+        self.assertEqual(len({row[3] for row in rows}), 3)
 
-    def test_midprint_coordinate_reset_does_not_accumulate(self):
+    def test_no_negative_z_delta_in_any_v1_file(self):
+        cases = [synthetic_v2()] + [
+            insole_gcode(final_z=final_z, foot=foot, regional=regional)
+            for final_z in ("0.2", "200", "322.8", "709.82")
+            for foot in ("left", "right")
+            for regional in (False, True)
+        ]
+        for raw in cases:
+            v1 = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
+            deltas = z_deltas(v1)
+            self.assertTrue(deltas)
+            self.assertTrue(all(step >= 0 for step in deltas), deltas)
+
+    def test_backward_belt_move_in_print_is_refused(self):
+        raw = insole_gcode(final_z="100", foot="left", regional=False)
+        raw = raw.replace("G1 Z100 F12000\n", "G1 Z100 F12000\nG1 Z50 F12000\n")
+        with self.assertRaises(PrinterLimitError) as caught:
+            export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
+        self.assertIn("backward", str(caught.exception))
+
+    def test_midprint_z_reset_is_refused(self):
         raw = insole_gcode(final_z="1", foot="left", regional=False)
-        raw = raw.replace(
-            "G1 Z1 F12000\n",
-            "G1 Z100 F12000\nG92 Z0\nG1 Z50 F12000\n",
-        )
-        v1 = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
-        # Physical print travel is 150 mm. Logical Z is 50 after the reset.
-        # Index absolute Z is 609.82, and 30.18 + 150 + 559.82 = 740.
-        self.assertIn("G1 Z609.82 F600", v1)
-        self.assertEqual(commanded_belt_mm(v1), REVOLUTION)
-        self.assert_indexed(v1, index_z="609.82", total="740")
-        body = _body(v1)
-        self.assertIn("G1 Z100 F12000", body)
-        self.assertIn("G92 Z0", body)
-        self.assertIn("G1 Z50 F12000", body)
+        raw = raw.replace("G1 Z1 F12000\n", "G1 Z100 F12000\nG92 Z0\nG1 Z50 F12000\n")
+        with self.assertRaises(PrinterLimitError) as caught:
+            export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
+        self.assertIn("G92 Z", str(caught.exception))
 
-    def test_relative_belt_move_is_included(self):
+    def test_relative_belt_move_is_physical_and_not_offset(self):
         raw = insole_gcode(final_z="10", foot="right", regional=False)
-        raw = raw.replace(
-            "G1 Z10 F12000\n",
-            "G1 Z10 F12000\nG91\nG1 Z15 F1000\nG90\n",
-        )
+        raw = raw.replace("G1 Z10 F12000\n", "G1 Z10 F12000\nG91\nG1 Z15 F1000\nG90\n")
         v1 = export_gcode(raw, "apex_v1", nozzle_c=260, material_bed_c=0)
-        self.assert_indexed(v1, index_z="709.82", total="740")
-        self.assertIn("G91\nG1 Z15 F1000\nG90\n", v1)
+        self.assertIn("G1 Z40.18 F12000\nG91\nG1 Z15 F1000\nG90\n", v1)
+        self.assert_indexed(v1)
+        self.assertEqual(belt_breakdown(v1), (PRIMING, Decimal("25"), REVOLUTION - PRIMING - Decimal("25")))
+
+    def test_configured_revolution_and_priming_are_not_hardcoded(self):
+        raw = synthetic_v2()
+        custom = replace(get_printer("apex_v1"), belt_revolution_mm=Decimal("800"), belt_index_feed_mm_min=Decimal("450"))
+        with mock.patch("server.printers.get_printer", return_value=custom):
+            exported = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
+        self.assertIn("G1 Z800 F450", exported)
+        self.assertEqual(commanded_belt_mm(exported), Decimal("800"))
+
+        shorter_prime = APEX_V1_START_GCODE.replace("G1 Z30 E40 F200", "G1 Z25 E40 F200")
+        with mock.patch("server.printers.APEX_V1_START_GCODE", shorter_prime):
+            shifted = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
+        self.assertIn("G1 Z25.831 F12000", shifted)
+        self.assertIn("G1 Z740 F600", shifted)
+        self.assertEqual(commanded_belt_mm(shifted), REVOLUTION)
 
     def test_z_home_is_not_guessed(self):
         raw = insole_gcode(final_z="200", foot="left", regional=False)
@@ -418,13 +437,10 @@ class BeltIndexTests(unittest.TestCase):
             export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
         self.assertIn("Z home", str(caught.exception))
 
-    def assert_indexed(self, gcode: str, *, index_z: str, total: str) -> None:
-        travel = commanded_belt_mm(gcode)
-        self.assertEqual(travel, Decimal(total))
-        self.assertEqual(travel % REVOLUTION, 0)
+    def assert_indexed(self, gcode: str) -> None:
+        self.assertEqual(commanded_belt_mm(gcode), REVOLUTION)
+        self.assertTrue(all(step >= 0 for step in z_deltas(gcode)))
         commands = _commands(gcode)
-        # The start block also emits M83. The shutdown is the last one, and
-        # nothing executable follows the print-complete line.
         end_at = max(index for index, command in enumerate(commands) if command == "M83")
         self.assertEqual(
             commands[end_at:],
@@ -436,7 +452,7 @@ class BeltIndexTests(unittest.TestCase):
                 "G90",
                 "G28 Y",
                 "G28 X",
-                f"G1 Z{index_z} F600",
+                "G1 Z740 F600",
                 "M400",
                 "G92 Z0",
                 "G92 E0",
@@ -446,10 +462,15 @@ class BeltIndexTests(unittest.TestCase):
                 "M117 Print Complete",
             ],
         )
+        # Heaters stay on until every belt move has finished.
+        last_belt_move = max(i for i, c in enumerate(commands) if c.split()[0] in _MOTION and "Z" in _words(c))
+        self.assertEqual(commands[last_belt_move], "G1 Z740 F600")
+        self.assertEqual(commands[last_belt_move + 1], "M400")
+        self.assertGreater(commands.index("M104 S0"), last_belt_move + 1)
+        self.assertGreater(commands.index("M140 S0"), last_belt_move + 1)
         self.assertEqual(commands.count("M104 S0"), 1)
         self.assertEqual(commands.count("M140 S0"), 1)
-        self.assertEqual([line for line in commands if line in {"G90", "G91"}][-1], "G90")
-        self.assertEqual([line for line in commands if line in {"M82", "M83"}][-1], "M82")
+        self.assertEqual(commands.count("G1 Z740 F600"), 1)
 
     def assert_toolpath_preserved(self, source: str, exported: str) -> None:
         before = _model_moves(source, "; filament end gcode")
@@ -459,8 +480,12 @@ class BeltIndexTests(unittest.TestCase):
         for original, shifted in zip(before, after):
             old = _words(original)
             new = _words(shifted)
-            for axis in ("Z", "E", "F"):
+            for axis in ("E", "F"):
                 self.assertEqual(new.get(axis), old.get(axis), (original, shifted, axis))
+            if "Z" in old:
+                self.assertEqual(new["Z"] - old["Z"], PRIMING, (original, shifted))
+            else:
+                self.assertNotIn("Z", new)
             if "Y" in old and old["Y"] < 0:
                 self.assertEqual(new.get("Y"), Decimal("0.090"))
             else:
