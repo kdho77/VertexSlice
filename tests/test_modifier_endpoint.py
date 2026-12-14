@@ -1,8 +1,9 @@
 """Manufacturing endpoint is the physical insole. Modifiers may drop a short terminal.
 
-A tapered modifier may omit closed slivers at either end, under the same area
-and span bound. An interior drop, a detached speck, or a longer run is still
-refused. These meshes are synthetic. No patient file.
+A tapered modifier may omit closed slivers at either end. Each loop stays
+under 0.5 mm². The contiguous run is at most two planes and sums to less than
+1.0 mm². An interior drop, a detached speck, a longer run, or a heavier sum
+is still refused. These meshes are synthetic. No patient file.
 """
 
 from __future__ import annotations
@@ -19,7 +20,13 @@ sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"
 
 from constants import plane_z  # noqa: E402
 import native_orthotic  # noqa: E402
-from native_orthotic import MIN_AREA, NativeUnsupported, NativeValidationError  # noqa: E402
+from native_orthotic import (  # noqa: E402
+    MIN_AREA,
+    TIP_GRAZE_MAX_AREA,
+    TIP_GRAZE_MAX_PLANES,
+    NativeUnsupported,
+    NativeValidationError,
+)
 
 
 def _loft(stations):
@@ -113,11 +120,23 @@ def _rounded_modifier():
 
 
 def _wide_tail_modifier():
-    """Two trailing islands. Each loop is under 0.5 mm²; together they are not."""
+    """Two trailing islands on two planes. Each loop is under 0.5 mm².
+
+    The planes together sum past 1.0 mm², so the tip graze still refuses.
+    """
     return np.concatenate([
         _box(150.0, 40.0, 0.8, 166.0, 52.0, 3.6),
-        _box(154.0, 52.0, 1.4, 154.35, 56.2, 2.3),
-        _box(160.0, 52.0, 1.4, 160.35, 56.2, 2.3),
+        _box(154.0, 52.0, 1.4, 154.35, 54.5, 2.3),
+        _box(160.0, 52.0, 1.4, 160.35, 54.5, 2.3),
+    ])
+
+
+def _three_plane_islands():
+    """Two islands whose trailing run is three planes and sums under 1.0 mm²."""
+    return np.concatenate([
+        _box(150.0, 40.0, 0.8, 166.0, 52.0, 3.6),
+        _box(154.0, 52.0, 1.6, 154.2, 55.2, 2.2),
+        _box(160.0, 52.0, 1.6, 160.2, 55.2, 2.2),
     ])
 
 
@@ -311,18 +330,37 @@ class ModifierEndpointTest(unittest.TestCase):
 
     def test_dropped_modifier_plane_at_least_half_mm_still_refuses(self):
         insole = _insole()
-        modifier = _wide_tail_modifier()
-        native_orthotic.sections_of(insole, 0.0)
+        sections = native_orthotic.sections_of(insole, 0.0)
 
-        with self.assertRaises(NativeUnsupported) as caught:
-            native_orthotic.build_gcode(
-                insole, density_percent=26, regions=[_region(modifier)]
-            )
-        message = str(caught.exception)
-        self.assertIn("meets the", message)
-        self.assertIn("0.5", message)
-        self.assertIn("was not sliced", message)
-        self.assertNotIn("slice_reaches_end", message)
+        heavy = _wide_tail_modifier()
+        _first, _last, _leading, interior, trailing = self._ends(heavy)
+        self.assertEqual(interior, [])
+        self.assertEqual(len(trailing), 2, trailing)
+        self.assertGreaterEqual(sum(row[3] for row in trailing), TIP_GRAZE_MAX_AREA)
+        with self.assertRaises(NativeUnsupported) as heavy_caught:
+            native_orthotic._modifier_layers(sections, [_region(heavy)], 0.0)
+        heavy_message = str(heavy_caught.exception)
+        self.assertIn("slivers on the terminal planes sum to", heavy_message)
+        self.assertIn("each is under the 0.5 mm^2 minimum", heavy_message)
+        self.assertNotIn("meets the", heavy_message)
+        self.assertNotIn("slice_reaches_end", heavy_message)
+
+        thin = _three_plane_islands()
+        _first, _last, _leading, interior, trailing = self._ends(thin)
+        self.assertEqual(interior, [])
+        self.assertEqual(len(trailing), 3, trailing)
+        self.assertLess(sum(row[3] for row in trailing), TIP_GRAZE_MAX_AREA)
+        for row in trailing:
+            self.assertLess(row[3], MIN_AREA)
+        with self.assertRaises(NativeUnsupported) as thin_caught:
+            native_orthotic._modifier_layers(sections, [_region(thin)], 0.0)
+        thin_message = str(thin_caught.exception)
+        self.assertIn(
+            f"dropped trailing run is {TIP_GRAZE_MAX_PLANES + 1} planes, more than {TIP_GRAZE_MAX_PLANES}",
+            thin_message,
+        )
+        self.assertIn("each is under the 0.5 mm^2 minimum", thin_message)
+        self.assertNotIn("slice_reaches_end", thin_message)
 
     def test_insole_that_stops_short_keeps_the_same_message(self):
         toe = _box(100.0, 0.0, 0.4, 160.0, 30.0, 5.0)
@@ -371,11 +409,11 @@ class ModifierEndpointTest(unittest.TestCase):
         with self.assertRaises(NativeUnsupported) as caught:
             native_orthotic._modifier_layers(sections, [_region(modifier)], 0.0)
         message = str(caught.exception)
-        self.assertIn("dropped trailing area", message)
-        self.assertIn("meets the", message)
-        self.assertIn("0.5", message)
-        self.assertIn("was not sliced", message)
-        self.assertIn("more than one layer pitch", message)
+        self.assertIn("dropped trailing run is", message)
+        self.assertIn(f"more than {TIP_GRAZE_MAX_PLANES}", message)
+        self.assertIn("slivers on the terminal planes sum to", message)
+        self.assertIn("each is under the 0.5 mm^2 minimum", message)
+        self.assertNotIn("meets the", message)
         self.assertNotIn("slice_reaches_end", message)
         self.assertEqual(native_orthotic.sections_of(insole, 0.0)[-1]["c"], sections[-1]["c"])
 
@@ -466,13 +504,11 @@ class ModifierEndpointTest(unittest.TestCase):
         with self.assertRaises(NativeUnsupported) as caught:
             native_orthotic._modifier_layers(sections, [_region(modifier)], 0.0)
         message = str(caught.exception)
-        self.assertIn("dropped leading area", message)
-        self.assertIn("meets the", message)
-        self.assertIn("0.5", message)
-        self.assertIn("was not sliced", message)
-        self.assertIn("dropped leading span", message)
-        self.assertIn("more than one layer pitch", message)
-        self.assertIn("before the tip plane", message)
+        self.assertIn("dropped leading run is", message)
+        self.assertIn(f"more than {TIP_GRAZE_MAX_PLANES}", message)
+        self.assertIn("slivers on the terminal planes sum to", message)
+        self.assertIn("each is under the 0.5 mm^2 minimum", message)
+        self.assertNotIn("meets the", message)
         self.assertNotIn("dropped before the last kept section", message)
         self.assertNotIn("slice_reaches_end", message)
 
@@ -525,6 +561,124 @@ class ModifierEndpointTest(unittest.TestCase):
         self.assertIn("does not meet a slice plane", message)
         self.assertNotIn("dropped before the last kept section", message)
         self.assertNotIn("slice_reaches_end", message)
+
+    def _omit(self, index, loop_areas):
+        return {
+            "index": index,
+            "c": plane_z(index),
+            "area": sum(loop_areas),
+            "loop_areas": list(loop_areas),
+            "open_n": 0,
+            "open_mm": 0.0,
+        }
+
+    def test_reed_trailing_slivers_are_a_tip_graze(self):
+        """Reed's right met pad, measured 2026-12-13. Each loop is under 0.5 mm².
+
+        The first terminal plane is 0.4953 + 0.0310 + 0.0057, then 0.0092.
+        Two planes sum to 0.5412, under the 1.0 mm² tip bound, so both tips pass.
+        """
+        first = (0.4953, 0.0310, 0.0057)
+        second = (0.0092,)
+        for area in first + second:
+            self.assertLess(area, MIN_AREA)
+        total = sum(first) + sum(second)
+        self.assertAlmostEqual(total, 0.5412, places=4)
+        self.assertLess(total, TIP_GRAZE_MAX_AREA)
+        kept = 274
+        trailing = [
+            self._omit(kept + 1, first),
+            self._omit(kept + 2, second),
+        ]
+        native_orthotic._refuse_modifier_drops(
+            [{"index": kept, "c": plane_z(kept)}],
+            trailing,
+            "clear",
+            plane_z(kept + 2),
+        )
+        leading = [
+            self._omit(kept - 2, second),
+            self._omit(kept - 1, first),
+        ]
+        native_orthotic._refuse_modifier_drops(
+            [{"index": kept, "c": plane_z(kept)}],
+            leading,
+            "clear",
+            plane_z(kept),
+        )
+
+    def test_terminal_sum_of_one_mm_refuses(self):
+        kept = 40
+        body = [{"index": kept, "c": plane_z(kept)}]
+        at_bound = [
+            self._omit(kept + 1, (0.4, 0.4)),
+            self._omit(kept + 2, (0.2,)),
+        ]
+        self.assertAlmostEqual(sum(item["area"] for item in at_bound), TIP_GRAZE_MAX_AREA)
+        for item in at_bound:
+            for area in item["loop_areas"]:
+                self.assertLess(area, MIN_AREA)
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._refuse_modifier_drops(body, at_bound, "clear", plane_z(kept + 2))
+        message = str(caught.exception)
+        self.assertIn("sum to 1.000 mm^2", message)
+        self.assertIn("each is under the 0.5 mm^2 minimum", message)
+        self.assertNotIn("meets the", message)
+        under = [
+            self._omit(kept + 1, (0.4, 0.4)),
+            self._omit(kept + 2, (0.199,)),
+        ]
+        self.assertLess(sum(item["area"] for item in under), TIP_GRAZE_MAX_AREA)
+        native_orthotic._refuse_modifier_drops(body, under, "clear", plane_z(kept + 2))
+
+    def test_three_plane_terminal_run_refuses(self):
+        kept = 40
+        omitted = [
+            self._omit(kept + 1, (0.1,)),
+            self._omit(kept + 2, (0.1,)),
+            self._omit(kept + 3, (0.1,)),
+        ]
+        self.assertEqual(len(omitted), TIP_GRAZE_MAX_PLANES + 1)
+        self.assertLess(sum(item["area"] for item in omitted), TIP_GRAZE_MAX_AREA)
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._refuse_modifier_drops(
+                [{"index": kept, "c": plane_z(kept)}],
+                omitted,
+                "clear",
+                plane_z(kept + 3),
+            )
+        message = str(caught.exception)
+        self.assertIn("dropped trailing run is 3 planes, more than 2", message)
+        self.assertIn("sum to 0.300 mm^2", message)
+        self.assertIn("each is under the 0.5 mm^2 minimum", message)
+
+    def test_interior_drop_between_kept_planes_refuses(self):
+        sections = [
+            {"index": 10, "c": plane_z(10)},
+            {"index": 12, "c": plane_z(12)},
+        ]
+        omitted = [self._omit(11, (0.2,))]
+        self.assertLess(omitted[0]["area"], MIN_AREA)
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._refuse_modifier_drops(sections, omitted, "clear", plane_z(12))
+        message = str(caught.exception)
+        self.assertIn("dropped before the last kept section", message)
+        self.assertIn(f"{plane_z(11):.3f}", message)
+        self.assertNotIn("terminal planes", message)
+
+    def test_terminal_loop_at_the_section_minimum_refuses(self):
+        kept = 40
+        omitted = [self._omit(kept + 1, (MIN_AREA,))]
+        with self.assertRaises(NativeUnsupported) as caught:
+            native_orthotic._refuse_modifier_drops(
+                [{"index": kept, "c": plane_z(kept)}],
+                omitted,
+                "clear",
+                plane_z(kept + 1),
+            )
+        message = str(caught.exception)
+        self.assertIn("meets the 0.5 mm^2 minimum and was not sliced", message)
+        self.assertIn("dropped trailing loop", message)
 
 
 if __name__ == "__main__":

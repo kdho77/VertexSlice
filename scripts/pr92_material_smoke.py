@@ -41,7 +41,10 @@ def checks(text):
 
 async def one(material, stl):
     up = UploadFile(file=io.BytesIO(stl.read_bytes()), filename=stl.name)
-    prepared = await A._validated_slice(PROFILE, up, None, None, "toe_first", False, material)
+    # Omitted printer is apex_v2, the same default POST /v1/slice uses.
+    prepared = await A._validated_slice(
+        PROFILE, up, None, None, "toe_first", False, material, None
+    )
     text, headers = A.run_prepared_slice(prepared)
     return text, prepared.overrides
 
@@ -109,6 +112,9 @@ def compare(new, live_dir):
             if m != "apex_light":
                 gate(r["first_extrusion_y"] == 0.09, f"{foot} {m} first extrusion Y0.090")
                 gate(str(r["first_extrusion_f"]) in ("600", "600.0"), f"{foot} {m} first extrusion F600")
+                # Soft on the ApexCore family is one outer wall (live image, #118).
+                gate(r["wall_loops"] == 1, f"{foot} {m} one Soft wall")
+            else:
                 gate(r["wall_loops"] == 2, f"{foot} {m} two walls")
         core = new.get(f"{foot}/apex_core", {}); comfort = new.get(f"{foot}/apex_comfort", {})
         gate(core.get("sha256") and core.get("sha256") == comfort.get("sha256"), f"{foot} comfort byte-identical to core")

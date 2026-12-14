@@ -117,6 +117,14 @@ DENSITY_SCALE = {
 }
 _GYROID_STEP = 0.45
 MIN_AREA = 0.5
+# A hardness-region tip may omit a contiguous run of loops that are each under
+# MIN_AREA. The run is at most two belt planes, and the loops on it sum to less
+# than one 1 mm nozzle bead. Infill at 26% is about 4 mm, so this graze is
+# below what the nozzle and the infill can resolve. The same bound is the
+# leading tip and the trailing tip. A longer run, a heavier sum, an interior
+# drop, or a loop that itself meets MIN_AREA still refuses.
+TIP_GRAZE_MAX_PLANES = 2
+TIP_GRAZE_MAX_AREA = 1.0
 # An open chain longer than this is missing wall, not a coincident vertex.
 OPEN_CHAIN_MAX_MM = 1.0
 # Coincident-vertex dust left beside a closed section. Recovery may keep that
@@ -566,17 +574,39 @@ def _machine(p, x_offset):
     return (x + x_offset, SQRT2 * z)
 
 
-def _split_loops_at_min_area(loops, x_offset):
+def _record_drop(dropped, area: float) -> None:
+    """Add one sub-minimum polygon to a drop accumulator.
+
+    ``dropped`` is ``[total]`` or ``[total, loop_areas]``. The loop list is one
+    area per polygon the section minimum discarded, which is what a tip graze
+    checks. Callers that only need the total omit the list.
+    """
+    value = float(area)
+    dropped[0] += value
+    if len(dropped) > 1:
+        dropped[1].append(value)
+
+
+def _split_loops_at_min_area(loops, x_offset, loop_areas=None):
     """Closed loops in machine XY, split by the section minimum.
 
     ``MIN_AREA`` is 0.5 mm² of shapely polygon area after the same point
     cleanup ``_loop_shapes`` uses. A polygon under that area is not a section.
     The returned drop total is the sum of those polygon areas, so the modifier
-    bound uses this measure and not a second one. ``_poly_parts`` applies the
+    bound uses this measure and not a second one. ``loop_areas``, when passed,
+    receives each discarded polygon on its own. ``_poly_parts`` applies the
     same constant to a boolean remnant.
     """
     kept = []
     dropped = 0.0
+
+    def discard(area: float) -> None:
+        nonlocal dropped
+        value = float(area)
+        dropped += value
+        if loop_areas is not None:
+            loop_areas.append(value)
+
     for loop in loops:
         xy = [_machine(p, x_offset) for p in loop]
         if len(xy) < 3:
@@ -592,14 +622,14 @@ def _split_loops_at_min_area(loops, x_offset):
             poly = poly.buffer(0)
         if poly.is_empty or poly.area < MIN_AREA:
             if not poly.is_empty:
-                dropped += float(poly.area)
+                discard(poly.area)
             continue
         if poly.geom_type == "MultiPolygon":
             for geom in poly.geoms:
                 if geom.area >= MIN_AREA:
                     kept.append(geom)
                 else:
-                    dropped += float(geom.area)
+                    discard(geom.area)
         elif poly.geom_type == "Polygon":
             kept.append(poly)
     return kept, dropped
@@ -623,7 +653,7 @@ def _poly_parts(geom, dropped=None):
         if geom.area >= MIN_AREA:
             return [geom]
         if dropped is not None:
-            dropped[0] += float(geom.area)
+            _record_drop(dropped, geom.area)
         return []
     if geom.geom_type == "MultiPolygon":
         kept = []
@@ -631,7 +661,7 @@ def _poly_parts(geom, dropped=None):
             if part.area >= MIN_AREA:
                 kept.append(part)
             elif dropped is not None:
-                dropped[0] += float(part.area)
+                _record_drop(dropped, part.area)
         return kept
     if geom.geom_type == "GeometryCollection":
         parts = []
@@ -788,7 +818,8 @@ def _nest(loops, x_offset, solids=None, plane=None, dropped=None):
     which is the same rule for loops that do not come from overlapping shells.
     A leader that does not touch the insole stays its own outer.
     """
-    shapes, dropped_area = _split_loops_at_min_area(loops, x_offset)
+    sink = None if dropped is None or len(dropped) < 2 else dropped[1]
+    shapes, dropped_area = _split_loops_at_min_area(loops, x_offset, sink)
     if dropped is not None:
         dropped[0] += dropped_area
     if len(shapes) <= 1:
@@ -975,20 +1006,68 @@ def _dropped_before_last(item) -> None:
     )
 
 
+def _contiguous_from(items, anchor: int, step: int):
+    """Omitted planes that walk from ``anchor`` by ``step`` with no gap.
+
+    The walk starts at the plane next to the kept end. Anything left over is
+    a speck with a missed plane between it and that end.
+    """
+    by_index = {int(item["index"]): item for item in items}
+    run = []
+    index = anchor
+    while index in by_index:
+        run.append(by_index.pop(index))
+        index += step
+    return run, list(by_index.values())
+
+
+def _tip_graze_parts(items, *, side: str) -> list[str]:
+    """Why an attached terminal run is not a benign tip graze.
+
+    Empty when every dropped loop is under ``MIN_AREA``, the run is at most
+    ``TIP_GRAZE_MAX_PLANES`` planes, and those loops sum to less than
+    ``TIP_GRAZE_MAX_AREA``. Leading and trailing share this bound.
+    """
+    loops = []
+    for item in items:
+        areas = item.get("loop_areas")
+        if areas:
+            loops.extend(float(area) for area in areas)
+        elif float(item.get("area") or 0.0) > 0.0:
+            loops.append(float(item["area"]))
+    over = [area for area in loops if area >= MIN_AREA]
+    if over:
+        worst = max(over)
+        return [
+            f"dropped {side} loop {worst:.3f} mm^2 meets the {MIN_AREA:.1f} mm^2 "
+            "minimum and was not sliced"
+        ]
+    count = len(items)
+    total = sum(float(item["area"]) for item in items)
+    if count <= TIP_GRAZE_MAX_PLANES and total < TIP_GRAZE_MAX_AREA:
+        return []
+    parts = []
+    if count > TIP_GRAZE_MAX_PLANES:
+        parts.append(
+            f"dropped {side} run is {count} planes, more than {TIP_GRAZE_MAX_PLANES}"
+        )
+    parts.append(
+        f"dropped {side} slivers on the terminal planes sum to {total:.3f} mm^2 "
+        f"and each is under the {MIN_AREA:.1f} mm^2 minimum"
+    )
+    return parts
+
+
 def _refuse_modifier_drops(sections, omitted, stop: str, zmax: float) -> None:
-    """Terminal modifier slivers may be omitted only inside a tight bound.
+    """A hardness-region tip graze may be omitted. Anything else refuses.
 
     Each omitted plane was already dropped by ``_split_loops_at_min_area``
-    (the same ``poly.area < MIN_AREA`` test ``_loop_shapes`` uses). For a
-    convex taper the cross-section area is zero at both ends and rises
-    toward the middle, so a belt plane can graze the leading tip in the
-    same way it grazes the trailing tip. A run before the first kept
-    section, or after the last, may be missing only when it is attached to
-    that end: the areas sum to less than 0.5 mm², and the run stays within
-    one ``LAYER_STEP`` of the single tip plane the physical endpoint
-    exception already allows. A plane between the kept sections, a leading
-    speck that does not meet the first kept section, an open chain, a gap,
-    a sum that reaches 0.5 mm², or a longer run refuses.
+    (``poly.area < MIN_AREA`` per loop). The planes contiguous with the first
+    kept section, or with the last, are a benign graze only when every dropped
+    loop is under that minimum, the run is at most ``TIP_GRAZE_MAX_PLANES``
+    planes, and those loops sum to less than ``TIP_GRAZE_MAX_AREA``. The same
+    helper decides both tips. An interior drop, a detached speck, an open
+    chain, a gap, a longer run, or a heavier sum refuses.
     """
     if stop != "clear":
         raise NativeUnsupported(
@@ -1012,48 +1091,21 @@ def _refuse_modifier_drops(sections, omitted, stop: str, zmax: float) -> None:
     ]
     if interior:
         _dropped_before_last(interior[0])
-    leading = [item for item in omitted if int(item["index"]) < first_index]
     parts = []
+    leading = [item for item in omitted if int(item["index"]) < first_index]
     if leading:
-        indexes = sorted(int(item["index"]) for item in leading)
+        run, detached = _contiguous_from(leading, first_index - 1, -1)
         # The graze has to be the planes immediately before the body. A speck
         # with a missed plane between it and the body is a separate island.
-        attached = indexes == list(range(first_index - len(indexes), first_index))
-        if not attached:
+        if detached or not run:
             _dropped_before_last(min(leading, key=lambda item: int(item["index"])))
-        total = sum(float(item["area"]) for item in leading)
-        tip_c = plane_z(first_index - 1)
-        first_drop_c = min(float(item["c"]) for item in leading)
-        if total >= MIN_AREA:
-            parts.append(
-                f"dropped leading area {total:.3f} mm^2 meets the {MIN_AREA:.1f} mm^2 "
-                "minimum and was not sliced"
-            )
-        # Mirror of the trailing tip. plane_z(first_index - 1) is the plane
-        # immediately before the body. One layer pitch before that is as far
-        # as a leading graze may start.
-        if first_drop_c < tip_c - LAYER_STEP - 0.001:
-            parts.append(
-                f"dropped leading span starts at {first_drop_c:.3f}, more than one layer "
-                f"pitch {LAYER_STEP:.3f} mm before the tip plane {tip_c:.3f}"
-            )
+        parts.extend(_tip_graze_parts(run, side="leading"))
     trailing = [item for item in omitted if int(item["index"]) > last_index]
     if trailing:
-        total = sum(float(item["area"]) for item in trailing)
-        tip_c = plane_z(last_index + 1)
-        last_drop_c = max(float(item["c"]) for item in trailing)
-        if total >= MIN_AREA:
-            parts.append(
-                f"dropped trailing area {total:.3f} mm^2 meets the {MIN_AREA:.1f} mm^2 "
-                "minimum and was not sliced"
-            )
-        # The physical tip exception drops only plane_z(last_index + 1). One layer
-        # pitch past that plane is the furthest a trailing sliver may end.
-        if last_drop_c > tip_c + LAYER_STEP + 0.001:
-            parts.append(
-                f"dropped trailing span ends at {last_drop_c:.3f}, more than one layer "
-                f"pitch {LAYER_STEP:.3f} mm beyond the tip plane {tip_c:.3f}"
-            )
+        run, detached = _contiguous_from(trailing, last_index + 1, 1)
+        if detached or not run:
+            _dropped_before_last(max(trailing, key=lambda item: int(item["index"])))
+        parts.extend(_tip_graze_parts(run, side="trailing"))
     if parts:
         raise NativeUnsupported("hardness region " + "; ".join(parts))
 
@@ -1067,7 +1119,8 @@ def _reconstruct_plane(shells, cavity, shell_solids, shell_yz, c, x_offset,
     part_z = []
     # Area `_split_loops_at_min_area` discarded on this plane. Same call as the
     # shapes below when this is a modifier; the insole leaves the list unused.
-    dropped_area = [0.0]
+    # The second slot is one area per discarded loop, for the tip-graze check.
+    dropped_area = [0.0] if physical_endpoint else [0.0, []]
     for shell, is_cavity, tester, (shell_min, shell_max) in zip(shells, cavity, shell_solids, shell_yz):
         loops, open_chains = _cut_shell(shell, c, shell_min, shell_max, stitch_tol=stitch_tol)
         if not loops and not open_chains:
@@ -1193,15 +1246,16 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
                 shapes, opens, loop_count, part_z, dropped_area = recovered
         if not shapes:
             if not physical_endpoint and (dropped_area[0] > 0.0 or opens):
-                omitted.append(
-                    {
-                        "index": index,
-                        "c": c,
-                        "area": dropped_area[0],
-                        "open_n": len(opens),
-                        "open_mm": sum(_chain_len(chain) for chain in opens),
-                    }
-                )
+                entry = {
+                    "index": index,
+                    "c": c,
+                    "area": dropped_area[0],
+                    "open_n": len(opens),
+                    "open_mm": sum(_chain_len(chain) for chain in opens),
+                }
+                if len(dropped_area) > 1:
+                    entry["loop_areas"] = list(dropped_area[1])
+                omitted.append(entry)
             continue
         if physical_endpoint and sections and index != int(sections[-1]["index"]) + 1:
             previous = int(sections[-1]["index"])
@@ -6009,10 +6063,10 @@ def _modifier_layers(sections, regions, x_offset: float):
         try:
             # The manufacturing endpoint is the insole's. A modifier may omit
             # closed slivers only when `_split_loops_at_min_area` dropped them,
-            # the scan ended clear, they are an attached leading or trailing
-            # run, their areas sum to under 0.5 mm², and the run stays within
-            # one layer pitch of the physical tip exception. An interior drop
-            # is refused. The insole still calls sections_of with the default.
+            # the scan ended clear, and they are an attached leading or trailing
+            # run of at most TIP_GRAZE_MAX_PLANES planes whose loops are each
+            # under MIN_AREA and sum to less than TIP_GRAZE_MAX_AREA. An interior
+            # drop is refused. The insole still calls sections_of with the default.
             mod_sections = sections_of(tris, x_offset, physical_endpoint=False)
         except ValueError as exc:
             raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc
