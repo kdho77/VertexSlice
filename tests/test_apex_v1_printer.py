@@ -233,10 +233,9 @@ class ApexV1GcodeTests(unittest.TestCase):
         )
         self.assertEqual(lines[fans:fans + 3], ["M106 S127", "M106 P1 S63", ";LAYER_CHANGE"])
         complete = lines.index("M117 Print Complete")
-        # Fixture print ends at Z 0.651. Startup priming is 30.18 mm, so the
-        # forward index that completes one 740 mm revolution is 709.82.
+        # Belt index is the absolute 740 mm revolution coordinate at F600.
         end = render_apex_v1_end_gcode(
-            Decimal("709.82"),
+            Decimal("740"),
             feed_mm_min=APEX_V1_BELT_INDEX_FEED_MM_MIN,
         ).splitlines()
         self.assertEqual(lines[complete - len(end) + 1 : complete + 1], end)
@@ -244,7 +243,8 @@ class ApexV1GcodeTests(unittest.TestCase):
         self.assertEqual(lines.count("M117 Apex V1 Printing"), 1)
         self.assertEqual(lines.count("; EXECUTABLE_BLOCK_END"), 1)
         self.assertNotIn("G1 E-1 ; Retract 1mm", self.v1)
-        self.assertNotIn("Z740", self.v1)
+        self.assertIn("G1 Z740 F600", self.v1)
+        self.assertNotIn("G1 Z709.82", self.v1)
         self.assertNotIn("G92 Y0.25", self.v1)
         self.assertIn("G92 X0 Y0 Z0 E0", self.v1)
         self.assertEqual(sum(1 for line in lines if line.startswith("G28 ")), 4)

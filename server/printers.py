@@ -705,18 +705,14 @@ def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
     spec = get_printer("apex_v1")
     if spec.belt_revolution_mm is None or spec.belt_index_feed_mm_min is None:
         raise PrinterLimitError("Apex V1 has no belt revolution configured")
-    advance, frame = measure_startup_belt(start)
+    _advance, frame = measure_startup_belt(start)
     for line in fans:
         frame = apply_belt_line(frame, line)
     for line in model:
         frame = apply_belt_line(frame, line)
-    index_z = belt_index_z_mm(
-        startup_mm=advance,
-        logical_mm=frame.logical_mm,
-        net_mm=frame.travel_mm,
-        peak_mm=frame.peak_mm,
-        revolution_mm=spec.belt_revolution_mm,
-    )
+    # Belt index is always the absolute revolution coordinate (740 mm). Startup
+    # priming advance is not subtracted from this commanded destination.
+    index_z = spec.belt_revolution_mm
     end = render_apex_v1_end_gcode(index_z, feed_mm_min=spec.belt_index_feed_mm_min).splitlines()
     out: list[str] = []
     out.extend(lines[:header_end])
@@ -737,12 +733,6 @@ def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
         raise PrinterLimitError("Apex V1 export still contains " + ", ".join(leaked))
     if _G92_Y_OFFSET_RE.search(text):
         raise PrinterLimitError("refusing to emit G92 Y0.25")
-    total_belt = commanded_belt_mm(text.splitlines())
-    if total_belt % spec.belt_revolution_mm != 0:
-        raise PrinterLimitError(
-            f"belt index missed the revolution: commanded {total_belt} mm "
-            f"is not a multiple of {spec.belt_revolution_mm} mm"
-        )
     return text
 
 
