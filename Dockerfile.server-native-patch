@@ -1,18 +1,17 @@
 # Thin patch on the LIVE Railway image.
-# Digest sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a
-# is production vertexslice-server deployment 13a433f1-cc86-411c-8504-a7a2b3f8cd98
-# (2026-12-14). Health did not publish VERTEXSLICE_IMAGE; Railway's live image
-# is that digest. This layer copies only the engine file the tip-graze bound changes.
-# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a
+# Digest sha256:e1d408ee99e1a9e24f54e307f25d4c5d4ac262b6f9aadfcf7137e11821170cd2
+# is production vertexslice-server. It is eaabe7de plus #113's native_orthotic.py
+# (main 052d5784). This layer copies only native_orthotic.py from main 623bc380.
+# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:e1d408ee99e1a9e24f54e307f25d4c5d4ac262b6f9aadfcf7137e11821170cd2
 # Stage 1: the same synthetic-pair smoke on the unmodified live image (reference only;
 # nothing from this stage is copied into the deployed image).
-FROM ghcr.io/kdho77/vertexslice-server@sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a AS livesmoke
+FROM ghcr.io/kdho77/vertexslice-server@sha256:e1d408ee99e1a9e24f54e307f25d4c5d4ac262b6f9aadfcf7137e11821170cd2 AS livesmoke
 RUN --mount=type=bind,source=scripts/pr92_material_smoke.py,target=/tmp/pr92_smoke.py --mount=type=bind,source=tests/test_native_core_variants.py,target=/tmp/pr92_variants.py \
     mkdir -p /out /tmp/pr92tmp && cd /tmp && TMPDIR=/tmp/pr92tmp VS_APEX_CORE_NATIVE=1 VERTEXSLICE_APEXLIGHT_NATIVE=1 \
     /app/venv/bin/python /tmp/pr92_smoke.py /tmp/pr92_variants.py /out
 
 # Stage 2: the deployed image. COPY list is exactly the runtime file this fix changes.
-FROM ghcr.io/kdho77/vertexslice-server@sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a
+FROM ghcr.io/kdho77/vertexslice-server@sha256:e1d408ee99e1a9e24f54e307f25d4c5d4ac262b6f9aadfcf7137e11821170cd2
 COPY ["experiments/native_slicer_handoff/engine/native_orthotic.py", "/app/experiments/native_slicer_handoff/engine/native_orthotic.py"]
 # Fail the build unless the copied engine is exactly this commit's blob.
 RUN printf "%s\n" \
