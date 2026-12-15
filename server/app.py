@@ -314,6 +314,7 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
                 prepared.printer_id,
                 nozzle_c=material_spec.nozzle_c,
                 material_bed_c=material_spec.bed_c,
+                native_material=prepared.material_id if str(stats.get("native")) == "1" else None,
             )
         except PrinterLimitError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -9307,7 +9307,7 @@ def _export_printer(text: str, printer: str | None, material: str, emit) -> str:
         nozzle = spec.nozzle_c
         bed = spec.bed_c
     try:
-        return export_gcode(text, printer, nozzle_c=nozzle, material_bed_c=bed)
+        return export_gcode(text, printer, nozzle_c=nozzle, material_bed_c=bed, native_material=material)
     except UnknownPrinter as exc:
         raise NativeUnsupported(str(exc)) from exc
 

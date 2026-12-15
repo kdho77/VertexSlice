@@ -6,8 +6,8 @@ extruding move below Y 0 is rejected. Apex V2 keeps the slicer's text
 apart from that clamp. Apex V1 also replaces the machine bookends, the
 firmware commands, and the build-volume check, applies a constant X
 shift onto the 270 mm belt, and adds a forward belt index at the end of
-the job. Geometry, E values, speeds, and extruding coordinates are not
-recomputed.
+the job. Native ApexCore on V1 uses faster wall feeds. Geometry and E
+values are preserved.
 
 No iFactory / RepRapFirmware config and no Apex V1 sample G-code were found
 in this repo. ``M140`` / ``M190`` are emitted as specified. On a physical
@@ -17,6 +17,7 @@ the belt stays cold, check the firmware heater index (``M140 H0`` versus
 """
 from __future__ import annotations
 
+import math
 import re
 import sys
 from dataclasses import dataclass
@@ -266,6 +267,7 @@ def export_gcode(
     *,
     nozzle_c: int,
     material_bed_c: int = 0,
+    native_material: str | None = None,
 ) -> str:
     """Return export text for ``printer``.
 
@@ -279,7 +281,9 @@ def export_gcode(
         text = gcode
     else:
         bed = bed_temperature_c(printer_id, material_bed_c)
-        text = _adapt_apex_v1(gcode, nozzle_c=int(nozzle_c), bed_c=bed)
+        text = _adapt_apex_v1(
+            gcode, nozzle_c=int(nozzle_c), bed_c=bed, fast_core=native_material == "apex_core"
+        )
     return apply_y_travel_floor(text)
 
 
@@ -686,7 +690,65 @@ def _shift_model_line(line: str, x: float | None, y: float | None) -> tuple[str 
     return clamped, x, y
 
 
-def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
+# Native ApexCore uses absolute XY, relative E and explicit feeds in mm/min.
+# Preserve the tested 50/60 fallback on layers too short for 70/80.
+_FILAMENT_AREA_MM2 = math.pi * (1.75 / 2) ** 2
+_MAX_FLOW_MM3_S = 35.0
+_V1_WALL_FEEDS = {
+    ("Outer wall", 2100): (3000, 4200),
+    ("Inner wall", 2520): (3600, 4800),
+}
+
+
+def _speed_up_v1_core(model: list[str]) -> None:
+    """Edit only stock positive wall feeds. Keep the four-second cooling floor."""
+    feature = ""
+    layer = 0
+    position = None
+    edits = []
+    medium_s = fast_s = 0.0
+
+    def finish_layer() -> None:
+        if not edits or medium_s < 4.0:
+            return
+        level = 1 if fast_s >= 4.0 else 0
+        for index, feeds in edits:
+            model[index] = model[index].rsplit(" F", 1)[0] + f" F{feeds[level]}"
+
+    for index, line in enumerate(model):
+        if line == ";LAYER_CHANGE":
+            finish_layer()
+            layer += 1
+            edits.clear()
+            medium_s = fast_s = 0.0
+        elif line.startswith(";TYPE:"):
+            feature = line[6:].strip()
+        elif line.startswith("G1 X"):
+            words = _words(line)
+            previous = position
+            position = (words["X"], words["Y"]) if "Y" in words else None
+            e = words.get("E", 0.0)
+            feed = words.get("F", 0.0)
+            if layer <= 5 or previous is None or position is None or e <= 0 or feed <= 0:
+                continue
+            distance = math.dist(previous, position)
+            feeds = _V1_WALL_FEEDS.get((feature, feed))
+            # Stay below 35 mm³/s even when wall simplification concentrates E.
+            if (
+                feeds
+                and line.endswith(f" F{int(feed)}")
+                and e * _FILAMENT_AREA_MM2 * (feeds[1] / 60) <= distance * _MAX_FLOW_MM3_S
+            ):
+                edits.append((index, feeds))
+                medium_s += distance * 60 / feeds[0]
+                fast_s += distance * 60 / feeds[1]
+            else:
+                medium_s += distance * 60 / feed
+                fast_s += distance * 60 / feed
+    finish_layer()
+
+
+def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int, fast_core: bool = False) -> str:
     newline = "\r\n" if "\r\n" in gcode else "\n"
     lines = gcode.splitlines()
     exec_at = _find_line(lines, lambda line: line.strip() == "; EXECUTABLE_BLOCK_START")
@@ -725,6 +787,10 @@ def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
     if spec.belt_revolution_mm is None or spec.belt_index_feed_mm_min is None:
         raise PrinterLimitError("Apex V1 has no belt revolution configured")
     advance, frame = measure_priming_advance(start)
+    if fast_core:
+        _speed_up_v1_core(model)
+        for i in range(header_end):
+            lines[i] = lines[i].replace("No post-slice rewrite.", "V1 wall speeds up to 70/80 mm/s.")
     model = _offset_model_z(model, advance)
     for line in fans:
         frame = apply_belt_line(frame, line)

@@ -223,6 +223,38 @@ class ApexV1GcodeTests(unittest.TestCase):
         self.v2 = synthetic_v2()
         self.v1 = export_gcode(self.v2, "apex_v1", nozzle_c=225, material_bed_c=0)
 
+    def test_native_core_wall_feeds_and_cooling(self):
+        def layer(span):
+            return (
+                ";LAYER_CHANGE\nG1 X40 Y1 F12720\n;TYPE:Outer wall\n"
+                f"G1 X{40 + span} Y1 E{span * 0.172:.3f} F2100\n"
+                f";TYPE:Inner wall\nG1 X40 Y1 E{span * 0.172:.3f} F2520\n"
+            )
+
+        extra = (
+            ";TYPE:Outer wall\nG1 X50 Y1 E1 F1200\nG1 X51 Y1 E0 F2100\n"
+            "G1 X52 Y1 E0.4 F2100\n;TYPE:Sparse infill\nG1 X53 Y1 E0.2 F3600\n"
+        )
+        layers = layer(160) * 6 + extra + layer(120) + layer(50)
+        source = self.v2.replace(";LAYER_CHANGE", layers + ";LAYER_CHANGE", 1)
+        base = export_gcode(source, "apex_v1", nozzle_c=225)
+        fast = export_gcode(source, "apex_v1", nozzle_c=225, native_material="apex_core")
+        parts = fast.split(";LAYER_CHANGE")
+        self.assertEqual(parts[:6], base.split(";LAYER_CHANGE")[:6])
+        self.assertIn("E27.520 F4200", parts[6])
+        self.assertIn("E27.520 F4800", parts[6])
+        self.assertIn("E20.640 F3000", parts[7])
+        self.assertIn("E20.640 F3600", parts[7])
+        self.assertEqual(parts[8:], base.split(";LAYER_CHANGE")[8:])
+        changes = [(x, y) for x, y in zip(base.splitlines(), fast.splitlines(), strict=True) if x != y]
+        self.assertEqual(len(changes), 4)
+        for before, after in changes:
+            self.assertEqual(before.rsplit(" F", 1)[0], after.rsplit(" F", 1)[0])
+        for material in ("apex_light", "apex_comfort", "apex_forge", "apex_bounce"):
+            self.assertEqual(export_gcode(source, "apex_v1", nozzle_c=225, native_material=material), base)
+        v2 = export_gcode(source, "apex_v2", nozzle_c=225)
+        self.assertEqual(export_gcode(source, "apex_v2", nozzle_c=225, native_material="apex_core"), v2)
+
     def test_start_and_single_end_match_the_spec(self):
         lines = self.v1.splitlines()
         start_at = lines.index("; EXECUTABLE_BLOCK_START") + 1
@@ -394,14 +426,36 @@ class ApiPrinterTests(unittest.TestCase):
         self.queue.wait_idle(3)
         self.queue.reset_for_tests()
 
-    def _fake(self, payload: str):
+    def _fake(self, payload: str, *, native: bool = False):
         def fake(dest, profile, **kwargs):
             path = Path(kwargs["work_dir"]) / "out.gcode"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(payload, encoding="utf-8")
-            return path, {"elapsed_s": 0.01, "peak_rss_kb": 1, "chain": "test"}
+            return path, {"elapsed_s": 0.01, "peak_rss_kb": 1, "chain": "test", "native": str(int(native))}
 
         return fake
+
+    def test_v1_wall_speed_requires_native_apex_core(self):
+        from fastapi.testclient import TestClient
+
+        layer = ";LAYER_CHANGE\n;TYPE:Outer wall\nG1 X40 Y1 F12720\nG1 X200 Y1 E27 F2100\nG1 X40 Y1 E27 F2100\n"
+        payload = synthetic_v2().replace(";LAYER_CHANGE", layer * 6 + ";LAYER_CHANGE", 1)
+        client = TestClient(self.app)
+        for native, material, expected in (
+            (True, "apex_core", 2),
+            (False, "apex_core", 0),
+            (True, "apex_forge", 0),
+            (True, "apex_light", 0),
+        ):
+            with mock.patch("server.app.slice_stl", self._fake(payload, native=native)):
+                response = client.post(
+                    "/v1/slice",
+                    data={"profile_id": PROFILE, "printer": "apex_v1", "material": material},
+                    files={"model": ("model.stl", b"solid s\nendsolid s\n", "model/stl")},
+                )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.text.count(" F4200\n"), expected)
+            self.assertIn("G1 Z740 F600\nM400", response.text)
 
     def test_omitted_printer_matches_apex_v2_bytes(self):
         from fastapi.testclient import TestClient
