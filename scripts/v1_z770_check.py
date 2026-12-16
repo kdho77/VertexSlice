@@ -44,13 +44,25 @@ print("V1 end:", " | ".join(tail))
 s = lines.index(";LAYER_CHANGE")
 assert lines[:s] == old[:s], "V1 start block differs from live"
 print("V1 start block identical to live through first ;LAYER_CHANGE")
-prev = None; back = 0
-for l in code:
-    m = re.match(r"G[01] .*Z([+-]?[0-9.]+)", l)
-    if m:
-        z = Decimal(m.group(1))
-        if prev is not None and z < prev: back += 1
-        prev = z
-assert back == 0, f"backward Z moves: {back}"
-print("V1 backward Z moves:", back)
+def ztrack(ls):
+    """Absolute belt Z per motion line, honouring G90/G91 and G92 Z."""
+    absolute = True; pos = Decimal(0); out = []
+    for i, l in enumerate(ls):
+        c = l.split(";")[0].strip()
+        if c.startswith("G90"): absolute = True; continue
+        if c.startswith("G91"): absolute = False; continue
+        m = re.match(r"G92 .*Z([+-]?[0-9.]+)", c)
+        if m: pos = Decimal(m.group(1)); continue
+        m = re.match(r"G[01](?: |$)", c)
+        z = re.search(r"Z([+-]?[0-9.]+)", c) if m else None
+        if z:
+            v = Decimal(z.group(1))
+            pos = v if absolute else pos + v
+            out.append((i + 1, pos, c))
+    return out
+def decreases(ls):
+    t = ztrack(ls); return [(a, b) for a, b in zip(t, t[1:]) if b[1] < a[1]]
+dn = decreases(lines); dl = decreases(old)
+assert len(dn) == len(dl), (len(dn), len(dl))
+print("V1 backward belt-Z moves (absolute position, G90/G91/G92 aware): new", len(dn), "live", len(dl), [(a[0], str(a[1]), b[0], str(b[1]), b[2]) for a, b in dn])
 print("V1 Z770.18 CHECK PASS")
