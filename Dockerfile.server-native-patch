@@ -1,36 +1,22 @@
-# Thin patch on the LIVE Railway image.
-# Digest sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a
-# is production vertexslice-server deployment 13a433f1-cc86-411c-8504-a7a2b3f8cd98
-# (2026-12-14). Health did not publish VERTEXSLICE_IMAGE; Railway's live image
-# is that digest. This layer copies only the engine file the tip-graze bound changes.
-# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a
-# Stage 1: the same synthetic-pair smoke on the unmodified live image (reference only;
-# nothing from this stage is copied into the deployed image).
-FROM ghcr.io/kdho77/vertexslice-server@sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a AS livesmoke
-RUN --mount=type=bind,source=scripts/pr92_material_smoke.py,target=/tmp/pr92_smoke.py --mount=type=bind,source=tests/test_native_core_variants.py,target=/tmp/pr92_variants.py \
-    mkdir -p /out /tmp/pr92tmp && cd /tmp && TMPDIR=/tmp/pr92tmp VS_APEX_CORE_NATIVE=1 VERTEXSLICE_APEXLIGHT_NATIVE=1 \
-    /app/venv/bin/python /tmp/pr92_smoke.py /tmp/pr92_variants.py /out
+# Thin patch on the LIVE Railway image: Apex V1 commanded index 740 -> 770.18 (PR #127).
+# FROM digest sha256:f692f2658b9658e844ac4b5b33a2cca6b42772efceeab8b0934f75e83822c76d is production vertexslice-server at build time.
+# This layer copies only server/printers.py from main 0bed6edc. Nothing else changes.
+# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:f692f2658b9658e844ac4b5b33a2cca6b42772efceeab8b0934f75e83822c76d
+# Stage 1: the unmodified live image slices the synthetic sample insole (reference only).
+FROM ghcr.io/kdho77/vertexslice-server@sha256:f692f2658b9658e844ac4b5b33a2cca6b42772efceeab8b0934f75e83822c76d AS livecheck
+RUN sha256sum /app/server/printers.py && cd /app && PYTHONDONTWRITEBYTECODE=1 /app/venv/bin/python -c "from server.printers import APEX_V1_BELT_REVOLUTION_MM as R; print('LIVE revolution', R)"
+RUN --mount=type=bind,source=scripts/v1_z770_check.py,target=/tmp/v1_z770_check.py --mount=type=bind,source=validation/test_models/orthocad_sample_top_insole.stl,target=/tmp/sample.stl \
+    mkdir -p /out /tmp/v1tmp && cd /tmp && TMPDIR=/tmp/v1tmp VS_APEX_CORE_NATIVE=1 PYTHONDONTWRITEBYTECODE=1 \
+    /app/venv/bin/python /tmp/v1_z770_check.py /tmp/sample.stl /out
 
-# Stage 2: the deployed image. COPY list is exactly the runtime file this fix changes.
-FROM ghcr.io/kdho77/vertexslice-server@sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a
-COPY ["experiments/native_slicer_handoff/engine/native_orthotic.py", "/app/experiments/native_slicer_handoff/engine/native_orthotic.py"]
-# Fail the build unless the copied engine is exactly this commit's blob.
-RUN printf "%s\n" \
-  "2cc799ca2ecc82747826e3e7ca0714ba20f819b6dc28b6dc4a957b5ab895535e  /app/experiments/native_slicer_handoff/engine/native_orthotic.py" \
- | sha256sum -c -
-# Fail the build if the patched runtime cannot import or the live profiles are missing.
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); import native_orthotic, native_validate; from server.chains.apex_core import REGIONAL_SOFT_PAD_SCALE, regional_infill_scale, _use_native_apex_core; from server.chains import run_material_chain; from server.profile_registry import resolve_material; from server import region_infill, slice_engine, app; from pathlib import Path; assert REGIONAL_SOFT_PAD_SCALE == 3.0; assert _use_native_apex_core('apex_comfort') and _use_native_apex_core('apex_forge') and _use_native_apex_core('apex_bounce'); assert resolve_material('apex_forge').nozzle_c == 245; assert resolve_material('apex_bounce').nozzle_c == 220 and resolve_material('apex_bounce').bed_c == 70 and resolve_material('apex_bounce').native_feed_scale == 0.8; root = Path('/app/resources/profiles/IdeaFormer'); \
-assert (root / 'filament' / 'ApexComfort.json').is_file(); \
-assert (root / 'filament' / 'ApexBounce.json').is_file(); \
-assert Path('/app/resources/profiles/IdeaFormer.json').is_file(); \
-assert (root / 'machine' / 'Vertex Apex V2.json').is_file()"
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner, region_infill; from server.chains import apex_core, apex_light"
-# Five-material synthetic pair through the server slice path, gated against the live image:
-# toe-first, Y0.090/F600 first extrusion, one Soft wall on the ApexCore family
-# and two walls on ApexLight, Comfort==Core,
-# Core/Light extrusion moves == live (travels and retracts differ),
-# Forge S245, Bounce S220 + bed S70 + feeds x0.8. Leaves nothing behind in the image.
-RUN --mount=type=bind,source=scripts/pr92_material_smoke.py,target=/tmp/pr92_smoke.py --mount=type=bind,source=tests/test_native_core_variants.py,target=/tmp/pr92_variants.py --mount=type=bind,from=livesmoke,source=/out,target=/liveout \
-    mkdir -p /tmp/pr92tmp /tmp/pr92_new && cd /tmp && TMPDIR=/tmp/pr92tmp VS_APEX_CORE_NATIVE=1 VERTEXSLICE_APEXLIGHT_NATIVE=1 \
-    /app/venv/bin/python /tmp/pr92_smoke.py /tmp/pr92_variants.py /tmp/pr92_new /liveout \
- && rm -rf /tmp/pr92tmp /tmp/pr92_new
+# Stage 2: the deployed image.
+FROM ghcr.io/kdho77/vertexslice-server@sha256:f692f2658b9658e844ac4b5b33a2cca6b42772efceeab8b0934f75e83822c76d
+COPY ["server/printers.py", "/app/server/printers.py"]
+# Fail the build unless the copied file is exactly main 0bed6edc printers.py.
+RUN printf "%s\n" "4d096edc589da2233dd4c1cdcce29eb3e87e78558d6b013c6273201255b0f414  /app/server/printers.py" | sha256sum -c -
+RUN cd /app && PYTHONDONTWRITEBYTECODE=1 /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); from decimal import Decimal; from server import app, jobs, slice_engine; from server.printers import APEX_V1_BELT_REVOLUTION_MM, APEX_V1_START_GCODE, measure_priming_advance, assert_belt_forward, export_gcode, get_printer; assert APEX_V1_BELT_REVOLUTION_MM == Decimal('770.18'), APEX_V1_BELT_REVOLUTION_MM; assert 'G92 Z0\nG92 E0' not in APEX_V1_START_GCODE; assert measure_priming_advance(APEX_V1_START_GCODE.format(bed_temp=60, nozzle_temp=225).splitlines())[0] == Decimal('30.18'); assert get_printer('apex_v2').belt_revolution_mm is None; print('NEW revolution', APEX_V1_BELT_REVOLUTION_MM)"
+# Same synthetic slice on the patched image: V2 byte-identical to live, V1 differs only on the final index line.
+RUN --mount=type=bind,source=scripts/v1_z770_check.py,target=/tmp/v1_z770_check.py --mount=type=bind,source=validation/test_models/orthocad_sample_top_insole.stl,target=/tmp/sample.stl --mount=type=bind,from=livecheck,source=/out,target=/liveout \
+    mkdir -p /tmp/v1tmp /tmp/v1new && cd /tmp && TMPDIR=/tmp/v1tmp VS_APEX_CORE_NATIVE=1 PYTHONDONTWRITEBYTECODE=1 \
+    /app/venv/bin/python /tmp/v1_z770_check.py /tmp/sample.stl /tmp/v1new /liveout \
+ && rm -rf /tmp/v1tmp /tmp/v1new
