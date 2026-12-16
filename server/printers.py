@@ -43,11 +43,11 @@ APEX_V1_Y_TRAVEL_FLOOR_MM = 0.090
 APEX_V1_DEFAULT_BED_C = 60
 APEX_V2_BED_X_MM = 250.0
 
-# Apex V1 commanded indexing distance, matching the previously successful
-# iFactory G-code: 30.18 mm priming, G92 Z0, then absolute Z740. In the current
-# single Z reference that is 770.18 mm total, including priming. Do not add the
-# priming advance again. Physical seam repeatability needs hardware validation.
-APEX_V1_BELT_REVOLUTION_MM = Decimal("770.18")
+# Apex V1 commanded indexing distance: 784.5 mm was measured to return the
+# belt seam to its starting position on the reference printer (manual rotation).
+# Z is zeroed before priming, so this total includes the 30.18 mm priming move.
+# Do not add priming again. Repeatability during actual prints needs validation.
+APEX_V1_BELT_REVOLUTION_MM = Decimal("784.5")
 # Explicit index feed from the Apex V1 end sequence. 600 mm/min is 10 mm/s.
 APEX_V1_BELT_INDEX_FEED_MM_MIN = Decimal("600")
 
