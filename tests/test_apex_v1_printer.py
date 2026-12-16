@@ -1,4 +1,4 @@
-"""Apex V1 is a machine profile on the existing slicer. Apex V2 bytes stay put.
+"""Apex V1 is a machine profile on the existing slicer. Only native Core and Forge wall feeds change on V2.
 
 The synthetic toolpath below stands in for one paired-foot export: a leader
 travel, both feet, and the Klipper bookends the Apex V2 path emits today.
@@ -250,10 +250,30 @@ class ApexV1GcodeTests(unittest.TestCase):
         self.assertEqual(len(changes), 4)
         for before, after in changes:
             self.assertEqual(before.rsplit(" F", 1)[0], after.rsplit(" F", 1)[0])
-        for material in ("apex_light", "apex_comfort", "apex_forge", "apex_bounce"):
-            self.assertEqual(export_gcode(source, "apex_v1", nozzle_c=225, native_material=material), base)
-        v2 = export_gcode(source, "apex_v2", nozzle_c=225)
-        self.assertEqual(export_gcode(source, "apex_v2", nozzle_c=225, native_material="apex_core"), v2)
+        for printer in ("apex_v1", "apex_v2", None):
+            stock = export_gcode(source, printer, nozzle_c=225)
+            for material in ("apex_light", "apex_comfort", "apex_bounce"):
+                self.assertEqual(export_gcode(source, printer, nozzle_c=225, native_material=material), stock)
+            for material in ("apex_core", "apex_forge"):
+                accelerated = export_gcode(source, printer, nozzle_c=225, native_material=material)
+                diff = [(x, y) for x, y in zip(stock.splitlines(), accelerated.splitlines(), strict=True) if x != y]
+                self.assertEqual([(x.split()[-1], y.split()[-1]) for x, y in diff],
+                                 [("F2100", "F4200"), ("F2520", "F4800"), ("F2100", "F3000"), ("F2520", "F3600")])
+                for x, y in diff:
+                    self.assertEqual(x.rsplit(" F", 1)[0], y.rsplit(" F", 1)[0])
+
+    def test_native_export_then_server_export_applies_wall_feeds_once(self):
+        layer = ";LAYER_CHANGE\n;TYPE:Inner wall\nG1 X40 Y1 F12720\nG1 X200 Y1 E27 F2520\nG1 X40 Y1 E27 F2520\n"
+        source = self.v2.replace(";LAYER_CHANGE", layer * 6 + ";LAYER_CHANGE", 1)
+        source = source.replace("; synthetic paired-foot toolpath.", "; native ApexCore. No post-slice rewrite.")
+        for material, temp in (("apex_core", 225), ("apex_forge", 245)):
+            first = export_gcode(source, None, nozzle_c=temp, native_material=material)
+            self.assertEqual(first.count(" F4800\n"), 2)
+            for printer in ("apex_v1", "apex_v2"):
+                direct = export_gcode(source, printer, nozzle_c=temp, native_material=material)
+                with mock.patch("server.printers._speed_up_walls", side_effect=AssertionError("second pass")):
+                    result = export_gcode(first, printer, nozzle_c=temp, native_material=material)
+                self.assertEqual(result, direct)
 
     def test_start_and_single_end_match_the_spec(self):
         lines = self.v1.splitlines()
@@ -435,27 +455,31 @@ class ApiPrinterTests(unittest.TestCase):
 
         return fake
 
-    def test_v1_wall_speed_requires_native_apex_core(self):
+    def test_native_wall_speed_material_selection(self):
         from fastapi.testclient import TestClient
 
         layer = ";LAYER_CHANGE\n;TYPE:Outer wall\nG1 X40 Y1 F12720\nG1 X200 Y1 E27 F2100\nG1 X40 Y1 E27 F2100\n"
         payload = synthetic_v2().replace(";LAYER_CHANGE", layer * 6 + ";LAYER_CHANGE", 1)
         client = TestClient(self.app)
-        for native, material, expected in (
-            (True, "apex_core", 2),
-            (False, "apex_core", 0),
-            (True, "apex_forge", 0),
-            (True, "apex_light", 0),
-        ):
-            with mock.patch("server.app.slice_stl", self._fake(payload, native=native)):
-                response = client.post(
-                    "/v1/slice",
-                    data={"profile_id": PROFILE, "printer": "apex_v1", "material": material},
-                    files={"model": ("model.stl", b"solid s\nendsolid s\n", "model/stl")},
-                )
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.text.count(" F4200\n"), expected)
-            self.assertIn("G1 Z740 F600\nM400", response.text)
+        for printer in ("apex_v1", "apex_v2"):
+            for native, material, expected in (
+                (True, "apex_core", 2),
+                (False, "apex_core", 0),
+                (True, "apex_forge", 2),
+                (True, "apex_comfort", 0),
+                (True, "apex_bounce", 0),
+                (False, "apex_forge", 0),
+                (True, "apex_light", 0),
+            ):
+                with mock.patch("server.app.slice_stl", self._fake(payload, native=native)):
+                    response = client.post(
+                        "/v1/slice",
+                        data={"profile_id": PROFILE, "printer": printer, "material": material},
+                        files={"model": ("model.stl", b"solid s\nendsolid s\n", "model/stl")},
+                    )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.text.count(" F4200\n"), expected)
+                self.assertEqual("G1 Z740 F600\nM400" in response.text, printer == "apex_v1")
 
     def test_omitted_printer_matches_apex_v2_bytes(self):
         from fastapi.testclient import TestClient
