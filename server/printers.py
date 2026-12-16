@@ -43,13 +43,11 @@ APEX_V1_Y_TRAVEL_FLOOR_MM = 0.090
 APEX_V1_DEFAULT_BED_C = 60
 APEX_V2_BED_X_MM = 250.0
 
-# Physical Apex V1 belt circumference (confirmed 740 mm). Z zero is set once,
-# before priming, and is kept for the whole job: the priming advance is not
-# reset away. Every absolute print Z is offset by the priming advance measured
-# from the start block, and the job ends at absolute ``G1 Z740``. Priming,
-# printing and the index move together advance the belt exactly one
-# revolution, so every job starts on the same physical belt section.
-APEX_V1_BELT_REVOLUTION_MM = Decimal("740")
+# Apex V1 commanded indexing distance, matching the previously successful
+# iFactory G-code: 30.18 mm priming, G92 Z0, then absolute Z740. In the current
+# single Z reference that is 770.18 mm total, including priming. Do not add the
+# priming advance again. Physical seam repeatability needs hardware validation.
+APEX_V1_BELT_REVOLUTION_MM = Decimal("770.18")
 # Explicit index feed from the Apex V1 end sequence. 600 mm/min is 10 mm/s.
 APEX_V1_BELT_INDEX_FEED_MM_MIN = Decimal("600")
 
