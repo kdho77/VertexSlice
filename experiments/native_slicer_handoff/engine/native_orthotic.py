@@ -4052,6 +4052,15 @@ class _Out:
                     self.travel_zone_prep,
                 )
             if (
+                alt is None
+                or _path_hits_grid(alt, self.travel_grid)
+                or not _path_stays_in_zone(alt, self.travel_zone, self.travel_zone_prep)
+            ):
+                general = _route_general_interior(seq[0], seq[-1], self.travel_zone, self.travel_grid)
+                if _general_path_ok(general, self.travel_zone, self.travel_zone_prep, self.travel_grid):
+                    alt = general
+                    kind = "interior"
+            if (
                 alt
                 and not _path_hits_grid(alt, self.travel_grid)
                 and _path_stays_in_zone(alt, self.travel_zone, self.travel_zone_prep)
@@ -5168,6 +5177,72 @@ def _belt_entry_leaves_layer(path, plan) -> bool:
     return not _path_stays_in_zone(path, zone, zone_prep)
 
 
+_INTERIOR_CACHE: dict = {}
+_RAW_COVERS: dict = {}
+
+
+def _outline_cover(zone):
+    key = id(zone)
+    found = _RAW_COVERS.get(key)
+    if found is None:
+        if len(_RAW_COVERS) > 16:
+            _RAW_COVERS.clear()
+        found = zone.buffer(0.05)
+        _RAW_COVERS[key] = found
+    return found
+
+
+def _route_general_interior(start, end, zone, grid):
+    """Last-resort interior path. None when the ends are not connected in the legal region.
+
+    Direct chords are returned by the caller before this runs. A disconnected
+    component stays None: this does not emit a hop, a Z move, or a retag.
+    """
+    if zone is None or getattr(zone, "is_empty", True):
+        return None
+    from interior_travel import route_legal_interior
+
+    result = route_legal_interior(
+        (float(start[0]), float(start[1])),
+        (float(end[0]), float(end[1])),
+        zone,
+        grid,
+        cache=_INTERIOR_CACHE,
+    )
+    if result.status not in ("direct", "routed") or not result.path or len(result.path) < 2:
+        return None
+    return [(float(point[0]), float(point[1])) for point in result.path]
+
+
+def _general_path_ok(path, zone, zone_prep, grid) -> bool:
+    """A general path may replace an existing travel only when it is really inside.
+
+    The 0.6 mm rim still allows a chord across a letter notch. The strict
+    travel check allows 0.05 mm. A replacement has to pass that, miss every
+    printed wall, and stay at Y >= 0. Anything else keeps the route that
+    already shipped.
+    """
+    if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
+        return False
+    for point in path:
+        if float(point[1]) < -1e-9:
+            return False
+    if _path_hits_grid(path, grid) or _changes_wall_side(path, grid):
+        return False
+    if zone_prep is not None and not _path_strictly_in_rim(path, zone, zone_prep):
+        return False
+    cover = _outline_cover(zone)
+    for left, right in zip(path, path[1:]):
+        line = LineString(
+            [(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))]
+        )
+        if line.length <= 1e-6:
+            continue
+        if not cover.covers(line):
+            return False
+    return True
+
+
 def _route_belt_gap_before_advance(start, end, moves, plan):
     """Route a belt-face entry while the nozzle is still inside the previous layer.
 
@@ -5214,6 +5289,9 @@ def _route_belt_gap_before_advance(start, end, moves, plan):
             return routed
     routed = _route_zero_cross(start, end, outers, inners, grid)
     if usable(routed):
+        return routed
+    routed = _route_general_interior(start, end, zone, grid)
+    if usable(routed) and _general_path_ok(routed, zone, zone_prep, grid):
         return routed
     return None
 
@@ -5942,9 +6020,15 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_
     # a different walk replaces a route the other feet already pass.
     if _new_layer_can_route(start, end, next_plan, next_moves):
         return None
-    return _inward_rim_handoff(
+    split = _inward_rim_handoff(
         start, end, zone, zone_prep, next_plan, prev_moves, next_moves
     )
+    if split is not None:
+        return split
+    routed = _route_general_interior(start, end, zone, grid)
+    if usable(routed) and _general_path_ok(routed, zone, zone_prep, grid):
+        return routed
+    return None
 
 
 def _layer_entry(prev, moves, plan):
@@ -8535,8 +8619,14 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             if clearance is None:
                 clearance = _ClearanceGraph(outers, inners, grid, zone, outer_grid)
             routed = clearance.route(path[0], path[-1])
+        from_general = False
         if not usable(routed):
             routed = _route_notch_channel(path[0], path[-1], outers, inners, grid, zone, zone_prep)
+        if not usable(routed):
+            general = _route_general_interior(path[0], path[-1], zone, grid)
+            if general is not None and usable(general) and _general_path_ok(general, zone, zone_prep, grid):
+                routed = general
+                from_general = True
         if not usable(routed):
             # No wall-free path. Keep the flags-off travel and retract it.
             updated.append((kind, path, width, speed, _keep_tag(path, tag)))
@@ -8551,9 +8641,15 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         if not usable(routed):
             updated.append((kind, path, width, speed, _keep_tag(path, tag)))
             continue
+        if from_general and not _general_path_ok(routed, zone, zone_prep, grid):
+            updated.append((kind, path, width, speed, _keep_tag(path, tag)))
+            continue
         home = _assign_wall_loop(routed[0], outers)
         dest = _assign_wall_loop(routed[-1], outers)
-        new_tag = "island" if home is not None and dest is not None and home is not dest else tag
+        if from_general:
+            new_tag = "interior"
+        else:
+            new_tag = "island" if home is not None and dest is not None and home is not dest else tag
         # A replacement that stays in the outline is no longer an unrouted leak.
         if new_tag == "unrouted":
             new_tag = "interior"
@@ -8790,7 +8886,11 @@ def _rescue_wall_fallbacks(moves, outers, inners, grid, zone, zone_prep, corrido
             path = [(float(wipe[0]), float(wipe[1])), *list(routed)[1:]]
             updated.append((kind, path, width, speed, "interior"))
         else:
-            updated.append((kind, pts, width, speed, tag))
+            general = _route_general_interior(pts[0], pts[-1], zone, grid)
+            if _general_path_ok(general, zone, zone_prep, grid):
+                updated.append((kind, general, width, speed, "interior"))
+            else:
+                updated.append((kind, pts, width, speed, tag))
         last_wall = None
     return updated
 
@@ -8952,6 +9052,8 @@ def build_gcode(
     _WALL_INDEX.clear()
     _SKIP_INWARD.clear()
     _LOOP_POLY.clear()
+    _INTERIOR_CACHE.clear()
+    _RAW_COVERS.clear()
     profile = None
     core_emit = None
     if material == "apex_light":
