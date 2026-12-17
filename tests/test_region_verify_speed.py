@@ -210,7 +210,16 @@ class RegionSpeedIdentityTest(unittest.TestCase):
                         path, stats = run_apex_light(src, work_dir=work / "out", process_overrides=overrides)
                     text = path.read_text(encoding="utf-8")
                     expect_sha, expect_foot, expect_leaders, expect_measured = _EXPECT[name]
-                    self.assertEqual(_sha(text), expect_sha)
+                    pinned = text
+                    if material == "apex_core":
+                        from tests.approved_wall_feeds import assert_only_approved_wall_delta, revert_approved_wall_feeds
+
+                        pinned = revert_approved_wall_feeds(text)
+                        if pinned != text:
+                            assert_only_approved_wall_delta(self, text, pinned, name)
+                    else:
+                        self.assertNotIn("Wall speeds up to 70/80 mm/s.", text)
+                    self.assertEqual(_sha(pinned), expect_sha, name)
                     self.assertEqual(stats.get("native_foot"), expect_foot)
                     self.assertEqual(stats.get("native_leaders"), expect_leaders)
                     self.assertIn("; print_direction = toe_first", text)
