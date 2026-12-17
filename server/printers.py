@@ -271,6 +271,12 @@ def export_gcode(
     satisfies the floor is returned as the same string. Apex V1 also
     rewrites bookends and X before that clamp runs on the whole file,
     including start, end, leaders, and belt-index moves.
+
+    The clamp and the Apex V1 shift are not treated as proof that the
+    route is still legal. The exported text is parsed again, and a
+    crossing, a negative travel, a broken retract pair, a belt reversal,
+    or a move outside that printer's bed raises ``PrinterLimitError``
+    instead of being returned.
     """
     printer_id = resolve_printer(printer)
     if printer_id == DEFAULT_PRINTER_ID:
@@ -278,7 +284,11 @@ def export_gcode(
     else:
         bed = bed_temperature_c(printer_id, material_bed_c)
         text = _adapt_apex_v1(gcode, nozzle_c=int(nozzle_c), bed_c=bed)
-    return apply_y_travel_floor(text)
+    text = apply_y_travel_floor(text)
+    from server.final_gcode import validate_final_gcode
+
+    validate_final_gcode(text, printer_id)
+    return text
 
 
 def _command_token(line: str) -> str:
