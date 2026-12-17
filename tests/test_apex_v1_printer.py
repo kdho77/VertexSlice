@@ -481,7 +481,7 @@ class ApiPrinterTests(unittest.TestCase):
                     )
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.text.count(" F4200\n"), expected)
-                self.assertEqual("G1 Z740 F600\nM400" in response.text, printer == "apex_v1")
+                self.assertEqual("G1 Z780 F600\nM400" in response.text, printer == "apex_v1")
 
     def test_omitted_printer_matches_apex_v2_bytes(self):
         from fastapi.testclient import TestClient

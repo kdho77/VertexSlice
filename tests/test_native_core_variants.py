@@ -307,7 +307,9 @@ class NativeCoreVariantTest(unittest.TestCase):
             soft_core, _ = _slice("apex_core", left, 20, native_flag=True)
             soft_comfort, _ = _slice("apex_comfort", left, 20, native_flag=False)
 
-        self.assertEqual(soft_comfort, soft_core)
+        from tests.approved_wall_feeds import assert_only_approved_wall_delta
+
+        assert_only_approved_wall_delta(self, soft_core, soft_comfort, "soft core vs comfort")
 
         for foot in ("left", "right"):
             core, core_stats = sliced[(foot, "apex_core")]
@@ -317,7 +319,11 @@ class NativeCoreVariantTest(unittest.TestCase):
 
             self.assertEqual(core_stats.get("native"), "1")
             self.assertEqual(comfort_stats.get("native"), "1")
-            self.assertEqual(comfort, core)
+            # Comfort stays on the stock feeds. Core may only add the wall-speed note
+            # and the approved post-layer-5 wall feeds.
+            from tests.approved_wall_feeds import assert_only_approved_wall_delta
+
+            assert_only_approved_wall_delta(self, core, comfort, f"{foot} core vs comfort")
             self.assertEqual(comfort_stats.get("native_leaders"), 0)
             self.assertEqual(core_stats.get("native_leaders"), 0)
             self.assertIn("PRINT_START\n", core)
@@ -337,14 +343,15 @@ class NativeCoreVariantTest(unittest.TestCase):
             forge_start = forge.split("M83 ;relative extrusion mode", 1)[0]
             self.assertNotIn("M140", forge_start)
 
-            self.assertEqual(_strip_f(_normalize_temps(bounce, 220, 70)), _strip_f(core))
+            # Bounce scales the stock feeds. Comfort is that unsped Core file.
+            self.assertEqual(_strip_f(_normalize_temps(bounce, 220, 70)), _strip_f(comfort))
             self.assertIn("M104 S220", bounce)
             self.assertIn("M109 S220", bounce)
             self.assertIn("M140 S70", bounce)
             self.assertIn("M190 S70", bounce)
             self.assertIn("220 C. bed 70 C", bounce)
 
-            core_feeds = _feeds(core)
+            core_feeds = _feeds(comfort)
             bounce_feeds = _feeds(bounce)
             self.assertEqual(len(bounce_feeds), len(core_feeds))
             scaled = 0

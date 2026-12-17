@@ -1786,7 +1786,11 @@ class FixedGyroidProofTest(unittest.TestCase):
                                 # Extra Soft and Soft are one wall. main is two walls.
                                 self.assertNotEqual(current_off, previous, f"flag-off {label}")
                             else:
-                                self._assert_same_lines(current_off, previous, f"flag-off {label}")
+                                # Two-wall presets match main. Native Core may
+                                # only raise post-layer-5 wall feeds and the header note.
+                                from tests.approved_wall_feeds import assert_only_approved_wall_delta
+
+                                assert_only_approved_wall_delta(self, current_off, previous, f"flag-off {label}")
                             native_orthotic._validate = saved
                             os.environ["VERTEXSLICE_APEXCORE_FIXED_GYROID"] = "1"
                             try:
@@ -1800,10 +1804,10 @@ class FixedGyroidProofTest(unittest.TestCase):
                             if percent == 26:
                                 self._assert_same_lines(current_on, current_off, f"flag-on 26 {foot}")
                             else:
-                                self._assert_same_lines(
-                                    "\n".join(_wall_solid_moves(current_on)),
-                                    "\n".join(_wall_solid_moves(current_off)),
-                                    f"walls {label}",
+                                from tests.approved_wall_feeds import assert_wall_moves_match_except_approved_feeds
+
+                                assert_wall_moves_match_except_approved_feeds(
+                                    self, current_on, current_off, f"walls {label}"
                                 )
                                 self._assert_same_lines(
                                     "\n".join(_between_wall_travels(current_on)),
@@ -2356,8 +2360,16 @@ class NativeGeometryTest(unittest.TestCase):
                         # Medium matches main. da258489 predates the layer-entry
                         # travels, so that older file is not the byte lock.
                         main_text, _main = main_engine.slice_stl(placed, density_percent=percent)
-                        diff = _path_difference(_extrusion_paths(current), _extrusion_paths(main_text))
-                        self.assertIsNone(diff, diff)
+                        from tests.approved_wall_feeds import assert_restored_motion_matches
+
+                        assert_restored_motion_matches(
+                            self,
+                            current,
+                            main_text,
+                            f"undersized base {percent}",
+                            _extrusion_paths,
+                            _path_difference,
+                        )
             finally:
                 native_orthotic._validate = saved
                 reference._validate = saved_old
@@ -2376,8 +2388,16 @@ class NativeGeometryTest(unittest.TestCase):
                         )
                         base_text, _base_report = native_orthotic.slice_stl(meta["placed_main_stl"], density_percent=26)
                         main_base, _main_base = main_engine.slice_stl(meta["placed_main_stl"], density_percent=26)
-                        diff = _path_difference(_extrusion_paths(base_text), _extrusion_paths(main_base))
-                        self.assertIsNone(diff, diff)
+                        from tests.approved_wall_feeds import assert_restored_motion_matches
+
+                        assert_restored_motion_matches(
+                            self,
+                            base_text,
+                            main_base,
+                            f"sliver base {foot_name}",
+                            _extrusion_paths,
+                            _path_difference,
+                        )
                         pad_regions = [{
                             "triangles": meta["placed_modifiers"][0]["triangles"],
                             "percent": 20,
@@ -2537,8 +2557,16 @@ class NativeGeometryTest(unittest.TestCase):
                     reference, _old_report = old.slice_stl(placed, density_percent=percent)
                     if percent == 26:
                         main_text, _main = main_engine.slice_stl(placed, density_percent=percent)
-                        diff = _path_difference(_extrusion_paths(current), _extrusion_paths(main_text))
-                        self.assertIsNone(diff, diff)
+                        from tests.approved_wall_feeds import assert_restored_motion_matches
+
+                        assert_restored_motion_matches(
+                            self,
+                            current,
+                            main_text,
+                            "global medium vs e480dd2e",
+                            _extrusion_paths,
+                            _path_difference,
+                        )
                         continue
                     # Soft is one wall. The deposited lines are not the
                     # two-wall c3b5927 file.

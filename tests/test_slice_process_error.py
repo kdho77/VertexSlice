@@ -377,7 +377,11 @@ class SampleAfterErrorTests(unittest.TestCase):
         pid = rejected.child_pid
         sliced = _wait(self.queue.submit_sync(_endpoint_prepared("orthocad_sample_top_insole.stl", SAMPLE.read_bytes())), 180)
         self.assertIsNone(sliced.error, sliced.error)
-        digest, size = _gcode_sha(sliced.text or "")
+        from tests.approved_wall_feeds import assert_only_approved_wall_delta, revert_approved_wall_feeds
+
+        restored = revert_approved_wall_feeds(sliced.text or "")
+        assert_only_approved_wall_delta(self, sliced.text or "", restored, "left after 422")
+        digest, size = _gcode_sha(restored)
         self.assertEqual(digest, LEFT_SHA)
         self.assertEqual(size, LEFT_SIZE)
         self.assertIs(self.queue._pools[0], pool)
@@ -435,7 +439,11 @@ class PairHashTests(unittest.TestCase):
             (422, HTTP_DETAIL, {"X-Slice-Seconds": "1.500", "X-Test-Marker": "kept"}),
         )
         self.assertIsNone(succeeded.error, succeeded.error)
-        digest, size = _gcode_sha(succeeded.text or "")
+        from tests.approved_wall_feeds import assert_only_approved_wall_delta, revert_approved_wall_feeds
+
+        restored_right = revert_approved_wall_feeds(succeeded.text or "")
+        assert_only_approved_wall_delta(self, succeeded.text or "", restored_right, "right after reject")
+        digest, size = _gcode_sha(restored_right)
         self.assertEqual(digest, RIGHT_SHA)
         self.assertEqual(size, RIGHT_SIZE)
         self.assertEqual(list(self.queue._pools), pools)
@@ -448,8 +456,12 @@ class PairHashTests(unittest.TestCase):
         _wait(again_right, 180)
         self.assertIsNone(again_left.error, again_left.error)
         self.assertIsNone(again_right.error, again_right.error)
-        self.assertEqual(_gcode_sha(again_left.text or ""), (LEFT_SHA, LEFT_SIZE))
-        self.assertEqual(_gcode_sha(again_right.text or ""), (RIGHT_SHA, RIGHT_SIZE))
+        again_left_restored = revert_approved_wall_feeds(again_left.text or "")
+        again_right_restored = revert_approved_wall_feeds(again_right.text or "")
+        assert_only_approved_wall_delta(self, again_left.text or "", again_left_restored, "left pair")
+        assert_only_approved_wall_delta(self, again_right.text or "", again_right_restored, "right pair")
+        self.assertEqual(_gcode_sha(again_left_restored), (LEFT_SHA, LEFT_SIZE))
+        self.assertEqual(_gcode_sha(again_right_restored), (RIGHT_SHA, RIGHT_SIZE))
         self.assertEqual(list(self.queue._pools), pools)
 
 
