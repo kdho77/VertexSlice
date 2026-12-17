@@ -8849,6 +8849,93 @@ def _retract_summary(entries) -> dict:
 _CORE_TOOLPATH_MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce")
 
 
+def _settle_layer_entry(entry, plan, prev_moves, prev_plan, moves):
+    """Walk a layer entry the new outline cannot contain.
+
+    Returns the entry still emitted on this layer. A whole chord that stays
+    inside the previous outline is appended to ``prev_moves`` and this returns
+    None. A split handoff appends the prefix there and returns the suffix.
+
+    A belt chord can stick a few hundredths of a millimetre past the 0.6 mm
+    rim. ``motion_defects`` ignores a leak of 0.05 mm or less, so
+    ``segments_outside`` stays 0, but the start itself is outside that rim and
+    no route on the new layer can cover it. The tag stays ``unrouted``. The
+    previous outline still holds that start, so the same off-belt park used
+    for a counted leak clears it.
+    """
+    if entry is None or prev_plan is None:
+        return entry
+    parked = None
+    if _belt_entry_leaves_layer(entry[1], plan):
+        candidate = _route_belt_gap_before_advance(
+            entry[1][0], entry[1][-1], prev_moves, prev_plan
+        )
+        # The gap router accepts an island hop. Parking the whole chord does
+        # not. A hop that fails the strict rim must not block the handoff, or
+        # the straight chord stays unrouted.
+        if candidate is not None:
+            prev_zone, prev_prep = _layer_zone_prep(prev_plan)
+            prev_grid = _previous_wall_grid(prev_moves)
+            if _whole_chord_park_ok(candidate, prev_zone, prev_prep, prev_grid):
+                parked = candidate
+    start_past_rim = (
+        len(entry) >= 5
+        and entry[4] == "unrouted"
+        and entry[1]
+        and not _point_near_zone(entry[1][0], plan.get("material"))
+    )
+    if parked is None and (_entry_counted_outside(entry[1], plan) or start_past_rim):
+        routed = _park_offbelt_entry(
+            entry[1][0],
+            entry[1][-1],
+            prev_moves,
+            prev_plan,
+            next_plan=plan,
+            next_moves=moves,
+        )
+        # A list is the whole chord, parked before the advance. A pair is the
+        # boundary split: prefix on this layer, suffix on the next.
+        if isinstance(routed, tuple):
+            prefix, suffix = routed
+            prev_zone, prev_prep = _layer_zone_prep(prev_plan)
+            new_zone, new_prep = _layer_zone_prep(plan)
+            prev_grid = _previous_wall_grid(prev_moves)
+            next_grid = _previous_wall_grid(moves)
+            # interior is only for a path that misses every bead and stays in
+            # the 0.6 mm rim. An island hop is not that rim. A vertex join that
+            # changes side of a wall is a crossing, and a crossing tagged
+            # interior skips the retract.
+            prefix_ok = (
+                prefix is not None
+                and len(prefix) >= 2
+                and _path_strictly_in_rim(prefix, prev_zone, prev_prep)
+                and not _path_hits_grid(prefix, prev_grid)
+                and not _changes_wall_side(prefix, prev_grid)
+            )
+            suffix_ok = (
+                suffix is not None
+                and len(suffix) >= 2
+                and _path_strictly_in_rim(suffix, new_zone, new_prep)
+                and not _path_hits_grid(suffix, next_grid)
+                and not _changes_wall_side(suffix, next_grid)
+            )
+            if prefix_ok and suffix_ok:
+                prev_moves.append(("travel", prefix, None, PROD_TRAVEL, "interior"))
+                entry = ("travel", suffix, None, PROD_TRAVEL, "interior")
+        elif routed is not None:
+            parked = routed
+    if parked is not None:
+        prev_zone, prev_prep = _layer_zone_prep(prev_plan)
+        # The whole chord uses the same interior gate as the split. An island
+        # hop is not the 0.6 mm rim. A vertex that changes side of a bead is a
+        # crossing and must not skip the retract.
+        prev_grid = _previous_wall_grid(prev_moves)
+        if _whole_chord_park_ok(parked, prev_zone, prev_prep, prev_grid):
+            prev_moves.append(("travel", parked, None, PROD_TRAVEL, "interior"))
+            entry = None
+    return entry
+
+
 def build_gcode(
     triangles: np.ndarray,
     *,
@@ -9017,68 +9104,7 @@ def build_gcode(
         # case. A heel cup or arch overhang lifts the next seam off that
         # line, and the old belt face is then outside the new 0.6 mm rim.
         if entry is not None and moves_by_layer and prev_plan is not None:
-            parked = None
-            if _belt_entry_leaves_layer(entry[1], plan):
-                candidate = _route_belt_gap_before_advance(
-                    entry[1][0], entry[1][-1], moves_by_layer[-1], prev_plan
-                )
-                # The gap router accepts an island hop. Parking the whole
-                # chord does not. A hop that fails the strict rim must not
-                # block the handoff, or the straight chord stays unrouted.
-                if candidate is not None:
-                    prev_zone, prev_prep = _layer_zone_prep(prev_plan)
-                    prev_grid = _previous_wall_grid(moves_by_layer[-1])
-                    if _whole_chord_park_ok(candidate, prev_zone, prev_prep, prev_grid):
-                        parked = candidate
-            if parked is None and _entry_counted_outside(entry[1], plan):
-                routed = _park_offbelt_entry(
-                    entry[1][0],
-                    entry[1][-1],
-                    moves_by_layer[-1],
-                    prev_plan,
-                    next_plan=plan,
-                    next_moves=moves,
-                )
-                # A list is the whole chord, parked before the advance. A pair
-                # is the boundary split: prefix on this layer, suffix on the next.
-                if isinstance(routed, tuple):
-                    prefix, suffix = routed
-                    prev_zone, prev_prep = _layer_zone_prep(prev_plan)
-                    new_zone, new_prep = _layer_zone_prep(plan)
-                    prev_grid = _previous_wall_grid(moves_by_layer[-1])
-                    next_grid = _previous_wall_grid(moves)
-                    # interior is only for a path that misses every bead and
-                    # stays in the 0.6 mm rim. An island hop is not that rim.
-                    # A vertex join that changes side of a wall is a crossing,
-                    # and a crossing tagged interior skips the retract.
-                    prefix_ok = (
-                        prefix is not None
-                        and len(prefix) >= 2
-                        and _path_strictly_in_rim(prefix, prev_zone, prev_prep)
-                        and not _path_hits_grid(prefix, prev_grid)
-                        and not _changes_wall_side(prefix, prev_grid)
-                    )
-                    suffix_ok = (
-                        suffix is not None
-                        and len(suffix) >= 2
-                        and _path_strictly_in_rim(suffix, new_zone, new_prep)
-                        and not _path_hits_grid(suffix, next_grid)
-                        and not _changes_wall_side(suffix, next_grid)
-                    )
-                    if prefix_ok and suffix_ok:
-                        moves_by_layer[-1].append(("travel", prefix, None, PROD_TRAVEL, "interior"))
-                        entry = ("travel", suffix, None, PROD_TRAVEL, "interior")
-                elif routed is not None:
-                    parked = routed
-            if parked is not None:
-                prev_zone, prev_prep = _layer_zone_prep(prev_plan)
-                # The whole chord uses the same interior gate as the split.
-                # An island hop is not the 0.6 mm rim. A vertex that changes
-                # side of a bead is a crossing and must not skip the retract.
-                prev_grid = _previous_wall_grid(moves_by_layer[-1])
-                if _whole_chord_park_ok(parked, prev_zone, prev_prep, prev_grid):
-                    moves_by_layer[-1].append(("travel", parked, None, PROD_TRAVEL, "interior"))
-                    entry = None
+            entry = _settle_layer_entry(entry, plan, moves_by_layer[-1], prev_plan, moves)
         if entry is not None:
             moves = [entry] + moves
         # Finish on this layer's seam. The next belt advance then starts on the
