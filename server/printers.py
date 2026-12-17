@@ -43,13 +43,11 @@ APEX_V1_Y_TRAVEL_FLOOR_MM = 0.090
 APEX_V1_DEFAULT_BED_C = 60
 APEX_V2_BED_X_MM = 250.0
 
-# Physical Apex V1 belt circumference (confirmed 740 mm). Z zero is set once,
-# before priming, and is kept for the whole job: the priming advance is not
-# reset away. Every absolute print Z is offset by the priming advance measured
-# from the start block, and the job ends at absolute ``G1 Z740``. Priming,
-# printing and the index move together advance the belt exactly one
-# revolution, so every job starts on the same physical belt section.
-APEX_V1_BELT_REVOLUTION_MM = Decimal("740")
+# Apex V1 end belt rotation. Absolute Z780 parks the belt past the seam.
+# Legacy iFactory travel was 30.18 mm priming, G92 Z0, then absolute Z740,
+# which is 770.18 mm in this single Z reference. Do not add the priming
+# advance again.
+APEX_V1_BELT_REVOLUTION_MM = Decimal("780")
 # Explicit index feed from the Apex V1 end sequence. 600 mm/min is 10 mm/s.
 APEX_V1_BELT_INDEX_FEED_MM_MIN = Decimal("600")
 
@@ -823,7 +821,7 @@ def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
             "belt seam, so it is not exported for Apex V1"
         )
     # Absolute end destination in the job's single Z reference. Priming,
-    # printing and this move add up to exactly one belt revolution.
+    # printing and this move add up to Z780, past the belt seam.
     index_z = revolution
     end = render_apex_v1_end_gcode(index_z, feed_mm_min=spec.belt_index_feed_mm_min).splitlines()
     out: list[str] = []
