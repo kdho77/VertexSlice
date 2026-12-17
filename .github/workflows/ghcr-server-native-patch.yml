@@ -7,6 +7,9 @@ on:
     branches:
       - cursor/docker-native-engine-1204
       - cursor/native-soft-zone-1204
+      # PR #131 native_orthotic.py layered on the live 96b8b3f6 image.
+      # This branch does not move the :latest tag.
+      - cursor/pr131-thin-deploy-1217
     paths:
       - 'Dockerfile.server-native-patch'
       - 'scripts/native_smoke.py'
