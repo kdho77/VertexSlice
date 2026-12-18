@@ -70,6 +70,7 @@ def test_registry_and_api_contract() -> list[str]:
         "apex_forge": ("ApexForge", 245, 0),
         "apex_bounce": ("ApexBounce", 220, 70),
         "apex_light": ("ApexLight", 260, 0),
+        "apex_vylon": ("ApexVylon", 255, 0),
     }
     if set(mats) != set(expect):
         fails.append(f"material ids {sorted(mats)} != {sorted(expect)}")
@@ -135,7 +136,7 @@ def test_http_400_and_materials_endpoint() -> list[str]:
     if body.get("default") != "apex_core":
         fails.append(f"GET /v1/materials default {body.get('default')!r}")
     ids = [m["id"] for m in body.get("materials") or []]
-    if ids != ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"]:
+    if ids != ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon"]:
         fails.append(f"GET /v1/materials ids {ids}")
     bad = client.post(
         "/v1/slice",
@@ -151,7 +152,7 @@ def test_builtin_presets_registered() -> list[str]:
     fails: list[str] = []
     vendor = json.loads(VENDOR.read_text())
     names = {e["name"] for e in vendor.get("filament_list") or []}
-    for name in ("ApexCore", "ApexComfort", "ApexForge", "ApexBounce", "ApexLight"):
+    for name in ("ApexCore", "ApexComfort", "ApexForge", "ApexBounce", "ApexLight", "ApexVylon"):
         if name not in names:
             fails.append(f"{name} not in IdeaFormer.json filament_list")
         path = REPO / "resources/profiles/IdeaFormer/filament" / f"{name}.json"
@@ -159,7 +160,7 @@ def test_builtin_presets_registered() -> list[str]:
             fails.append(f"missing {path}")
     model = json.loads((REPO / "resources/profiles/IdeaFormer/machine/Vertex Apex V2.json").read_text())
     mats = model.get("default_materials") or ""
-    for name in ("ApexCore", "ApexComfort", "ApexForge", "ApexBounce", "ApexLight"):
+    for name in ("ApexCore", "ApexComfort", "ApexForge", "ApexBounce", "ApexLight", "ApexVylon"):
         if name not in mats:
             fails.append(f"{name} missing from Vertex Apex V2 default_materials")
     return fails
@@ -189,7 +190,7 @@ def test_profile_temps_and_print_start() -> list[str]:
             fails.append(f"ApexCore differs from 95A at {k}: {core_named.get(k)!r} vs {v!r}")
             break
 
-    for mid in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"):
+    for mid in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon"):
         spec = resolve_material(mid)
         flat = _flatten(spec.filament)
         nozzle, bed = filament_temps(flat)
@@ -220,7 +221,7 @@ def test_sliced_gcode_temps() -> list[str]:
     start = machine.get("machine_start_gcode") or ""
     default_text = None
     core_text = None
-    for mid in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"):
+    for mid in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon"):
         spec = resolve_material(mid)
         with tempfile.TemporaryDirectory(prefix=f"mat_{mid}_") as td:
             outdir = Path(td)

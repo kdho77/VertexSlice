@@ -25,7 +25,8 @@ PROCESS_FILES: dict[str, str] = {
 # above Soft, on the line toward Medium (26), so it stays two walls.
 SOFT_OR_SOFTER_MAX_PERCENT = KENDON_INFILL_DENSITY_PRESETS["Soft"]
 
-# ApexLight is not in this set. Any other id stays two walls at every hardness.
+# ApexLight and ApexVylon are not in this set. Any other id stays two walls
+# at every hardness. Vylon's solid fill is the material planner, not a wall count.
 ONE_WALL_MATERIALS = frozenset({"apex_core", "apex_comfort", "apex_forge", "apex_bounce"})
 
 
