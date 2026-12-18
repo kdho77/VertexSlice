@@ -8,16 +8,19 @@ clamped onto the plane afterwards.
 
 The free space is the layer material (holes and engraving stay outside it)
 in that half-plane. Already deposited outer and inner walls are obstacles:
-an edge that crosses a printed centerline is not in the graph. Infill stays
-combable, which is the same rule the rest of the slicer uses.
+an edge that crosses a printed centerline is not in the graph, and each wall
+tip contributes clearance vertices so a route can turn around the end of a
+bead. Infill stays combable, which is the same rule the rest of the slicer uses.
 
 A straight chord that already lies in this region is returned immediately.
 The general search runs only for a chord that does not. The search is a
-visibility graph on the polygon vertices, capped at ``max_nodes``. Under
-that cap a failed search means the endpoints are not in the same wall-free
-component (``disconnected``). Over the cap, or after topology-preserving
-simplification, a failed search is ``search_failed`` and is not reported as
-a disconnected island. Nothing in this module emits a Z move.
+visibility graph on the polygon vertices plus those tip clearances, capped
+at ``max_nodes``. ``disconnected`` is only returned when the endpoints are
+proven to lie in different connected components of the free space (the layer
+polygon, the Y floor, or deposited walls that actually seal the region).
+A visibility search that does not find a path, including an exact search on
+polygon vertices alone, is ``search_failed``. Nothing in this module emits
+a Z move.
 """
 
 from __future__ import annotations
@@ -28,6 +31,9 @@ import math
 import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import unary_union
+
+from constants import NOZZLE_RADIUS
 
 # Full visibility stays cheap at this size. Above it the graph keeps each
 # ring connected and a short window of shortcuts, and a miss is search_failed.
@@ -38,15 +44,21 @@ _OWN_MM = 0.60
 _INSET_MM = 0.25
 _TIGHT_MM = 0.02
 _CACHE_MAX = 32
+# Nozzle body. Tip vertices sit just outside this radius so a chord between
+# neighbours stays clear of the bead end. This does not change the crossing
+# test: a segment that cuts a wall is still rejected by grid.hits.
+_OBSTACLE_CLEAR_MM = float(NOZZLE_RADIUS)
+_WALL_SPLIT_MM = 1e-4
 
 
 class RouteResult:
     """One routing answer.
 
     ``status`` is ``direct``, ``routed``, ``disconnected``, or ``search_failed``.
-    ``path`` is None unless a legal polyline was found. ``disconnected`` is a
-    mathematical miss (the legal region does not connect the ends). 
-    ``search_failed`` means the capped search did not finish the corridor.
+    ``path`` is None unless a legal polyline was found. ``disconnected`` means
+    the endpoints were proven to lie in different components of the free space.
+    ``search_failed`` means the search did not find a corridor and that split
+    was not proven.
     """
 
     __slots__ = ("status", "path", "detail")
@@ -155,6 +167,205 @@ def _blocked(grid, a, b) -> bool:
     return bool(grid.hits(float(a[0]), float(a[1]), float(b[0]), float(b[1])))
 
 
+def _obstacle_segments(grid):
+    """Deposited wall segments. Both test grids and ``_PrintedEdgeGrid`` store ``edges``."""
+    raw = getattr(grid, "edges", None) if grid is not None else None
+    if not raw:
+        return []
+    segments = []
+    for edge in raw:
+        if edge is None or len(edge) < 4:
+            continue
+        x0, y0, x1, y1 = float(edge[0]), float(edge[1]), float(edge[2]), float(edge[3])
+        if math.hypot(x1 - x0, y1 - y0) <= 1e-9:
+            continue
+        segments.append((x0, y0, x1, y1))
+    return segments
+
+
+def _orient(ax, ay, bx, by, cx, cy) -> float:
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+
+
+def _segments_cross(ax, ay, bx, by, cx, cy, dx, dy) -> bool:
+    o1 = _orient(ax, ay, bx, by, cx, cy)
+    o2 = _orient(ax, ay, bx, by, dx, dy)
+    o3 = _orient(cx, cy, dx, dy, ax, ay)
+    o4 = _orient(cx, cy, dx, dy, bx, by)
+    eps = 1e-9
+    if abs(o1) <= eps or abs(o2) <= eps or abs(o3) <= eps or abs(o4) <= eps:
+        return False
+    return o1 * o2 < 0.0 and o3 * o4 < 0.0
+
+
+def _point_seg_dist(px, py, ax, ay, bx, by) -> float:
+    dx, dy = bx - ax, by - ay
+    len2 = dx * dx + dy * dy
+    if len2 <= 1e-18:
+        return math.hypot(px - ax, py - ay)
+    scale = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / len2))
+    return math.hypot(px - (ax + scale * dx), py - (ay + scale * dy))
+
+
+def _seg_seg_dist(ax, ay, bx, by, cx, cy, dx, dy) -> float:
+    if _segments_cross(ax, ay, bx, by, cx, cy, dx, dy):
+        return 0.0
+    return min(
+        _point_seg_dist(ax, ay, cx, cy, dx, dy),
+        _point_seg_dist(bx, by, cx, cy, dx, dy),
+        _point_seg_dist(cx, cy, ax, ay, bx, by),
+        _point_seg_dist(dx, dy, ax, ay, bx, by),
+    )
+
+
+class _ObstacleIndex:
+    """Nearby deposited segments, for the clearance test around wall tips."""
+
+    def __init__(self, segments, cell=4.0):
+        self.segments = segments
+        self.cell = float(cell)
+        self.cells = {}
+        for index, (x0, y0, x1, y1) in enumerate(segments):
+            for key in self._keys(x0, y0, x1, y1, 0):
+                self.cells.setdefault(key, []).append(index)
+
+    def _bucket(self, x, y):
+        return int(math.floor(x / self.cell)), int(math.floor(y / self.cell))
+
+    def _keys(self, x0, y0, x1, y1, pad):
+        c0x, c0y = self._bucket(x0, y0)
+        c1x, c1y = self._bucket(x1, y1)
+        keys = []
+        for ix in range(min(c0x, c1x) - pad, max(c0x, c1x) + 1 + pad):
+            for iy in range(min(c0y, c1y) - pad, max(c0y, c1y) + 1 + pad):
+                keys.append((ix, iy))
+        return keys
+
+    def too_close(self, ax, ay, bx, by, clearance: float) -> bool:
+        if not self.segments or clearance <= 0.0:
+            return False
+        limit = clearance - 1e-4
+        pad = int(math.ceil(clearance / self.cell)) + 1
+        seen = set()
+        for key in self._keys(ax, ay, bx, by, pad):
+            for index in self.cells.get(key, ()):
+                if index in seen:
+                    continue
+                seen.add(index)
+                if _seg_seg_dist(ax, ay, bx, by, *self.segments[index]) < limit:
+                    return True
+        return False
+
+
+def _tip_samples(segments, poly, y_floor: float, clearance: float, budget: int):
+    """Vertices on the free semicircle past each wall tip.
+
+    The radius is a little past ``clearance`` so the chord between neighbouring
+    samples stays at least ``clearance`` off the bead. Points outside the
+    layer, below the floor, or inside another bead's clearance are dropped.
+    """
+    if not segments or budget <= 0 or poly is None or poly.is_empty:
+        return [], False
+    half = math.pi / 8.0
+    # Neighbour chords sag inside the sample circle. The extra radius keeps
+    # that sag at or outside the nozzle clearance.
+    radius = (clearance / math.cos(half)) + 0.05
+    inner = poly.buffer(-1e-4)
+    if inner.is_empty:
+        return [], False
+    index = _ObstacleIndex(segments)
+    samples = []
+    seen = set()
+    angles = (-math.pi / 2.0, -math.pi / 4.0, 0.0, math.pi / 4.0, math.pi / 2.0)
+    # A collinear joint is not a place the path can turn. Free tips and corners are.
+    outwards = {}
+    ends = []
+    for x0, y0, x1, y1 in segments:
+        dx, dy = x1 - x0, y1 - y0
+        length = math.hypot(dx, dy)
+        ux, uy = dx / length, dy / length
+        for tip, ox, oy in (((x1, y1), ux, uy), ((x0, y0), -ux, -uy)):
+            key = (round(tip[0], 4), round(tip[1], 4))
+            outwards.setdefault(key, []).append((ox, oy))
+            ends.append((tip, ox, oy, key))
+    for tip, ox, oy, key in ends:
+        dirs = outwards[key]
+        if len(dirs) == 2:
+            dot = dirs[0][0] * dirs[1][0] + dirs[0][1] * dirs[1][1]
+            if dot < -0.985:
+                continue
+        elif len(dirs) > 2:
+            continue
+        for ang in angles:
+            cosine, sine = math.cos(ang), math.sin(ang)
+            vx = ox * cosine - oy * sine
+            vy = oy * cosine + ox * sine
+            sx = tip[0] + radius * vx
+            sy = tip[1] + radius * vy
+            sample_key = (round(sx, 4), round(sy, 4))
+            if sample_key in seen or sy < y_floor - 1e-9:
+                continue
+            if not inner.covers(Point(sx, sy)):
+                continue
+            if index.too_close(sx, sy, sx, sy, clearance):
+                continue
+            seen.add(sample_key)
+            samples.append((sx, sy))
+    if len(samples) <= budget:
+        return samples, False
+    step = int(math.ceil(len(samples) / float(budget)))
+    return list(samples[::step])[:budget], True
+
+
+def _own_exact(parts, point):
+    """Component index when ``point`` belongs to exactly one part."""
+    pt = Point(float(point[0]), float(point[1]))
+    found = []
+    for index, poly in enumerate(parts):
+        dist = float(pt.distance(poly))
+        if dist <= 5e-4:
+            found.append((dist, index))
+    if not found:
+        return None
+    found.sort()
+    if len(found) > 1 and found[1][0] <= found[0][0] + 1e-9:
+        return None
+    return found[0][1]
+
+
+def _walls_separate(poly, grid, start, end, cache) -> bool:
+    """True only when deposited walls provably put the ends in different components.
+
+    A hairline buffer seals corners where segments already meet. It does not
+    close a gap the nozzle can still pass. An ambiguous point is not a proof.
+    """
+    segments = _obstacle_segments(grid)
+    if not segments:
+        return False
+    key = ("walls", id(poly), id(grid))
+    parts = cache.get(key) if cache is not None else None
+    if parts is None:
+        cuts = []
+        for x0, y0, x1, y1 in segments:
+            piece = LineString([(x0, y0), (x1, y1)]).intersection(poly)
+            if piece.is_empty or float(getattr(piece, "length", 0.0) or 0.0) <= 1e-9:
+                continue
+            cuts.append(piece.buffer(_WALL_SPLIT_MM, cap_style=1, join_style=1))
+        if not cuts:
+            parts = [poly]
+        else:
+            remain = poly.difference(unary_union(cuts))
+            parts = _polygons(remain) or [poly]
+        if cache is not None:
+            cache[key] = parts
+            _trim_cache(cache)
+    if len(parts) <= 1:
+        return False
+    home = _own_exact(parts, start)
+    dest = _own_exact(parts, end)
+    return home is not None and dest is not None and home != dest
+
+
 def _covered_mask(cover, starts, ends):
     count = len(starts)
     if count == 0:
@@ -211,6 +422,22 @@ def _build_graph(poly: Polygon, grid, y_floor: float, max_nodes: int):
             indices.append(index)
         if len(indices) >= 2:
             groups.append((indices, closed))
+    if len(nodes) < 2 and not _obstacle_segments(grid):
+        return None if not approximate else ("empty", True)
+    segments = _obstacle_segments(grid)
+    obstacles = _ObstacleIndex(segments) if segments else None
+    room = max(0, max_nodes - len(nodes))
+    samples, thinned = _tip_samples(segments, simplified, y_floor, _OBSTACLE_CLEAR_MM, room)
+    approximate = approximate or thinned
+    obstacle_ids = []
+    for pt in samples:
+        key = (round(pt[0], 4), round(pt[1], 4))
+        index = seen.get(key)
+        if index is None:
+            index = len(nodes)
+            nodes.append((float(pt[0]), float(pt[1])))
+            seen[key] = index
+        obstacle_ids.append(index)
     if len(nodes) < 2:
         return None if not approximate else ("empty", True)
     pairs = []
@@ -225,7 +452,8 @@ def _build_graph(poly: Polygon, grid, y_floor: float, max_nodes: int):
         pair_seen.add(key)
         pairs.append(key)
 
-    if len(nodes) <= _FULL_PAIRS and not approximate:
+    full = len(nodes) <= _FULL_PAIRS and not approximate
+    if full:
         for left in range(len(nodes)):
             for right in range(left + 1, len(nodes)):
                 pairs.append((left, right))
@@ -240,6 +468,10 @@ def _build_graph(poly: Polygon, grid, y_floor: float, max_nodes: int):
                     if nxt >= count and not closed:
                         break
                     add_pair(left, indices[nxt % count])
+        # Ring windows never see a wall tip. Link each kept tip to the graph.
+        for oid in obstacle_ids:
+            for other in range(len(nodes)):
+                add_pair(oid, other)
     cover = simplified.buffer(_TIGHT_MM)
     starts = np.array([nodes[i] for i, _j in pairs], dtype=np.float64) if pairs else np.zeros((0, 2))
     ends = np.array([nodes[j] for _i, j in pairs], dtype=np.float64) if pairs else np.zeros((0, 2))
@@ -250,6 +482,10 @@ def _build_graph(poly: Polygon, grid, y_floor: float, max_nodes: int):
             continue
         if _blocked(grid, nodes[left], nodes[right]):
             continue
+        if obstacles is not None and obstacles.too_close(
+            nodes[left][0], nodes[left][1], nodes[right][0], nodes[right][1], _OBSTACLE_CLEAR_MM
+        ):
+            continue
         neighbors[left].append(right)
         neighbors[right].append(left)
     for bucket in neighbors:
@@ -257,10 +493,12 @@ def _build_graph(poly: Polygon, grid, y_floor: float, max_nodes: int):
     return ("graph", approximate, nodes, neighbors)
 
 
-def _segment_ok(a, b, tight, rim, grid, y_floor: float, allow_stub: bool) -> bool:
+def _segment_ok(a, b, tight, rim, grid, y_floor: float, allow_stub: bool, obstacles=None, clearance: float = 0.0) -> bool:
     if a[1] < y_floor - 1e-9 or b[1] < y_floor - 1e-9:
         return False
     if _blocked(grid, a, b):
+        return False
+    if obstacles is not None and clearance > 0.0 and obstacles.too_close(a[0], a[1], b[0], b[1], clearance):
         return False
     line = LineString([a, b])
     if line.length <= 1e-9:
@@ -333,16 +571,43 @@ def _astar(coords, neighbors, start: int, goal: int):
     return None
 
 
-def _shortcut(path, tight, grid, y_floor: float):
-    """Drop vertices whose removal stays inside the legal region."""
+def _same_point(a, b) -> bool:
+    return math.hypot(a[0] - b[0], a[1] - b[1]) <= 1e-6
+
+
+def _shortcut(path, tight, grid, y_floor: float, obstacles=None, clearance: float = 0.0):
+    """Drop vertices whose removal stays inside the legal region.
+
+    Segments that leave the real start or end skip the tip clearance. The
+    nozzle is often already on a bead. Every other chord keeps that clearance
+    so a shortcut cannot cut back through a wall tip.
+    """
     if len(path) < 3:
         return path
+    origin, goal = path[0], path[-1]
+
+    def ok(left, right) -> bool:
+        use_clearance = not (
+            _same_point(left, origin) or _same_point(right, origin) or _same_point(left, goal) or _same_point(right, goal)
+        )
+        return _segment_ok(
+            left,
+            right,
+            tight,
+            None,
+            grid,
+            y_floor,
+            False,
+            obstacles if use_clearance else None,
+            clearance if use_clearance else 0.0,
+        )
+
     kept = [path[0]]
     index = 0
     last = len(path) - 1
     while index < last:
         nxt = last
-        while nxt > index + 1 and not _segment_ok(path[index], path[nxt], tight, None, grid, y_floor, False):
+        while nxt > index + 1 and not ok(path[index], path[nxt]):
             nxt -= 1
         kept.append(path[nxt])
         index = nxt
@@ -359,20 +624,36 @@ def _dedupe(path):
     return out
 
 
-def _path_legal(path, tight, grid, y_floor: float) -> bool:
+def _path_legal(path, tight, grid, y_floor: float, obstacles=None, clearance: float = 0.0) -> bool:
     """Every segment lies in the original polygon, not the simplified one."""
     if not path or len(path) < 2:
         return False
     for point in path:
         if point[1] < y_floor - 1e-9:
             return False
+    origin, goal = path[0], path[-1]
     for left, right in zip(path, path[1:]):
-        if not _segment_ok(left, right, tight, None, grid, y_floor, False):
+        # The nozzle may start or finish on a bead. Clearance applies once
+        # the chord is between generated vertices.
+        use_clearance = not (
+            _same_point(left, origin) or _same_point(right, origin) or _same_point(left, goal) or _same_point(right, goal)
+        )
+        if not _segment_ok(
+            left,
+            right,
+            tight,
+            None,
+            grid,
+            y_floor,
+            False,
+            obstacles if use_clearance else None,
+            clearance if use_clearance else 0.0,
+        ):
             return False
     return True
 
 
-def _finish(path, start, end, tight, grid, y_floor: float):
+def _finish(path, start, end, tight, grid, y_floor: float, obstacles=None, clearance: float = 0.0):
     if not path or len(path) < 2:
         return None
     base = _dedupe(path)
@@ -381,7 +662,7 @@ def _finish(path, start, end, tight, grid, y_floor: float):
     base = _dedupe(base)
     if len(base) < 2:
         return None
-    short = _dedupe(_shortcut(list(base), tight, grid, y_floor))
+    short = _dedupe(_shortcut(list(base), tight, grid, y_floor, obstacles, clearance))
     if short:
         short[0] = base[0]
         short[-1] = base[-1]
@@ -389,9 +670,9 @@ def _finish(path, start, end, tight, grid, y_floor: float):
     # A shortcut that leaves the real outline is dropped. The unsimplified
     # path is kept when it still lies in that outline. A simplified edge that
     # cuts a notch does not become a travel.
-    if _path_legal(short, tight, grid, y_floor):
+    if _path_legal(short, tight, grid, y_floor, obstacles, clearance):
         return short
-    if _path_legal(base, tight, grid, y_floor):
+    if _path_legal(base, tight, grid, y_floor, obstacles, clearance):
         return base
     return None
 
@@ -456,7 +737,9 @@ def _search_inset(poly, start, end, grid, y_floor: float, depth: float, max_node
     path = _astar(coords, neighbors, sid, eid)
     if not path:
         return None, approximate
-    done = _finish(path, start, end, tight, grid, y_floor)
+    segments = _obstacle_segments(grid)
+    obstacles = _ObstacleIndex(segments) if segments else None
+    done = _finish(path, start, end, tight, grid, y_floor, obstacles, _OBSTACLE_CLEAR_MM if obstacles is not None else 0.0)
     return done, approximate
 
 
@@ -492,18 +775,13 @@ def route_legal_interior(start, end, zone, grid=None, *, y_floor: float = 0.0, m
         return RouteResult("direct", [start, end], "straight chord is inside the legal region")
     if max_nodes <= 0:
         return RouteResult("search_failed", detail="vertex budget exhausted before the search")
-    saw_exact = False
-    saw_approx = False
     for depth in (_INSET_MM, 0.0):
-        path, approximate = _search_inset(poly, start, end, grid, y_floor, depth, max_nodes, cache)
+        path, _approximate = _search_inset(poly, start, end, grid, y_floor, depth, max_nodes, cache)
         if path and len(path) >= 2:
             return RouteResult("routed", path, "interior visibility path")
-        if approximate:
-            saw_approx = True
-        elif depth == 0.0:
-            saw_exact = True
-    if saw_exact:
-        return RouteResult("disconnected", detail="no wall-free corridor inside this component")
-    if saw_approx:
-        return RouteResult("search_failed", detail="capped search did not find the corridor")
-    return RouteResult("disconnected", detail="no wall-free corridor inside this component")
+    # A miss on the visibility graph is not a proof. Polygon components were
+    # already checked. Deposited walls separate the ends only when the free
+    # space itself does.
+    if _walls_separate(poly, grid, start, end, cache):
+        return RouteResult("disconnected", detail="deposited walls separate the endpoints")
+    return RouteResult("search_failed", detail="visibility search did not prove a corridor")

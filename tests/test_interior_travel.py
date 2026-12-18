@@ -9,7 +9,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "experiments" / "native_slicer_handoff" / "engine"))
 
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
 from interior_travel import route_legal_interior
@@ -45,6 +45,45 @@ def _proper_cross(ax, ay, bx, by, cx, cy, dx, dy) -> bool:
 
 def _box(x0, y0, x1, y1) -> Polygon:
     return Polygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+
+
+def _segment_wall_distance(ax, ay, bx, by, walls) -> float:
+    best = float("inf")
+    abx, aby = bx - ax, by - ay
+    for ex0, ey0, ex1, ey1 in walls:
+        # Same predicate the router uses: a proper crossing is distance 0.
+        o1 = (bx - ax) * (ey0 - ay) - (by - ay) * (ex0 - ax)
+        o2 = (bx - ax) * (ey1 - ay) - (by - ay) * (ex1 - ax)
+        o3 = (ex1 - ex0) * (ay - ey0) - (ey1 - ey0) * (ax - ex0)
+        o4 = (ex1 - ex0) * (by - ey0) - (ey1 - ey0) * (bx - ex0)
+        eps = 1e-9
+        if abs(o1) > eps and abs(o2) > eps and abs(o3) > eps and abs(o4) > eps and o1 * o2 < 0.0 and o3 * o4 < 0.0:
+            return 0.0
+        for px, py in ((ax, ay), (bx, by)):
+            dx, dy = ex1 - ex0, ey1 - ey0
+            len2 = dx * dx + dy * dy
+            if len2 <= 1e-18:
+                best = min(best, ((px - ex0) ** 2 + (py - ey0) ** 2) ** 0.5)
+                continue
+            scale = max(0.0, min(1.0, ((px - ex0) * dx + (py - ey0) * dy) / len2))
+            best = min(best, ((px - (ex0 + scale * dx)) ** 2 + (py - (ey0 + scale * dy)) ** 2) ** 0.5)
+        for px, py in ((ex0, ey0), (ex1, ey1)):
+            len2 = abx * abx + aby * aby
+            if len2 <= 1e-18:
+                best = min(best, ((px - ax) ** 2 + (py - ay) ** 2) ** 0.5)
+                continue
+            scale = max(0.0, min(1.0, ((px - ax) * abx + (py - ay) * aby) / len2))
+            best = min(best, ((px - (ax + scale * abx)) ** 2 + (py - (ay + scale * aby)) ** 2) ** 0.5)
+    return best
+
+
+def _assert_wall_free(test, path, zone, grid):
+    test.assertGreaterEqual(len(path), 2)
+    line = LineString(path)
+    test.assertLess(line.difference(zone).length, 1e-6)
+    test.assertGreaterEqual(min(point[1] for point in path), -1e-9)
+    for left, right in zip(path, path[1:]):
+        test.assertFalse(grid.hits(left[0], left[1], right[0], right[1]))
 
 
 class LegalInteriorTests(unittest.TestCase):
@@ -146,6 +185,98 @@ class LegalInteriorTests(unittest.TestCase):
             route_legal_interior((5, 15), (35, 15), zone, cache=cache)
         elapsed = time.perf_counter() - started
         self.assertLess(elapsed, 2.0)
+
+
+class DepositedObstacleTests(unittest.TestCase):
+    """Wall segments inside one polygon. A miss here is not a disconnected island."""
+
+    def test_baffle_inside_a_walled_box_is_routed(self):
+        zone = box(0, 0, 40, 20)
+        walls = [
+            (20, 1, 20, 15),
+            (1, 1, 39, 1),
+            (1, 19, 39, 19),
+            (1, 1, 1, 19),
+            (39, 1, 39, 19),
+        ]
+        grid = _Walls(walls)
+        result = route_legal_interior((5, 10), (35, 10), zone, grid)
+        # Known valid route with at least 2 mm clearance.
+        valid_path = [(5, 10), (18, 17), (22, 17), (35, 10)]
+        self.assertGreaterEqual(min(_segment_wall_distance(*left, *right, walls) for left, right in zip(valid_path, valid_path[1:])), 2.0 - 1e-6)
+        _assert_wall_free(self, valid_path, zone, grid)
+        self.assertEqual(result.status, "routed")
+        _assert_wall_free(self, result.path, zone, grid)
+
+    def test_multiple_obstacles_are_threaded(self):
+        zone = box(0, 0, 50, 20)
+        walls = [
+            (12, 1, 12, 14),
+            (26, 6, 26, 19),
+            (38, 1, 38, 14),
+            (1, 1, 49, 1),
+            (1, 19, 49, 19),
+            (1, 1, 1, 19),
+            (49, 1, 49, 19),
+        ]
+        grid = _Walls(walls)
+        result = route_legal_interior((6, 10), (44, 10), zone, grid)
+        self.assertEqual(result.status, "routed")
+        _assert_wall_free(self, result.path, zone, grid)
+        self.assertGreater(max(point[1] for point in result.path), 14.0)
+        self.assertLess(min(point[1] for point in result.path), 6.0)
+
+    def test_staggered_walls_follow_the_s_curve(self):
+        zone = box(0, 0, 50, 20)
+        walls = [
+            (12, 0, 12, 15),
+            (25, 5, 25, 20),
+            (38, 0, 38, 15),
+            (1, 1, 49, 1),
+            (1, 19, 49, 19),
+            (1, 1, 1, 19),
+            (49, 1, 49, 19),
+        ]
+        grid = _Walls(walls)
+        result = route_legal_interior((5, 10), (45, 10), zone, grid)
+        self.assertEqual(result.status, "routed")
+        _assert_wall_free(self, result.path, zone, grid)
+        high = [point for point in result.path if 10.0 <= point[0] <= 16.0]
+        low = [point for point in result.path if 22.0 <= point[0] <= 28.0]
+        self.assertTrue(high and max(point[1] for point in high) > 15.0)
+        self.assertTrue(low and min(point[1] for point in low) < 5.0)
+
+    def test_narrow_corridor_is_used(self):
+        zone = box(0, 0, 40, 20)
+        # A 2 mm door. Every other vertical line is a wall down to the boundary.
+        walls = [
+            (20, 0, 20, 9),
+            (20, 11, 20, 20),
+        ]
+        grid = _Walls(walls)
+        # The straight chord sits on the upper wall. The 2 mm door is the corridor.
+        result = route_legal_interior((5, 16), (35, 16), zone, grid)
+        self.assertEqual(result.status, "routed")
+        _assert_wall_free(self, result.path, zone, grid)
+        door = LineString(result.path).intersection(_box(19.0, 9.0, 21.0, 11.0))
+        self.assertGreater(door.length, 1.0)
+
+    def test_enclosed_perimeter_is_not_crossed(self):
+        zone = box(0, 0, 40, 20)
+        walls = [
+            (14, 6, 26, 6),
+            (26, 6, 26, 14),
+            (26, 14, 14, 14),
+            (14, 14, 14, 6),
+        ]
+        grid = _Walls(walls)
+        blocked = route_legal_interior((5, 10), (20, 10), zone, grid)
+        self.assertEqual(blocked.status, "disconnected")
+        self.assertIsNone(blocked.path)
+        around = route_legal_interior((5, 10), (35, 10), zone, grid)
+        self.assertEqual(around.status, "routed")
+        _assert_wall_free(self, around.path, zone, grid)
+        self.assertTrue(LineString(around.path).intersection(_box(14.2, 6.2, 25.8, 13.8)).is_empty)
 
 
 class IslandHopAuditTests(unittest.TestCase):
