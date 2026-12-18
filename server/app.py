@@ -177,6 +177,9 @@ async def _validated_slice(
     try:
         printer_id = resolve_printer(printer)
     except UnknownPrinter as exc:
+        from server.failure_capture import capture_failure
+
+        capture_failure(exc, status=422)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         material_spec = resolve_material(material)
