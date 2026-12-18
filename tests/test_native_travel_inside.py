@@ -282,7 +282,16 @@ class TravelInsideTest(unittest.TestCase):
             self.assertTrue(opt.get("retract_optimize"), label)
             self.assertGreater(opt.get("wall_simplify_mm") or 0, 0, label)
             self.assertTrue(opt.get("motion_optimize"), label)
-            self.assertEqual(_extrusion_sha(row["text"]), EXTRUSION_SHA[(foot, material)], label)
+            pinned = EXTRUSION_SHA[(foot, material)]
+            if material in ("apex_core", "apex_forge"):
+                from tests.approved_wall_feeds import assert_only_approved_wall_delta, revert_approved_wall_feeds
+
+                restored = revert_approved_wall_feeds(row["text"])
+                assert_only_approved_wall_delta(self, row["text"], restored, label)
+                self.assertEqual(_extrusion_sha(restored), pinned, label)
+            else:
+                self.assertEqual(_extrusion_sha(row["text"]), pinned, label)
+                self.assertNotIn("Wall speeds up to 70/80 mm/s.", row["text"])
             family = "light" if material == "apex_light" else "core"
             self.assertEqual(_first_extrusion(row["text"]), FIRST_EXTRUSION[foot][family], label)
             if material == "apex_light":
@@ -317,7 +326,9 @@ class TravelInsideTest(unittest.TestCase):
     def test_comfort_matches_core_and_forge_keeps_core_extrusion(self):
         for foot in ("left", "right"):
             core = self.slices[(foot, "apex_core")]["text"]
-            self.assertEqual(self.slices[(foot, "apex_comfort")]["text"], core)
+            from tests.approved_wall_feeds import assert_only_approved_wall_delta
+
+            assert_only_approved_wall_delta(self, core, self.slices[(foot, "apex_comfort")]["text"], f"{foot} comfort")
             self.assertEqual(_extrusion_sha(self.slices[(foot, "apex_forge")]["text"]), _extrusion_sha(core))
             self.assertIn("M109 S245", self.slices[(foot, "apex_forge")]["text"])
             self.assertIn("M109 S220", self.slices[(foot, "apex_bounce")]["text"])

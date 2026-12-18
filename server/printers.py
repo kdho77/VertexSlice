@@ -2,12 +2,11 @@
 
 Both printers share the existing slicing profiles, material profiles, and
 one Y rule. A non-extruding move below Y 0 is clamped to 0.090. An
-extruding move below Y 0 is rejected. Apex V2 keeps the slicer's text
-apart from that clamp. Apex V1 also replaces the machine bookends, the
+extruding move below Y 0 is rejected. Native ApexCore and ApexForge share faster
+wall feeds on both printers. Apex V1 also replaces the machine bookends, the
 firmware commands, and the build-volume check, applies a constant X
 shift onto the 270 mm belt, and adds a forward belt index at the end of
-the job. Geometry, E values, speeds, and extruding coordinates are not
-recomputed.
+the job. Geometry and E values are preserved.
 
 No iFactory / RepRapFirmware config and no Apex V1 sample G-code were found
 in this repo. ``M140`` / ``M190`` are emitted as specified. On a physical
@@ -17,6 +16,7 @@ the belt stays cold, check the firmware heater index (``M140 H0`` versus
 """
 from __future__ import annotations
 
+import math
 import re
 import sys
 from dataclasses import dataclass
@@ -264,15 +264,18 @@ def export_gcode(
     *,
     nozzle_c: int,
     material_bed_c: int = 0,
+    native_material: str | None = None,
 ) -> str:
     """Return export text for ``printer``.
 
-    Every printer clamps non-extruding Y below 0. A file that already
-    satisfies the floor is returned as the same string. Apex V1 also
+    Native Core and Forge use the same wall speeds on both printers.
+    Every printer clamps non-extruding Y below 0. Apex V1 also
     rewrites bookends and X before that clamp runs on the whole file,
     including start, end, leaders, and belt-index moves.
     """
     printer_id = resolve_printer(printer)
+    if native_material in ("apex_core", "apex_forge"):
+        gcode = _apply_wall_speeds(gcode)
     if printer_id == DEFAULT_PRINTER_ID:
         text = gcode
     else:
@@ -682,6 +685,86 @@ def _shift_model_line(line: str, x: float | None, y: float | None) -> tuple[str 
                 f"(X [{APEX_V1_X_MIN_MM:.0f}, {APEX_V1_X_MAX_MM:.0f}], Y >= 0)"
             )
     return clamped, x, y
+
+
+# Native ApexCore and ApexForge use absolute XY, relative E and explicit feeds in mm/min.
+# Preserve the tested 50/60 fallback on layers too short for 70/80.
+_FILAMENT_AREA_MM2 = math.pi * (1.75 / 2) ** 2
+_MAX_FLOW_MM3_S = 35.0
+_WALL_FEEDS = {
+    ("Outer wall", 2100): (3000, 4200),
+    ("Inner wall", 2520): (3600, 4800),
+}
+
+
+_WALL_SPEED_NOTE = "Wall speeds up to 70/80 mm/s."
+
+
+def _apply_wall_speeds(gcode: str) -> str:
+    # Native slice_stl exports before the server applies the requested printer.
+    # Avoid a second scan and never promote a layer twice.
+    if _WALL_SPEED_NOTE in gcode[:512]:
+        return gcode
+    newline = "\r\n" if "\r\n" in gcode else "\n"
+    lines = gcode.splitlines()
+    if not _speed_up_walls(lines):
+        return gcode
+    text = newline.join(lines).replace("No post-slice rewrite.", _WALL_SPEED_NOTE, 1)
+    return text + newline if gcode.endswith("\n") else text
+
+
+def _speed_up_walls(model: list[str]) -> bool:
+    """Edit only stock positive wall feeds. Keep the four-second cooling floor."""
+    feature = ""
+    layer = 0
+    position = None
+    edits = []
+    changed = False
+    medium_s = fast_s = 0.0
+
+    def finish_layer() -> None:
+        nonlocal changed
+        if not edits or medium_s < 4.0:
+            return
+        changed = True
+        level = 1 if fast_s >= 4.0 else 0
+        for index, feeds in edits:
+            model[index] = model[index].rsplit(" F", 1)[0] + f" F{feeds[level]}"
+
+    for index, line in enumerate(model):
+        if line.startswith("; filament end gcode") or line == "PRINT_END":
+            break
+        if line == ";LAYER_CHANGE":
+            finish_layer()
+            layer += 1
+            edits.clear()
+            medium_s = fast_s = 0.0
+        elif line.startswith(";TYPE:"):
+            feature = line[6:].strip()
+        elif line.startswith("G1 X"):
+            words = _words(line)
+            previous = position
+            position = (words["X"], words["Y"]) if "Y" in words else None
+            e = words.get("E", 0.0)
+            feed = words.get("F", 0.0)
+            if layer <= 5 or previous is None or position is None or e <= 0 or feed <= 0:
+                continue
+            distance = math.dist(previous, position)
+            feeds = _WALL_FEEDS.get((feature, feed))
+            # Stay below 35 mm³/s even when wall simplification concentrates E.
+            if (
+                feeds
+                and line.endswith(f" F{int(feed)}")
+                and e * _FILAMENT_AREA_MM2 * (feeds[1] / 60) <= distance * _MAX_FLOW_MM3_S
+            ):
+                edits.append((index, feeds))
+                medium_s += distance * 60 / feeds[0]
+                fast_s += distance * 60 / feeds[1]
+            else:
+                medium_s += distance * 60 / feed
+                fast_s += distance * 60 / feed
+    finish_layer()
+    return changed
 
 
 def _adapt_apex_v1(gcode: str, *, nozzle_c: int, bed_c: int) -> str:
