@@ -553,6 +553,8 @@ class RuntimeFingerprintTests(unittest.TestCase):
         self.assertLess(live.index(chains[-1]), live.index("server/threemf_modifiers.py"))
         self.assertLess(live.index("server/threemf_modifiers.py"), live.index("server/jobs.py"))
         self.assertLess(live.index("server/jobs.py"), live.index(f"{engine}/phase_clock.py"))
+        self.assertLess(live.index(f"{engine}/phase_clock.py"), live.index("server/printers.py"))
+        self.assertLess(live.index("server/printers.py"), live.index("server/final_gcode.py"))
         profiles = [rel for rel in live if rel.startswith("resources/profiles/")]
         self.assertEqual(profiles, sorted(profiles))
         self.assertIn("resources/profiles/IdeaFormer/machine/Vertex Apex V2 1.0 nozzle.json", profiles)

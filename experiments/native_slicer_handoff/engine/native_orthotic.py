@@ -1173,6 +1173,25 @@ def _recovery_topology(material):
     return sorted(len(p.interiors) for p in parts)
 
 
+def _trace_recovery(kept: bool) -> None:
+    """Append one line when ``VS_RECOVERY_TRACE`` is set.
+
+    Unset, a missed plane follows the same recovery as before and writes
+    nothing. ``kept`` is the existing ``_recover_interior_plane`` result:
+    stitch tolerances, then both neighbouring cuts, and only when those
+    cuts agree. A miss stays omitted.
+    """
+    path = os.environ.get("VS_RECOVERY_TRACE", "").strip()
+    if not path:
+        return
+    line = f"{os.getpid()} {'kept' if kept else 'miss'}\n".encode()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+    try:
+        os.write(fd, line)
+    finally:
+        os.close(fd)
+
+
 def _recover_interior_plane(reconstruct, c):
     """Retry an empty physical section; never synthesize a neighboring layer."""
     for tol in (1e-4, 1e-3):
@@ -1242,6 +1261,7 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
                     physical_endpoint, stitch_tol=stitch_tol
                 )
             recovered = _recover_interior_plane(reconstruct, c)
+            _trace_recovery(recovered is not None)
             if recovered is not None:
                 shapes, opens, loop_count, part_z, dropped_area = recovered
         if not shapes:

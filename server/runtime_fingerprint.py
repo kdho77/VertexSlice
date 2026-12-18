@@ -38,6 +38,8 @@ _AFTER_CHAINS = (
     "server/threemf_modifiers.py",
     "server/jobs.py",
     f"{_ENGINE}/phase_clock.py",
+    "server/printers.py",
+    "server/final_gcode.py",
 )
 
 _SHORT = 16
