@@ -37,7 +37,8 @@ class ProductionWallCrossings(unittest.TestCase):
         self.assertTrue(STL.is_file(), f"missing {STL}")
         materials = [row["id"] for row in list_materials()]
         self.assertEqual(
-            materials, ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"]
+            materials,
+            ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon"],
         )
         for material in materials:
             profile = get_profile(PROFILE, material=material)

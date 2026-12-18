@@ -130,6 +130,7 @@ Profile ids: `GET /v1/profiles` (with API key when configured).
 | `apex_forge` | ApexForge | 245 °C (first layer too) | 0 (off) | native ApexCore toolpath; nozzle 245 °C |
 | `apex_bounce` | ApexBounce | 220 °C | 70 °C (first layer too) | native ApexCore toolpath; feeds 0.8× except first-layer F600 |
 | `apex_light` | ApexLight | 260 °C | 0 (off) | foaming TPU (Cura `VERTEX_APEX_LITE_90A`): flow 72%, belt step 0.65 / layer 0.46, 2 walls, no retraction, fan 0→35% |
+| `apex_vylon` | ApexVylon | 255 °C (first layer too) | 0 (off) | 75D TPU structural shell for AFO and insole shells. Native solid-first toolpath: 1.20 mm perimeter, 29 mm/s walls, 35 mm/s fill, no gyroid. Apex V1 bed falls back to 60 °C |
 
 Omitted / empty `material` → `apex_core` (existing callers unchanged). Any other value → **400**.
 

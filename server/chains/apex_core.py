@@ -48,9 +48,11 @@ def prepare_belt_stl(stl_path: Path) -> tuple[Path, dict]:
     return prepare_orthocad_insole_stl(Path(stl_path), x_center_mm=140, print_direction="toe_first")
 
 
-# These three always use the native ApexCore toolpath. ApexCore itself stays
-# behind VS_APEX_CORE_NATIVE, which is how the live image runs it.
-_NATIVE_CORE_MATERIALS = ("apex_comfort", "apex_forge", "apex_bounce")
+# Comfort, Forge, Bounce, and Vylon always use the native engine. ApexCore
+# itself stays behind VS_APEX_CORE_NATIVE, which is how the live image runs it.
+# Vylon is routed here so the server reaches the solid-first planner. It is
+# not an ApexCore gyroid variant.
+_NATIVE_CORE_MATERIALS = ("apex_comfort", "apex_forge", "apex_bounce", "apex_vylon")
 
 
 def _use_native_apex_core(material: str) -> bool:

@@ -3849,7 +3849,18 @@ def _emit_paths(section, plan, infill_mm_s: float | None = None, *, retract_opti
     speed = PROD_INFILL if infill_mm_s is None else float(infill_mm_s)
     for pts in plan["infill"]:
         if len(pts) >= 2 and width:
-            items.append((feature, pts, width, speed))
+            # ApexVylon gap fill carries its own width and speed. A plain list
+            # has neither attribute, so ApexCore's infill tuple is unchanged.
+            path_w = getattr(pts, "extrude_width", None)
+            path_s = getattr(pts, "extrude_speed", None)
+            items.append(
+                (
+                    feature,
+                    pts,
+                    width if path_w is None else path_w,
+                    speed if path_s is None else path_s,
+                )
+            )
     if not items:
         return []
     material = plan["material"]
@@ -5034,19 +5045,26 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
     bad_e = scan["bad_e"]
     add("e_sanity", bad_e == 0, f"bad_extrusions={bad_e}")
     gaps = []
-    for plan in plans:
-        gap = _bond_gap(plan)
-        if gap is None:
-            continue
-        wall_w = plan["wall_w"]
-        gyroid_w = plan["gyroid_w"] or wall_w
-        overlap = (wall_w + gyroid_w) / 2.0 - gap
-        gaps.append(overlap)
-    if gaps:
-        worst = min(gaps)
-        add("skin_bond", worst >= BOND_MIN_MM, f"min_overlap_mm={worst:.3f} n={len(gaps)}")
+    if plans and all(plan.get("vylon_solid") for plan in plans):
+        # Solid fill has no gyroid gap. The bond is the concentric overlap.
+        from vylon import vylon_bond_report
+
+        ok_bond, detail = vylon_bond_report(plans)
+        add("skin_bond", ok_bond, detail)
     else:
-        add("skin_bond", False, "no sparse layer produced an infill-to-wall gap")
+        for plan in plans:
+            gap = _bond_gap(plan)
+            if gap is None:
+                continue
+            wall_w = plan["wall_w"]
+            gyroid_w = plan["gyroid_w"] or wall_w
+            overlap = (wall_w + gyroid_w) / 2.0 - gap
+            gaps.append(overlap)
+        if gaps:
+            worst = min(gaps)
+            add("skin_bond", worst >= BOND_MIN_MM, f"min_overlap_mm={worst:.3f} n={len(gaps)}")
+        else:
+            add("skin_bond", False, "no sparse layer produced an infill-to-wall gap")
     # Handedness from the emitted toolpath, not the file name.
     # The points are the frozen classifier's extrusion list, read from the
     # same text in memory. classify_points is unchanged.
@@ -8846,7 +8864,9 @@ def _retract_summary(entries) -> dict:
 
 
 # ApexCore toolpath. Comfort matches it. Forge and Bounce only change emit settings.
-_CORE_TOOLPATH_MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce")
+# ApexVylon is listed so the native engine accepts it, and build_gcode branches
+# to the solid-first planner before this tuple's ApexCore path can run.
+_CORE_TOOLPATH_MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_vylon")
 
 
 def _settle_layer_entry(entry, plan, prev_moves, prev_plan, moves):
@@ -8954,8 +8974,15 @@ def build_gcode(
     _LOOP_POLY.clear()
     profile = None
     core_emit = None
+    vylon_cfg = None
     if material == "apex_light":
         profile = _LightProfile()
+    elif material == "apex_vylon":
+        # Solid-first planner. Not the ApexCore gyroid path, even though the
+        # material is listed with the native core family.
+        from vylon import ApexVylonConfig
+
+        vylon_cfg = ApexVylonConfig.from_emit(emit)
     elif material in _CORE_TOOLPATH_MATERIALS:
         # Same planner as ApexCore. emit is nozzle, bed, and feed scale only.
         core_emit = _normalize_core_emit(emit)
@@ -8986,17 +9013,22 @@ def build_gcode(
         bottom = ordinal < BOTTOM_SHELL_LAYERS
         top = TOP_SHELL_LAYERS > 0 and ordinal >= count - TOP_SHELL_LAYERS
         shells.append(bottom or top)
-        plans.append(
-            _plan_layer(
-                section,
-                bottom_shell=bottom or top,
-                density_percent=int(density_percent),
-                modifiers=modifiers[ordinal],
-                material_profile=profile,
-                phase_clock=clock,
-                wall_loops=wall_loops,
+        if vylon_cfg is not None:
+            from vylon import plan_vylon_layer
+
+            plans.append(plan_vylon_layer(section, vylon_cfg))
+        else:
+            plans.append(
+                _plan_layer(
+                    section,
+                    bottom_shell=bottom or top,
+                    density_percent=int(density_percent),
+                    modifiers=modifiers[ordinal],
+                    material_profile=profile,
+                    phase_clock=clock,
+                    wall_loops=wall_loops,
+                )
             )
-        )
     # ApexLight does not print a leading slice that never meets the belt.
     # The toe cap's first plane can be only the tip of the CAD leader, with
     # its lowest point well above Y 0.090. Emitting it, or drawing a bead
@@ -9090,6 +9122,13 @@ def build_gcode(
             for kind, pts, width, speed, tag in moves:
                 if kind == "travel":
                     capped.append((kind, pts, width, speed, tag))
+                elif vylon_cfg is not None:
+                    # First printed layer stays at the Vylon cap (10 mm/s unless
+                    # the profile says otherwise). A volumetric slowdown already
+                    # below that cap is left alone.
+                    capped.append(
+                        (kind, pts, width, min(float(speed), float(vylon_cfg.first_layer_mm_s)), tag)
+                    )
                 else:
                     capped.append((kind, pts, width, PROD_FIRST, tag))
             moves = capped
@@ -9163,7 +9202,13 @@ def build_gcode(
         out.retract_log = []
     region_percents = sorted({int(region["percent"]) for region in (regions or [])})
     minutes = _print_minutes(moves_by_layer, sections) if profile is not None else None
-    for line in _production_start(int(density_percent), region_percents, profile, minutes, core_emit):
+    if vylon_cfg is not None:
+        from vylon import vylon_start_lines
+
+        start_lines = vylon_start_lines(vylon_cfg)
+    else:
+        start_lines = _production_start(int(density_percent), region_percents, profile, minutes, core_emit)
+    for line in start_lines:
         out.add(line)
     printed_fan = 0
     for index, (section, plan, moves) in enumerate(zip(sections, plans, moves_by_layer)):
@@ -9284,6 +9329,8 @@ def build_gcode(
     report["density_percent"] = int(density_percent)
     report["wall_loops"] = int(wall_loops)
     report["material"] = material
+    if vylon_cfg is not None:
+        report["vylon"] = vylon_cfg.as_dict()
     report["regions"] = [
         {"percent": int(region["percent"]), "pattern": (region.get("pattern") or "gyroid")}
         for region in (regions or [])

@@ -108,6 +108,19 @@ _MATERIALS: dict[str, MaterialSpec] = {
         default_wall_loops=APEX_LIGHT_WALL_LOOPS,
         target_first_layer_y_mm=APEX_LIGHT_TARGET_FIRST_LAYER_Y_MM,
     ),
+    # 75D TPU structural shell. Bed 0 keeps the Apex V2 belt cold and lets
+    # Apex V1 fall back to its 60 C machine default. Speeds, overlap, and
+    # the volumetric cap live on ApexVylonConfig, not on this spec.
+    "apex_vylon": MaterialSpec(
+        material_id="apex_vylon",
+        display_name="ApexVylon",
+        filament=PROFILES / "filament" / "ApexVylon.json",
+        nozzle_c=255,
+        bed_c=0,
+        process_overrides=dict(APEX_CORE_PROCESS_OVERRIDES),
+        filament_overrides=dict(APEX_CORE_FILAMENT_OVERRIDES),
+        default_wall_loops=APEX_CORE_WALL_LOOPS,
+    ),
 }
 
 
