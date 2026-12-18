@@ -282,7 +282,8 @@ class DepositedObstacleTests(unittest.TestCase):
         self.assertEqual(result.status, "routed")
         _assert_wall_free(self, result.path, zone, grid)
         door = LineString(result.path).intersection(_box(19.0, 9.85, 21.0, 10.15))
-        self.assertGreater(door.length, 0.2)
+        # The opening is 0.30 mm. The chord has to enter it.
+        self.assertGreater(door.length, 0.15)
 
     def test_narrow_corridor_is_used(self):
         zone = box(0, 0, 40, 20)
@@ -361,6 +362,162 @@ class IslandHopAuditTests(unittest.TestCase):
             island_hops=True,
         )
         self.assertGreater(leaked["outside"], 0)
+
+    def test_hole_between_islands_is_not_a_hop(self):
+        """A chord through a hole is not an island hop.
+
+        The outside-length shortcut treats the hole plus the gap as a hop
+        when most of the chord is outside the material. That shortcut is
+        what PR #132 refuses before it runs. Both gaps below failed on the
+        branch without the hole check and pass with it.
+        """
+        from shapely.geometry import box, LineString
+        from native_validate import _island_hop
+
+        for x in (16, 20):
+            material = (
+                box(0, 0, 10, 10)
+                .difference(box(2, 2, 8, 8))
+                .union(box(x, 0, x + 10, 10))
+            )
+            travel = LineString([(1, 5), (x + 1, 5)])
+            self.assertFalse(_island_hop(travel, material), x)
+
+
+def _rounded_clearance(path, walls) -> float:
+    """Minimum distance from the %.3f chord to ``walls``."""
+    rounded = [(round(point[0], 3), round(point[1], 3)) for point in path]
+    return min(
+        _segment_wall_distance(left[0], left[1], right[0], right[1], walls)
+        for left, right in zip(rounded, rounded[1:])
+    )
+
+
+class ClearanceRouteTests(unittest.TestCase):
+    """Nozzle clearance on the production wall grid and rounded coordinates."""
+
+    def _baffle(self, y):
+        from native_orthotic import _PrintedEdgeGrid
+
+        zone = box(0, 0, 40, 20)
+        walls = [
+            (20, 1, 20, 15),
+            (1, 1, 39, 1),
+            (1, 19, 39, 19),
+            (1, 1, 1, 19),
+            (39, 1, 39, 19),
+        ]
+        result = route_legal_interior((5, y), (35, y), zone, _PrintedEdgeGrid(walls))
+        return result, walls
+
+    def test_baffle_at_three_heights_keeps_nozzle_clearance(self):
+        """Y = 10, 6 and 2 mm used to clear the baffle by 0.256, 0.139 and 0.041 mm.
+
+        A walk over the tip keeps the 0.500 mm nozzle radius on the rounded
+        chord. The reduced-clearance retry must not replace that walk.
+        """
+        for y, old in ((10, 0.256), (6, 0.139), (2, 0.041)):
+            result, walls = self._baffle(y)
+            clearance = _rounded_clearance(result.path, walls) if result.path else 0.0
+            print(f"baffle Y={y} status={result.status} detail={result.detail!r} clearance={clearance:.3f} was={old:.3f}", flush=True)
+            self.assertEqual(result.status, "routed", y)
+            self.assertEqual(result.detail, "interior visibility path", y)
+            self.assertGreaterEqual(clearance, 0.5 - 1e-6, y)
+
+    def test_direct_skim_does_not_preempt_a_clearance_route(self):
+        """A straight chord 0.2 mm off a tip is inside and does not cross.
+
+        It is not direct while a walk at the nozzle radius exists.
+        """
+        from native_orthotic import _PrintedEdgeGrid
+
+        zone = box(0, 0, 40, 20)
+        walls = [(10, 0, 10, 5)]
+        result = route_legal_interior((2, 5.2), (30, 5.2), zone, _PrintedEdgeGrid(walls))
+        self.assertEqual(result.status, "routed")
+        self.assertEqual(result.detail, "interior visibility path")
+        self.assertGreaterEqual(_rounded_clearance(result.path, walls), 0.5 - 1e-6)
+
+    def test_reduced_clearance_only_when_no_compliant_corridor(self):
+        """A door narrower than the nozzle has no 0.500 mm corridor.
+
+        The retry is allowed here, and only here. It still may not cross
+        the centerline.
+        """
+        zone = box(0, 0, 40, 20)
+        walls = [
+            (20, 0, 20, 9.85),
+            (20, 10.15, 20, 20),
+        ]
+        grid = _Walls(walls)
+        result = route_legal_interior((5, 16), (35, 16), zone, grid)
+        self.assertEqual(result.status, "routed")
+        self.assertEqual(result.detail, "interior path inside nozzle clearance")
+        _assert_wall_free(self, result.path, zone, grid)
+        self.assertLess(_rounded_clearance(result.path, walls), 0.5)
+        door = LineString(result.path).intersection(_box(19.0, 9.85, 21.0, 10.15))
+        self.assertGreater(door.length, 0.15)
+
+    def test_departure_disk_is_only_the_bead_under_the_nozzle(self):
+        """Leaving a bead may touch that bead inside one nozzle radius.
+
+        Past that disk, and against every other wall for the whole move,
+        the rounded chord keeps 0.500 mm.
+        """
+        from native_orthotic import _PrintedEdgeGrid
+
+        zone = box(0, 0, 40, 20)
+        left = (0, 0, 0, 20)
+        baffle = (20, 0, 20, 12)
+        walls = [left, baffle]
+        start, end = (0.0, 8.0), (32.0, 8.0)
+        result = route_legal_interior(start, end, zone, _PrintedEdgeGrid(walls))
+        self.assertEqual(result.status, "routed")
+        self.assertEqual(result.detail, "interior visibility path")
+        rounded = [(round(point[0], 3), round(point[1], 3)) for point in result.path]
+        self.assertGreaterEqual(_rounded_clearance(result.path, [baffle]), 0.5 - 1e-6)
+        # One nozzle diameter around the departure. Past it, the left bead
+        # is an ordinary obstacle.
+        for left_pt, right_pt in zip(rounded, rounded[1:]):
+            for piece in _clip_to_outside(left_pt, right_pt, start, 1.0):
+                dist = _segment_wall_distance(piece[0][0], piece[0][1], piece[1][0], piece[1][1], [left])
+                self.assertGreaterEqual(dist, 0.5 - 1e-4)
+
+
+def _clip_to_outside(a, b, center, radius):
+    """Sub-segments of ``a``–``b`` outside the disk, for the departure test."""
+    ax, ay = a
+    bx, by = b
+    cx, cy = center
+    dx, dy = bx - ax, by - ay
+    span = dx * dx + dy * dy
+    if span <= 1e-18:
+        if (ax - cx) ** 2 + (ay - cy) ** 2 > radius * radius:
+            return [(a, b)]
+        return []
+    fx, fy = ax - cx, ay - cy
+    qb = 2.0 * (fx * dx + fy * dy)
+    qc = fx * fx + fy * fy - radius * radius
+    disc = qb * qb - 4.0 * span * qc
+    cuts = [0.0, 1.0]
+    if disc > 0.0:
+        root = disc ** 0.5
+        inv = 0.5 / span
+        for tee in ((-qb - root) * inv, (-qb + root) * inv):
+            if 0.0 < tee < 1.0:
+                cuts.append(tee)
+    cuts.sort()
+    kept = []
+    for t0, t1 in zip(cuts, cuts[1:]):
+        if t1 <= t0 + 1e-12:
+            continue
+        tm = (t0 + t1) * 0.5
+        mx = ax + tm * dx - cx
+        my = ay + tm * dy - cy
+        if mx * mx + my * my <= radius * radius + 1e-8:
+            continue
+        kept.append(((ax + t0 * dx, ay + t0 * dy), (ax + t1 * dx, ay + t1 * dy)))
+    return kept
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ jobs:
           python -m pip install -q 'numpy==2.2.6' 'shapely==2.1.2'
           python -m unittest tests.test_native_layer_entry_split -v
           python validation/tests/test_belt_gcode_gate_parser.py -v
-          python -m unittest tests.test_interior_travel -v
+          python -m unittest tests.test_interior_travel tests.test_native_unrouted_belt_notch -v
           python -m unittest \
             tests.test_native_belt_gap_entry \
             tests.test_native_heel_lift_entry \

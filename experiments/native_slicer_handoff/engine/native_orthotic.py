@@ -6769,33 +6769,52 @@ class _PrintedEdgeGrid:
         return keys
 
     def hits(self, x0, y0, x1, y1) -> bool:
+        # Same cells as ``_touched(..., pad=1)``. The key list that function
+        # built was most of the belt-face crossing time, and the answer is
+        # the edges in those cells.
         self._stamp += 1
         stamp = self._stamp
+        cell = self.cell
+        ix0 = int(math.floor(x0 / cell))
+        iy0 = int(math.floor(y0 / cell))
+        ix1 = int(math.floor(x1 / cell))
+        iy1 = int(math.floor(y1 / cell))
+        if ix0 > ix1:
+            ix0, ix1 = ix1, ix0
+        if iy0 > iy1:
+            iy0, iy1 = iy1, iy0
+        cells = self.cells
+        seen = self._seen
+        edges = self.edges
         abx = x1 - x0
         aby = y1 - y0
         eps = 1e-7
-        for key in self._touched(x0, y0, x1, y1, 1):
-            for index in self.cells.get(key, ()):
-                if self._seen[index] == stamp:
+        for ix in range(ix0 - 1, ix1 + 2):
+            for iy in range(iy0 - 1, iy1 + 2):
+                bucket = cells.get((ix, iy))
+                if not bucket:
                     continue
-                self._seen[index] = stamp
-                ex0, ey0, ex1, ey1 = self.edges[index]
-                # Same side of the travel, or the travel is the same side of
-                # the wall: no crossing. The full predicate runs only for a
-                # pair that might meet, which is the same answer as calling
-                # it on every edge.
-                o1 = abx * (ey0 - y0) - aby * (ex0 - x0)
-                o2 = abx * (ey1 - y0) - aby * (ex1 - x0)
-                if (o1 > eps and o2 > eps) or (o1 < -eps and o2 < -eps):
-                    continue
-                cdx = ex1 - ex0
-                cdy = ey1 - ey0
-                o3 = cdx * (y0 - ey0) - cdy * (x0 - ex0)
-                o4 = cdx * (y1 - ey0) - cdy * (x1 - ex0)
-                if (o3 > eps and o4 > eps) or (o3 < -eps and o4 < -eps):
-                    continue
-                if _segment_crosses_printed(x0, y0, x1, y1, ex0, ey0, ex1, ey1):
-                    return True
+                for index in bucket:
+                    if seen[index] == stamp:
+                        continue
+                    seen[index] = stamp
+                    ex0, ey0, ex1, ey1 = edges[index]
+                    # Same side of the travel, or the travel is the same side of
+                    # the wall: no crossing. The full predicate runs only for a
+                    # pair that might meet, which is the same answer as calling
+                    # it on every edge.
+                    o1 = abx * (ey0 - y0) - aby * (ex0 - x0)
+                    o2 = abx * (ey1 - y0) - aby * (ex1 - x0)
+                    if (o1 > eps and o2 > eps) or (o1 < -eps and o2 < -eps):
+                        continue
+                    cdx = ex1 - ex0
+                    cdy = ey1 - ey0
+                    o3 = cdx * (y0 - ey0) - cdy * (x0 - ex0)
+                    o4 = cdx * (y1 - ey0) - cdy * (x1 - ex0)
+                    if (o3 > eps and o4 > eps) or (o3 < -eps and o4 < -eps):
+                        continue
+                    if _segment_crosses_printed(x0, y0, x1, y1, ex0, ey0, ex1, ey1):
+                        return True
         return False
 
 
