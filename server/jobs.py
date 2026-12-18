@@ -184,8 +184,13 @@ def _slice_error_detail(exc: BaseException) -> str:
     return text
 
 
-def log_slice_error(exc: BaseException) -> None:
-    """One line: class, status, and detail. No mesh bytes and no upload name."""
+def log_slice_error(exc: BaseException, prepared=None) -> None:
+    """One line: class, status, and detail. No mesh bytes and no upload name.
+
+    Opt-in failure capture runs only on this path. A successful slice never
+    calls it. With ``VERTEXSLICE_FAILURE_CAPTURE`` unset the capture returns
+    before it hashes or writes.
+    """
     status = _slice_error_status(exc)
     configure_slice_logger().info(
         "slice_error class=%s status=%s detail=%s",
@@ -193,6 +198,9 @@ def log_slice_error(exc: BaseException) -> None:
         "" if status is None else status,
         _slice_error_detail(exc),
     )
+    from server.failure_capture import capture_failure
+
+    capture_failure(exc, status=status, prepared=prepared)
 
 
 def log_slice_timing(
@@ -605,6 +613,7 @@ class SliceJobQueue:
         profile_id = ""
         material_id = ""
         suffix = ""
+        prepared = None
         try:
             if item.cancel.is_set():
                 item.error = RequestCancelled()
@@ -626,7 +635,7 @@ class SliceJobQueue:
             if isinstance(exc, HTTPException):
                 exc.headers = annotate_queue_timing(exc.headers, queue_wait_s, item.arrived_at)
             if not isinstance(exc, RequestCancelled):
-                log_slice_error(exc)
+                log_slice_error(exc, prepared)
         finally:
             if not profile_id and item.stored is not None:
                 profile_id = item.stored.profile_id
