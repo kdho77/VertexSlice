@@ -13,6 +13,7 @@ on:
       - 'tests/test_apexlight_*.py'
       - 'tests/test_apexcore_native.py'
       - 'tests/test_interior_travel.py'
+      - 'tests/test_production_wall_crossings.py'
       - 'validation/belt_gcode_gate.py'
       - 'validation/tests/test_belt_gcode_gate_parser.py'
       - '.github/workflows/native-engine-tests.yml'
@@ -25,6 +26,7 @@ on:
       - 'tests/test_apexlight_*.py'
       - 'tests/test_apexcore_native.py'
       - 'tests/test_interior_travel.py'
+      - 'tests/test_production_wall_crossings.py'
       - 'validation/belt_gcode_gate.py'
       - 'validation/tests/test_belt_gcode_gate_parser.py'
       - '.github/workflows/native-engine-tests.yml'
@@ -54,3 +56,4 @@ jobs:
             tests.test_apexcore_native.NativeGeometryTest.test_mirrored_name_band_travel_stays_inside \
             tests.test_apexcore_native.NativeGeometryTest.test_belt_face_same_island_notch_stays_inside \
             -v
+          python -m unittest tests.test_production_wall_crossings -v
