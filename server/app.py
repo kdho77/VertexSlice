@@ -37,6 +37,7 @@ from server.jobs import (
 from server.printers import (
     PrinterLimitError,
     UnknownPrinter,
+    deferred_final_gcode_check,
     export_gcode,
     list_printers,
     resolve_printer,
@@ -247,16 +248,19 @@ def run_prepared_slice(prepared: PreparedSlice) -> tuple[str, dict[str, str]]:
         dest.write_bytes(prepared.model_bytes)
         overrides = prepared.overrides
         t_slice = time.perf_counter()
-        gcode_path, stats = slice_stl(
-            dest,
-            prepared.profile,
-            work_dir=tmpdir / "out",
-            timeout_s=prepared.timeout_s,
-            process_overrides=overrides,
-            belt_insole_place=prepared.belt_insole_place,
-            print_direction=overrides.get("print_direction"),
-            material=prepared.material_id,
-        )
+        # The chain export is not the delivered file. Apex V1 still rewrites
+        # it below. Check that text once, after those transforms.
+        with deferred_final_gcode_check():
+            gcode_path, stats = slice_stl(
+                dest,
+                prepared.profile,
+                work_dir=tmpdir / "out",
+                timeout_s=prepared.timeout_s,
+                process_overrides=overrides,
+                belt_insole_place=prepared.belt_insole_place,
+                print_direction=overrides.get("print_direction"),
+                material=prepared.material_id,
+            )
         slice_wall_s = time.perf_counter() - t_slice
         try:
             elapsed_f = float(stats.get("elapsed_s"))

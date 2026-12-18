@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import nearest_points, unary_union
 from shapely.prepared import prep
 
@@ -1173,6 +1173,25 @@ def _recovery_topology(material):
     return sorted(len(p.interiors) for p in parts)
 
 
+def _trace_recovery(kept: bool) -> None:
+    """Append one line when ``VS_RECOVERY_TRACE`` is set.
+
+    Unset, a missed plane follows the same recovery as before and writes
+    nothing. ``kept`` is the existing ``_recover_interior_plane`` result:
+    stitch tolerances, then both neighbouring cuts, and only when those
+    cuts agree. A miss stays omitted.
+    """
+    path = os.environ.get("VS_RECOVERY_TRACE", "").strip()
+    if not path:
+        return
+    line = f"{os.getpid()} {'kept' if kept else 'miss'}\n".encode()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+    try:
+        os.write(fd, line)
+    finally:
+        os.close(fd)
+
+
 def _recover_interior_plane(reconstruct, c):
     """Retry an empty physical section; never synthesize a neighboring layer."""
     for tol in (1e-4, 1e-3):
@@ -1242,6 +1261,7 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
                     physical_endpoint, stitch_tol=stitch_tol
                 )
             recovered = _recover_interior_plane(reconstruct, c)
+            _trace_recovery(recovered is not None)
             if recovered is not None:
                 shapes, opens, loop_count, part_z, dropped_area = recovered
         if not shapes:
@@ -2115,9 +2135,13 @@ def _plan_layer(
                     full = gyroid_call(region, section["c"], base_scale, start=gyroid_start)
                     outside = [piece for piece, percent, _scale in pieces if percent is None]
                     if outside:
-                        kept = _order_chains(
-                            _drop_infill_stubs(_weld_chains(_clip_chains(full, unary_union(outside)))),
-                            gyroid_start,
+                        # This field was already ordered from the same wall point
+                        # as the no-modifier slice. Clipping keeps those vertices
+                        # and that direction. A second greedy pass flips a chain
+                        # when the cut makes its far end nearer, and the reversed
+                        # segments lie outside the pad.
+                        kept = _drop_infill_stubs(
+                            _weld_chains(_clip_chains(full, unary_union(outside)))
                         )
                         infill.extend(kept)
                     origin = (float(region.bounds[0]), float(region.bounds[1]))
@@ -2384,6 +2408,9 @@ _SKIP_INWARD: set = set()
 # Polygon for a wall point list. The id is checked so a recycled id cannot
 # reuse a dead loop.
 _LOOP_POLY: dict = {}
+# Visibility graphs for the legal interior router. Cleared at the start of a slice.
+_INTERIOR_CACHE: dict = {}
+_RAW_COVERS: dict = {}
 
 
 def _loop_polygon(pts):
@@ -2910,6 +2937,37 @@ def _outside_mm(path, material) -> float:
     return float(leaked.length)
 
 
+def _strict_buffer_leak(path, material) -> float:
+    """Millimetres of a travel past the raw outline grown by 0.05 mm.
+
+    Endpoint slivers within 0.05 mm are the same stubs the letter tests
+    ignore. The 0.05 mm pad is not raised.
+    """
+    if material is None or material.is_empty or not path or len(path) < 2:
+        return 0.0
+    line = LineString(path)
+    grown = _outline_cover(material)
+    if grown.covers(line):
+        return 0.0
+    leaked = line.difference(grown)
+    if leaked.is_empty:
+        return 0.0
+    start = Point(path[0])
+    end = Point(path[-1])
+    start_out = float(start.distance(material)) > 0.02
+    end_out = float(end.distance(material)) > 0.02
+    kept = 0.0
+    for piece in _line_parts(leaked):
+        if piece.length <= 0.05:
+            continue
+        if start_out and float(piece.distance(start)) <= 0.05:
+            continue
+        if end_out and float(piece.distance(end)) <= 0.05:
+            continue
+        kept += float(piece.length)
+    return kept
+
+
 def _shared_loop(cache, start, end, tol=0.55):
     """Largest loop within `tol` of both ends.
 
@@ -2979,15 +3037,12 @@ def _walk_raw_notch(start, end, cache):
     material = None if cache is None else cache.get("material")
     if material is None or material.is_empty:
         return None
+    # A short letter chord is inside the 0.6 mm buffer and still millimetres
+    # outside the raw outline. ``_segment_stays_in_zone`` treats that as
+    # inside because the notch test starts at 8 mm. The outline walk is the
+    # route that brings the leak back to zero. The 8 mm guard stays on the
+    # notch test itself.
     if _outside_mm([start, end], material) <= RIM_OUTSIDE_MM:
-        return None
-    # A slanted edge that only fails difference() is already inside the
-    # 0.6 mm buffer. Walking it replaces that edge with a lap of the outline.
-    # Only a chord motion_defects would reject is worth the walk.
-    if _segment_stays_in_zone(
-        float(start[0]), float(start[1]), float(end[0]), float(end[1]),
-        material, _motion_buffer(cache),
-    ):
         return None
     loop = _shared_loop(cache, start, end)
     if loop is None:
@@ -4051,6 +4106,15 @@ class _Out:
                     self.travel_zone,
                     self.travel_zone_prep,
                 )
+            if (
+                alt is None
+                or _path_hits_grid(alt, self.travel_grid)
+                or not _path_stays_in_zone(alt, self.travel_zone, self.travel_zone_prep)
+            ):
+                general = _route_general_interior(seq[0], seq[-1], self.travel_zone, self.travel_grid)
+                if _general_path_ok(general, self.travel_zone, self.travel_zone_prep, self.travel_grid):
+                    alt = general
+                    kind = "interior"
             if (
                 alt
                 and not _path_hits_grid(alt, self.travel_grid)
@@ -5168,6 +5232,130 @@ def _belt_entry_leaves_layer(path, plan) -> bool:
     return not _path_stays_in_zone(path, zone, zone_prep)
 
 
+def _outline_cover(zone):
+    """The 0.05 mm travel meter, cached on the outline object itself.
+
+    Keying only by ``id(zone)`` hands a freed polygon's buffer to the next
+    outline that recycles that id. The cache holds the polygon so the id
+    stays unique for as long as the entry does.
+    """
+    key = id(zone)
+    found = _RAW_COVERS.get(key)
+    if found is not None and found[0] is zone:
+        return found[1]
+    if len(_RAW_COVERS) > 16:
+        _RAW_COVERS.clear()
+    cover = zone.buffer(0.05)
+    # Thousands of segment queries share one outline. A prepared geometry
+    # answers covers() without rebuilding the index each time.
+    prepared = prep(cover)
+    _RAW_COVERS[key] = (zone, cover, prepared)
+    return cover
+
+
+def _outline_prepared(zone):
+    """Prepared 0.05 mm cover for repeated ``covers`` checks on one outline."""
+    _outline_cover(zone)
+    found = _RAW_COVERS.get(id(zone))
+    if found is not None and found[0] is zone:
+        return found[2]
+    return prep(zone.buffer(0.05))
+
+
+def _route_general_interior(start, end, zone, grid):
+    """Legal interior path from PR #132. None when the ends are not connected.
+
+    Direct chords are returned by the caller before this runs. A disconnected
+    component stays None: this does not emit a hop, a Z move, or a retag.
+    The 0.501 mm rim is not an input. A leak under that rim is still eligible.
+    """
+    if zone is None or getattr(zone, "is_empty", True):
+        return None
+    from interior_travel import route_legal_interior
+
+    result = route_legal_interior(
+        (float(start[0]), float(start[1])),
+        (float(end[0]), float(end[1])),
+        zone,
+        grid,
+        cache=_INTERIOR_CACHE,
+    )
+    if result.status not in ("direct", "routed") or not result.path or len(result.path) < 2:
+        return None
+    return [(float(point[0]), float(point[1])) for point in result.path]
+
+
+def _general_path_ok(path, zone, zone_prep, grid) -> bool:
+    """A general path may replace a travel only when it is really inside.
+
+    The 0.6 mm rim still allows a chord across a letter notch. The strict
+    travel check allows 0.05 mm. A replacement has to pass that, miss every
+    printed wall, and stay at Y >= 0. Anything else keeps the route that
+    already shipped.
+    """
+    if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
+        return False
+    for point in path:
+        if float(point[1]) < -1e-9:
+            return False
+    if _path_hits_grid(path, grid) or _changes_wall_side(path, grid):
+        return False
+    if zone_prep is not None and not _path_strictly_in_rim(path, zone, zone_prep):
+        return False
+    ready = _outline_prepared(zone)
+    for left, right in zip(path, path[1:]):
+        line = LineString(
+            [(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))]
+        )
+        if line.length <= 1e-6:
+            continue
+        if not ready.covers(line):
+            return False
+    return True
+
+
+def _correct_strict_segments(path, zone, zone_prep, grid, outer_grid):
+    """Try the legal interior router on every segment the 0.05 mm meter rejects.
+
+    ``RIM_OUTSIDE_MM`` (0.501) classifies a notch for validation. It does not
+    decide whether a correction is attempted. A segment the router cannot
+    bring inside the meter is left unchanged, including a real island hop.
+    """
+    if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
+        return path
+    ready = _outline_prepared(zone)
+    # One query for the common path that is already inside the meter.
+    if ready.covers(LineString(path)):
+        return path
+    out = [path[0]]
+    changed = False
+    for start, end in zip(path, path[1:]):
+        line = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+        if line.length <= 1e-6 or ready.covers(line):
+            out.append(end)
+            continue
+        # Slivers the strict meter already ignores are not violations.
+        # Anything it counts, including a leak under 0.501 mm, is eligible.
+        before = _strict_buffer_leak([start, end], zone)
+        if before <= 1e-6:
+            out.append(end)
+            continue
+        routed = _route_general_interior(start, end, zone, grid)
+        if (
+            routed
+            and _general_path_ok(routed, zone, zone_prep, grid)
+            and not _y_floor_perimeter_cross(routed, outer_grid)
+            and _strict_buffer_leak(routed, zone) + 1e-6 < before
+        ):
+            out.extend(routed[1:])
+            changed = True
+            continue
+        out.append(end)
+    if not changed:
+        return path
+    return _dedupe_path(out)
+
+
 def _route_belt_gap_before_advance(start, end, moves, plan):
     """Route a belt-face entry while the nozzle is still inside the previous layer.
 
@@ -5214,6 +5402,9 @@ def _route_belt_gap_before_advance(start, end, moves, plan):
             return routed
     routed = _route_zero_cross(start, end, outers, inners, grid)
     if usable(routed):
+        return routed
+    routed = _route_general_interior(start, end, zone, grid)
+    if usable(routed) and _general_path_ok(routed, zone, zone_prep, grid):
         return routed
     return None
 
@@ -5851,6 +6042,236 @@ def _new_layer_can_route(start, end, next_plan, next_moves) -> bool:
     return usable(routed)
 
 
+def _point_on_inner_vertex(point, inners) -> bool:
+    """True when ``point`` is an inner-wall vertex. That vertex is the door."""
+    px, py = float(point[0]), float(point[1])
+    for loop in inners or []:
+        for vx, vy in _ring_vertices(loop):
+            if abs(px - vx) <= 1e-3 and abs(py - vy) <= 1e-3:
+                return True
+    return False
+
+
+def _path_uses_inner_vertex(path, inners) -> bool:
+    if not path or len(path) < 3:
+        return False
+    return any(_point_on_inner_vertex(point, inners) for point in path[1:-1])
+
+
+def _shell_outside_inner(shared, inner):
+    """Shared 0.6 mm rim with the inner-wall interior removed."""
+    if shared is None or shared.is_empty or inner is None or inner.is_empty:
+        return None
+    shell = shared.difference(inner)
+    if shell.is_empty:
+        return None
+    if not shell.is_valid:
+        shell = shell.buffer(0)
+    parts = [part for part in _polygon_parts([shell]) if part.area > 0.5]
+    if not parts:
+        return None
+    if len(parts) == 1:
+        return parts[0]
+    return unary_union(parts)
+
+
+def _shell_end_points(shell, inners, start):
+    """Left and right ends of the shell, off the inner-wall vertices.
+
+    The near end of each side is first. The far end of that side is the
+    fallback when the near end cannot be reached without the vertex door.
+    """
+    core = shell.buffer(-_HANDOFF_INSET_MM)
+    if core.is_empty or core.area < 0.5:
+        core = shell
+    parts = [part for part in _polygon_parts([core]) if part.area > 0.25]
+    if not parts:
+        return []
+    body = unary_union(parts) if len(parts) > 1 else parts[0]
+    sx = float(start[0])
+    anchor = Point(sx, float(start[1]))
+    ends = []
+    seen = set()
+
+    def add(point):
+        if point is None or _point_on_inner_vertex(point, inners):
+            return
+        key = (round(point[0], 3), round(point[1], 3))
+        if key in seen:
+            return
+        seen.add(key)
+        ends.append(point)
+
+    def nearest_in(geom):
+        if geom is None or geom.is_empty:
+            return None
+        hit = nearest_points(anchor, geom)[1]
+        return (float(hit.x), float(hit.y))
+
+    def extreme(geom, side):
+        pieces = [part for part in _polygon_parts([geom]) if not part.is_empty]
+        if not pieces:
+            return None
+        target = unary_union(pieces) if len(pieces) > 1 else pieces[0]
+        minx, miny, maxx, maxy = target.bounds
+        span = maxx - minx
+        pad = min(0.25, span * 0.2) if span > 0.1 else 0.0
+        x = (minx + pad) if side < 0 else (maxx - pad)
+        hit = target.intersection(LineString([(x, miny - 1.0), (x, maxy + 1.0)]))
+        if hit.is_empty:
+            return nearest_in(target)
+        place = hit.representative_point()
+        return (float(place.x), float(place.y))
+
+    left = body.intersection(box(-1.0e6, -1.0e6, sx, 1.0e6))
+    right = body.intersection(box(sx, -1.0e6, 1.0e6, 1.0e6))
+    add(nearest_in(left))
+    add(nearest_in(right))
+    add(extreme(left, -1))
+    add(extreme(right, 1))
+    return ends
+
+
+def _channel_polygon(zone, inner):
+    """Outline with the inner-wall interior removed, so a walk stays in the shell."""
+    if zone is None or inner is None or inner.is_empty:
+        return None
+    channel = zone.difference(inner)
+    if channel.is_empty:
+        return None
+    if not channel.is_valid:
+        channel = channel.buffer(0)
+    parts = [part for part in _polygon_parts([channel]) if part.area > 0.5]
+    if not parts:
+        return None
+    return max(parts, key=lambda part: part.area)
+
+
+def _outer_only_grid(moves):
+    edges, _vertices = _printed_wall_edges(moves or [], "outer")
+    return _PrintedEdgeGrid(edges) if edges else None
+
+
+def _shell_leg_ok(path, zone, zone_prep, grid, outer_grid) -> bool:
+    """Both entry legs have to clear beads, stay in the 0.6 mm rim, and not floor into a cut."""
+    if not path or len(path) < 2 or zone is None or zone_prep is None:
+        return False
+    printed = [_printed_point(point) for point in path]
+    if _path_hits_grid(path, grid) or _changes_wall_side(path, grid):
+        return False
+    if _path_hits_grid(printed, grid) or _changes_wall_side(printed, grid):
+        return False
+    if not _path_strictly_in_rim(path, zone, zone_prep):
+        return False
+    if not _path_strictly_in_rim(printed, zone, zone_prep):
+        return False
+    if _y_floor_perimeter_cross(path, outer_grid) or _y_floor_perimeter_cross(printed, outer_grid):
+        return False
+    return True
+
+
+def _route_shell_leg(start, goal, zone, zone_prep, grid, channel):
+    """Route one leg inside the shell. The 30 mm arc cap does not apply to the inset walk."""
+    routed = _route_rim_leg(start, goal, zone, zone_prep, grid, channel)
+    if routed is not None:
+        return routed
+    if channel is None or channel.is_empty or getattr(channel, "geom_type", "") not in ("Polygon", "MultiPolygon"):
+        return None
+    from comb_travel import route_in_polygon
+
+    for inset in (0.22, 0.35, 0.55):
+        shrunk = channel.buffer(-inset)
+        if shrunk.is_empty:
+            continue
+        if not shrunk.is_valid:
+            shrunk = shrunk.buffer(0)
+        pieces = [part for part in _polygon_parts([shrunk]) if part.area > 0.5]
+        if not pieces:
+            continue
+        piece = min(pieces, key=lambda part: float(part.distance(Point(start))))
+        walked = route_in_polygon(start, goal, piece)
+        if not walked or len(walked) < 2:
+            continue
+        accepted = _accept_rim_leg(
+            [(float(point[0]), float(point[1])) for point in walked],
+            zone,
+            zone_prep,
+            grid,
+        )
+        if accepted is not None:
+            return accepted
+    return None
+
+
+def _shell_channel_handoff(start, end, prev_moves, prev_plan, next_plan, next_moves):
+    """Split through the shell outside the inner wall.
+
+    The chord split samples the chord. On a 2-wall heel that chord lies
+    inside the inner loop, so the only door is the inner seam vertex. The
+    shared 0.6 mm rim still has area outside that loop. The left and right
+    ends of that shell are tried, and the first pair whose both legs miss
+    every bead, stay on one side of every bead, stay inside the rim, and do
+    not floor into a perimeter cut is kept. One wall has no inner loop, so
+    this returns None and the straight-chord park is unchanged. The rim is
+    not widened.
+    """
+    if next_plan is None or not prev_moves:
+        return None
+    inners = _wall_loops(prev_moves, "inner")
+    if not inners:
+        return None
+    inner_edges, _vertices = _printed_wall_edges(prev_moves, "inner")
+    if not inner_edges:
+        return None
+    inner_grid = _PrintedEdgeGrid(inner_edges)
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    straight = [start, end]
+    if not _path_hits_grid(straight, inner_grid) and not _changes_wall_side(straight, inner_grid):
+        return None
+    prev_zone, prev_prep = _layer_zone_prep(prev_plan)
+    next_zone, next_prep = _layer_zone_prep(next_plan)
+    if prev_zone is None or next_zone is None:
+        return None
+    inner = unary_union(inners) if len(inners) > 1 else inners[0]
+    if inner is None or inner.is_empty:
+        return None
+    if not inner.is_valid:
+        inner = inner.buffer(0)
+    shell = _shell_outside_inner(_shared_entry_rim(prev_zone, next_zone), inner)
+    if shell is None:
+        return None
+    prev_grid = _previous_wall_grid(prev_moves)
+    next_grid = _previous_wall_grid(next_moves) if next_moves is not None else None
+    prev_outer = _outer_only_grid(prev_moves)
+    next_outer = _outer_only_grid(next_moves)
+    channel = _channel_polygon(prev_zone, inner)
+    next_poly = _polygon_near(next_zone, end)
+    for handoff in _shell_end_points(shell, inners, start):
+        if inner.contains(Point(handoff)):
+            continue
+        prefix = _route_shell_leg(start, handoff, prev_zone, prev_prep, prev_grid, channel)
+        if _path_uses_inner_vertex(prefix, inners):
+            continue
+        if not _shell_leg_ok(prefix, prev_zone, prev_prep, prev_grid, prev_outer):
+            continue
+        goal = prefix[-1]
+        suffix = _route_shell_leg(goal, end, next_zone, next_prep, next_grid, next_poly)
+        if suffix is None:
+            suffix = _route_within_rim(goal, end, next_zone, next_prep, next_grid)
+        if suffix is None:
+            continue
+        suffix = [(float(point[0]), float(point[1])) for point in suffix]
+        suffix[0] = goal
+        suffix[-1] = end
+        if _path_uses_inner_vertex(suffix, _wall_loops(next_moves, "inner") if next_moves else []):
+            continue
+        if not _shell_leg_ok(suffix, next_zone, next_prep, next_grid, next_outer):
+            continue
+        return prefix, suffix
+    return None
+
+
 def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_moves=None):
     """Walk a lifted-seam entry while the nozzle is still inside the previous layer.
 
@@ -5866,6 +6287,8 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_
     at any distance or angle, the move is split at the outlines instead of
     abandoned. The return is then ``(prefix, suffix)``. A list is still the
     whole chord parked on this layer. None means no in-rim handoff exists.
+    A 2-wall chord whose samples sit inside the inner loop tries the shell
+    outside that wall before giving up. The 1-wall straight chord is unchanged.
     """
     zone, zone_prep = _layer_zone_prep(prev_plan)
     if zone is None:
@@ -5879,8 +6302,13 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_
     if not _point_near_zone(end, zone):
         # The seam has stepped past this outline. The split owns that chord.
         # Falling through to the belt jog replaces routes the other feet
-        # already pass.
-        return _split_layer_entry_handoff(
+        # already pass. The shell outside the inner wall is still in this rim.
+        split = _split_layer_entry_handoff(
+            start, end, prev_moves, prev_plan, next_plan, next_moves
+        )
+        if split is not None:
+            return split
+        return _shell_channel_handoff(
             start, end, prev_moves, prev_plan, next_plan, next_moves
         )
     grid = _previous_wall_grid(prev_moves)
@@ -5933,6 +6361,13 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_
     )
     if split is not None:
         return split
+    # The chord samples were inside the inner loop. The shell outside that
+    # wall is the handoff that does not use the seam vertex as a door.
+    shell = _shell_channel_handoff(
+        start, end, prev_moves, prev_plan, next_plan, next_moves
+    )
+    if shell is not None:
+        return shell
     routed = _route_nonnegative_belt_detour(start, end, zone, zone_prep, grid)
     if usable(routed):
         return routed
@@ -5942,9 +6377,15 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_
     # a different walk replaces a route the other feet already pass.
     if _new_layer_can_route(start, end, next_plan, next_moves):
         return None
-    return _inward_rim_handoff(
+    split = _inward_rim_handoff(
         start, end, zone, zone_prep, next_plan, prev_moves, next_moves
     )
+    if split is not None:
+        return split
+    routed = _route_general_interior(start, end, zone, grid)
+    if usable(routed) and _general_path_ok(routed, zone, zone_prep, grid):
+        return routed
+    return None
 
 
 def _layer_entry(prev, moves, plan):
@@ -6352,33 +6793,52 @@ class _PrintedEdgeGrid:
         return keys
 
     def hits(self, x0, y0, x1, y1) -> bool:
+        # Same cells as ``_touched(..., pad=1)``. The key list that function
+        # built was most of the belt-face crossing time, and the answer is
+        # the edges in those cells.
         self._stamp += 1
         stamp = self._stamp
+        cell = self.cell
+        ix0 = int(math.floor(x0 / cell))
+        iy0 = int(math.floor(y0 / cell))
+        ix1 = int(math.floor(x1 / cell))
+        iy1 = int(math.floor(y1 / cell))
+        if ix0 > ix1:
+            ix0, ix1 = ix1, ix0
+        if iy0 > iy1:
+            iy0, iy1 = iy1, iy0
+        cells = self.cells
+        seen = self._seen
+        edges = self.edges
         abx = x1 - x0
         aby = y1 - y0
         eps = 1e-7
-        for key in self._touched(x0, y0, x1, y1, 1):
-            for index in self.cells.get(key, ()):
-                if self._seen[index] == stamp:
+        for ix in range(ix0 - 1, ix1 + 2):
+            for iy in range(iy0 - 1, iy1 + 2):
+                bucket = cells.get((ix, iy))
+                if not bucket:
                     continue
-                self._seen[index] = stamp
-                ex0, ey0, ex1, ey1 = self.edges[index]
-                # Same side of the travel, or the travel is the same side of
-                # the wall: no crossing. The full predicate runs only for a
-                # pair that might meet, which is the same answer as calling
-                # it on every edge.
-                o1 = abx * (ey0 - y0) - aby * (ex0 - x0)
-                o2 = abx * (ey1 - y0) - aby * (ex1 - x0)
-                if (o1 > eps and o2 > eps) or (o1 < -eps and o2 < -eps):
-                    continue
-                cdx = ex1 - ex0
-                cdy = ey1 - ey0
-                o3 = cdx * (y0 - ey0) - cdy * (x0 - ex0)
-                o4 = cdx * (y1 - ey0) - cdy * (x1 - ex0)
-                if (o3 > eps and o4 > eps) or (o3 < -eps and o4 < -eps):
-                    continue
-                if _segment_crosses_printed(x0, y0, x1, y1, ex0, ey0, ex1, ey1):
-                    return True
+                for index in bucket:
+                    if seen[index] == stamp:
+                        continue
+                    seen[index] = stamp
+                    ex0, ey0, ex1, ey1 = edges[index]
+                    # Same side of the travel, or the travel is the same side of
+                    # the wall: no crossing. The full predicate runs only for a
+                    # pair that might meet, which is the same answer as calling
+                    # it on every edge.
+                    o1 = abx * (ey0 - y0) - aby * (ex0 - x0)
+                    o2 = abx * (ey1 - y0) - aby * (ex1 - x0)
+                    if (o1 > eps and o2 > eps) or (o1 < -eps and o2 < -eps):
+                        continue
+                    cdx = ex1 - ex0
+                    cdy = ey1 - ey0
+                    o3 = cdx * (y0 - ey0) - cdy * (x0 - ex0)
+                    o4 = cdx * (y1 - ey0) - cdy * (x1 - ex0)
+                    if (o3 > eps and o4 > eps) or (o3 < -eps and o4 < -eps):
+                        continue
+                    if _segment_crosses_printed(x0, y0, x1, y1, ex0, ey0, ex1, ey1):
+                        return True
         return False
 
 
@@ -6436,31 +6896,13 @@ def _y_floor_crosses(path, grid) -> bool:
     return _path_hits_grid(floored, grid)
 
 
-def _point_near_grid(point, grid, tol=0.3) -> bool:
-    """True when ``point`` sits within ``tol`` of a printed bead.
-
-    The crossing grader calls that a seam approach, not a perimeter cut.
-    """
-    if grid is None or point is None:
-        return False
-    x, y = float(point[0]), float(point[1])
-    cx, cy = grid._bucket(x, y)
-    reach = int(math.ceil(tol / grid.cell)) + 1
-    for ix in range(cx - reach, cx + reach + 1):
-        for iy in range(cy - reach, cy + reach + 1):
-            for index in grid.cells.get((ix, iy), ()):
-                ex0, ey0, ex1, ey1 = grid.edges[index]
-                if _point_seg_dist(x, y, ex0, ey0, ex1, ey1) <= tol:
-                    return True
-    return False
-
-
 def _y_floor_perimeter_cross(path, grid) -> bool:
-    """True when the export floor would count as a perimeter crossing.
+    """True when the export floor would cut a perimeter in the segment interior.
 
-    A hit with an endpoint already within 0.3 mm of a bead is a seam
-    approach. The grader does not add that to the perimeter total, and
-    rerouting it walks the foot for a cut that was not counted.
+    An endpoint within 0.3 mm of a bead does not erase that cut. The grader
+    calls the same hit a seam approach, and keeping it leaves the dip. A
+    touch only at a segment end is not an interior cut. The 0.3 mm seam
+    distance is unchanged.
     """
     if not path or grid is None or len(path) < 2:
         return False
@@ -6473,8 +6915,7 @@ def _y_floor_perimeter_cross(path, grid) -> bool:
     prev = floored[0]
     for point in floored[1:]:
         if prev != point and grid.hits(prev[0], prev[1], point[0], point[1]):
-            if not _point_near_grid(prev, grid) and not _point_near_grid(point, grid):
-                return True
+            return True
         prev = point
     return False
 
@@ -8459,8 +8900,36 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         zone_prep = None
     clearance = None
     corridors = _CorridorCache(outers, inners, grid)
+    notch_cache = None
+
+    def _seal_short_notch(routed_path):
+        """Walk a short chord the 0.6 mm buffer still calls inside.
+
+        ``_route_zero_cross`` keeps a segment that misses every bead. A letter
+        chord a few millimetres long is inside that buffer and still outside
+        the raw outline, so the notch test (which starts at 8 mm) does not
+        reject it. ``_walk_raw_notch`` is the outline walk that brings that
+        leak to zero. A walk that meets a wall, floors into a seam, or leaves
+        the rim is refused and the routed path stays.
+        """
+        nonlocal notch_cache
+        if zone is None or routed_path is None or len(routed_path) < 2:
+            return routed_path
+        if notch_cache is None:
+            notch_cache = _travel_cache(zone)
+        sealed = _seal_raw_segments(routed_path, notch_cache)
+        if sealed is None or not usable(sealed):
+            return routed_path
+        # The 0.05 mm meter is the one the letter tests use. A walk that
+        # still leaks that far, or leaks more than the chord it replaced,
+        # is not an improvement. The 0.501 mm rim and the 0.05 mm meter stay.
+        if _strict_buffer_leak(sealed, zone) >= _strict_buffer_leak(routed_path, zone) - 1e-9:
+            return routed_path
+        return sealed
 
     def usable(routed):
+        # A floored interior cut is rejected, including when an endpoint is
+        # within 0.3 mm of a bead. That replacement is still a seam approach.
         return (
             routed is not None
             and len(routed) >= 2
@@ -8502,6 +8971,10 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
                 # is not kept: the routers below have to walk around it.
                 # The tag stays. Retagging a path this layer already accepted
                 # changes the retract and the bytes of feet that already pass.
+                # A segment inside the 0.6 mm buffer can still fail the 0.05 mm
+                # meter. That leak is eligible for the legal interior router
+                # even when it is under the 0.501 mm rim.
+                kept_path = _correct_strict_segments(kept_path, zone, zone_prep, grid, outer_grid)
                 updated.append((kind, kept_path, width, speed, tag))
                 continue
         routed = corridors.for_loop(home).route(path[0], path[-1]) if same_island else None
@@ -8516,6 +8989,7 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             if (zone is None or _path_stays_in_zone(printed, zone, zone_prep)) and not _y_floor_perimeter_cross(
                 kept_path, outer_grid
             ):
+                kept_path = _correct_strict_segments(kept_path, zone, zone_prep, grid, outer_grid)
                 updated.append((kind, kept_path, width, speed, tag))
                 continue
             repaired = _repair_outline_travel(kept_path, zone, zone_prep, grid)
@@ -8538,6 +9012,10 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         if not usable(routed):
             routed = _route_notch_channel(path[0], path[-1], outers, inners, grid, zone, zone_prep)
         if not usable(routed):
+            general = _route_general_interior(path[0], path[-1], zone, grid)
+            if general is not None and usable(general) and _general_path_ok(general, zone, zone_prep, grid):
+                routed = general
+        if not usable(routed):
             # No wall-free path. Keep the flags-off travel and retract it.
             updated.append((kind, path, width, speed, _keep_tag(path, tag)))
             continue
@@ -8551,6 +9029,8 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         if not usable(routed):
             updated.append((kind, path, width, speed, _keep_tag(path, tag)))
             continue
+        routed = _correct_strict_segments(routed, zone, zone_prep, grid, outer_grid)
+        routed = _seal_short_notch(routed)
         home = _assign_wall_loop(routed[0], outers)
         dest = _assign_wall_loop(routed[-1], outers)
         new_tag = "island" if home is not None and dest is not None and home is not dest else tag
@@ -8772,6 +9252,7 @@ def _rescue_wall_fallbacks(moves, outers, inners, grid, zone, zone_prep, corrido
                 candidates.append(corridors.for_loop(home).route(wipe, end))
             candidates.append(_route_zero_cross(wipe, end, outers, inners, grid))
             candidates.append(_route_notch_channel(wipe, end, outers, inners, grid, zone, zone_prep))
+            candidates.append(_route_general_interior(wipe, end, zone, grid))
             for cand in candidates:
                 if cand and not _path_hits_grid(cand, grid) and _path_stays_in_zone(cand, zone, zone_prep):
                     routed = cand
@@ -8790,7 +9271,11 @@ def _rescue_wall_fallbacks(moves, outers, inners, grid, zone, zone_prep, corrido
             path = [(float(wipe[0]), float(wipe[1])), *list(routed)[1:]]
             updated.append((kind, path, width, speed, "interior"))
         else:
-            updated.append((kind, pts, width, speed, tag))
+            general = _route_general_interior(pts[0], pts[-1], zone, grid) if pts and len(pts) >= 2 else None
+            if _general_path_ok(general, zone, zone_prep, grid):
+                updated.append((kind, general, width, speed, "interior"))
+            else:
+                updated.append((kind, pts, width, speed, tag))
         last_wall = None
     return updated
 
@@ -8952,6 +9437,8 @@ def build_gcode(
     _WALL_INDEX.clear()
     _SKIP_INWARD.clear()
     _LOOP_POLY.clear()
+    _INTERIOR_CACHE.clear()
+    _RAW_COVERS.clear()
     profile = None
     core_emit = None
     if material == "apex_light":
