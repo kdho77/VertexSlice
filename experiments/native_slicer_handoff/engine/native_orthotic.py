@@ -2115,9 +2115,13 @@ def _plan_layer(
                     full = gyroid_call(region, section["c"], base_scale, start=gyroid_start)
                     outside = [piece for piece, percent, _scale in pieces if percent is None]
                     if outside:
-                        kept = _order_chains(
-                            _drop_infill_stubs(_weld_chains(_clip_chains(full, unary_union(outside)))),
-                            gyroid_start,
+                        # This field was already ordered from the same wall point
+                        # as the no-modifier slice. Clipping keeps those vertices
+                        # and that direction. A second greedy pass flips a chain
+                        # when the cut makes its far end nearer, and the reversed
+                        # segments lie outside the pad.
+                        kept = _drop_infill_stubs(
+                            _weld_chains(_clip_chains(full, unary_union(outside)))
                         )
                         infill.extend(kept)
                     origin = (float(region.bounds[0]), float(region.bounds[1]))
