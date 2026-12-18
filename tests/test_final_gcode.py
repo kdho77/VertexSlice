@@ -219,6 +219,126 @@ class FinalGcodeTests(unittest.TestCase):
             _export_printer(_crossing_gcode(), "apex_v1", "apex_core", None)
         self.assertIn("perimeter_crossings", str(v1_caught.exception))
 
+    def _legal(self) -> str:
+        return (
+            synthetic_v2()
+            .replace("Y-0.106", "Y1.106")
+            .replace("Y-0.310", "Y1.310")
+            .replace("Y-0.029", "Y1.029")
+        )
+
+    def test_engine_validation_is_not_behind_the_http_defer_flag(self):
+        """Geometry and toolpath checks run inside the slicer, not the export flag."""
+        import inspect
+
+        engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
+        sys.path.insert(0, str(engine))
+        import native_orthotic
+
+        build = inspect.getsource(native_orthotic.build_gcode)
+        self.assertIn("report = _validate(", build)
+        module = inspect.getsource(native_orthotic)
+        self.assertNotIn("deferred_final_gcode_check", module)
+        self.assertNotIn("_DEFER_FINAL_GCODE_CHECK", module)
+
+    def test_direct_slice_stl_and_cli_still_validate(self):
+        engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
+        sys.path.insert(0, str(engine))
+        import native_orthotic
+        from cli import _for_printer
+
+        legal = self._legal()
+        calls: list[str] = []
+        real = validate_final_gcode
+
+        def spy(text, printer):
+            calls.append(printer)
+            return real(text, printer)
+
+        with mock.patch("server.final_gcode.validate_final_gcode", spy), mock.patch.object(
+            native_orthotic, "read_stl", return_value=object()
+        ), mock.patch.object(native_orthotic, "build_gcode", return_value=(legal, {"layers": 1})):
+            text, report = native_orthotic.slice_stl(Path("unused.stl"))
+            self.assertEqual(report["layers"], 1)
+            self.assertEqual(calls, ["apex_v2"])
+            self.assertIs(text, legal)
+            exported = _for_printer(legal, "apex_v1")
+        self.assertEqual(calls, ["apex_v2", "apex_v1"])
+        self.assertNotEqual(exported, legal)
+        report = inspect_final_gcode(exported, "apex_v1")
+        self.assertTrue(report["ok"], report)
+
+    def test_http_checks_the_delivered_file_once_sync_and_async(self):
+        from fastapi.testclient import TestClient
+
+        from server.app import app, slice_queue
+
+        legal = self._legal()
+        calls: list[tuple[str, str]] = []
+        real = validate_final_gcode
+
+        def spy(text, printer):
+            calls.append((printer, text))
+            return real(text, printer)
+
+        def fake(dest, profile, **kwargs):
+            engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
+            sys.path.insert(0, str(engine))
+            from native_orthotic import _export_printer
+
+            # The chain export. Under the HTTP defer flag this must not check.
+            text = _export_printer(legal, None, "apex_core", None)
+            path = Path(kwargs["work_dir"]) / "out.gcode"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            return path, {"elapsed_s": 0.01, "peak_rss_kb": 1, "chain": "test", "native": "1"}
+
+        slice_queue.reset_for_tests()
+        try:
+            with mock.patch("server.final_gcode.validate_final_gcode", spy), mock.patch(
+                "server.app.slice_stl", fake
+            ):
+                client = TestClient(app)
+                for printer in ("apex_v2", "apex_v1"):
+                    with self.subTest(printer=printer, mode="sync"):
+                        before = len(calls)
+                        sync = client.post(
+                            "/v1/slice",
+                            data={"profile_id": PROFILE, "printer": printer, "material": "apex_core"},
+                            files={"model": ("synthetic.stl", b"solid s\nendsolid s\n", "model/stl")},
+                        )
+                        self.assertEqual(sync.status_code, 200, sync.text)
+                        self.assertEqual(len(calls) - before, 1)
+                        checked_printer, checked = calls[-1]
+                        self.assertEqual(checked_printer, printer)
+                        self.assertEqual(sync.text, checked)
+                    with self.subTest(printer=printer, mode="async"):
+                        before = len(calls)
+                        accepted = client.post(
+                            "/v1/slice/jobs",
+                            data={"profile_id": PROFILE, "printer": printer, "material": "apex_core"},
+                            files={"model": ("synthetic.stl", b"solid s\nendsolid s\n", "model/stl")},
+                        )
+                        self.assertEqual(accepted.status_code, 202, accepted.text)
+                        job_id = accepted.json()["job_id"]
+                        deadline = time.monotonic() + 5
+                        body = {}
+                        while time.monotonic() < deadline:
+                            body = client.get(f"/v1/slice/jobs/{job_id}").json()
+                            if body["status"] in ("succeeded", "failed"):
+                                break
+                            time.sleep(0.02)
+                        result = client.get(f"/v1/slice/jobs/{job_id}/result")
+                        self.assertEqual(body["status"], "succeeded", body)
+                        self.assertEqual(result.status_code, 200, result.text)
+                        self.assertEqual(len(calls) - before, 1)
+                        checked_printer, checked = calls[-1]
+                        self.assertEqual(checked_printer, printer)
+                        self.assertEqual(result.text, checked)
+        finally:
+            slice_queue.wait_idle(3)
+            slice_queue.reset_for_tests()
+
     def test_http_slice_and_jobs_reject_both_printers(self):
         from fastapi.testclient import TestClient
 

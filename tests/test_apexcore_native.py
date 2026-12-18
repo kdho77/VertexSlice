@@ -2095,7 +2095,11 @@ class NativeGeometryTest(unittest.TestCase):
                     self.assertNotIn("\nM562", "\n" + text)
                     self.assertNotIn("\nM567", "\n" + text)
                     self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
-                    self.assertIn("G1 E-1.5 F1800", text)
+                    # In-layer 1.5 mm retracts fire only when a travel leaves the
+                    # part. This sample is one island, so the count matches the
+                    # no-modifier slice. The end-of-file retract stays.
+                    self.assertEqual(text.count("G1 E-1.5 F1800"), base_text.count("G1 E-1.5 F1800"))
+                    self.assertIn("G1 E-1 ; Retract 1mm", text)
                     ignored = verify_sliced_regions(
                         src, base_text, material="apex_core", global_density_pct=26, engine="native"
                     )
