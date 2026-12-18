@@ -2176,6 +2176,7 @@ def _travel_cache(material, walls=None):
         components = _components(material)
     return {
         "material": material,
+        "grown": grown,
         "ready": ready,
         "components": components,
         "covers": [(poly, poly.buffer(0.2)) for poly in components],
@@ -2303,6 +2304,10 @@ def _polygon_parts(polys):
 def _plan_cache(plan):
     """One travel cache per layer. The seam move and the layer entry were rebuilding it."""
     cached = plan.get("_travel")
+    if cached is not None and cached.get("ready") is None and cached.get("grown") is not None:
+        # A forked draft drops the prepared outline so the plan can be sent
+        # home. Preparing the same buffer again is the same cover test.
+        cached["ready"] = prep(cached["grown"])
     if cached is None:
         cached = _travel_cache(plan.get("material"), _wall_lines(plan))
         # Pinned outer centerlines, so a belt seam at Y 0.090 is on the wall
@@ -6031,6 +6036,29 @@ def _wipe_back_to_seam(moves, end, seam):
     return None
 
 
+def _close_layer_seam(plan, moves):
+    """Return to this layer's seam when the nozzle did not finish on it.
+
+    The butt joint already closed on the wall start, and the nozzle is on
+    the inward step. A chord back to that start leaves the centerline, so
+    that case is left for the next layer to begin inside the loop.
+    """
+    end = _end_point(moves)
+    cache = _plan_cache(plan)
+    seam = _seam_point(plan, end, cache)
+    if (
+        seam is None
+        or end is None
+        or math.hypot(seam[0] - end[0], seam[1] - end[1]) <= 0.05
+        or _wipe_back_to_seam(moves, end, seam) is not None
+    ):
+        return moves
+    outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else plan["material"]
+    path, kind = _connect(end, seam, cache, outer)
+    moves.append(("travel", path, None, PROD_TRAVEL, kind))
+    return moves
+
+
 def _end_point(moves):
     """Where the nozzle actually is after the last move.
 
@@ -8852,6 +8880,229 @@ def _retract_summary(entries) -> dict:
 # ApexCore toolpath. Comfort matches it. Forge and Bounce only change emit settings.
 _CORE_TOOLPATH_MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce")
 
+# Forked workers read this. It is set only for the duration of one pool.
+_CORE_DRAFT_JOB = None
+
+
+def _core_layers_parallel(count: int, profile) -> bool:
+    """Plan each layer on its own core.
+
+    The spacing path's gyroid, the seam close, and the wall check do not
+    read the previous layer. Layer entry still runs in order, because it
+    starts where the previous layer finished. Fixed-gyroid and ApexLight
+    stay on the one-core loop: those paths replan a shadow field from the
+    running nozzle state. ``VERTEXSLICE_LAYER_PARALLEL=0`` is the kill switch.
+    Forking from a worker thread is not safe, so a threaded server stays
+    on the one-core loop.
+    """
+    if profile is not None or count < 48:
+        return False
+    if os.environ.get("VERTEXSLICE_LAYER_PARALLEL", "1").strip() == "0":
+        return False
+    if fixed_gyroid_enabled():
+        return False
+    if (os.cpu_count() or 1) < 2:
+        return False
+    import threading
+
+    # Fork copies only the calling thread. Another Python thread can hold a
+    # lock the child then waits on. The slice child is one thread; a server
+    # that already started its pool stays on the one-core loop.
+    if threading.active_count() != 1:
+        return False
+    return threading.current_thread() is threading.main_thread()
+
+
+def _core_draft_range(bounds):
+    start, stop = bounds
+    job = _CORE_DRAFT_JOB
+    sections = job["sections"]
+    modifiers = job["modifiers"]
+    shells = job["shells"]
+    density = job["density"]
+    wall_loops = job["wall_loops"]
+    retract_on = job["retract_on"]
+    drafted = []
+    gyroid_s = 0.0
+    layer_plan_s = 0.0
+    travel_s = 0.0
+    for ordinal in range(start, stop):
+        clock = PhaseClock(True)
+        plan = _plan_layer(
+            sections[ordinal],
+            bottom_shell=shells[ordinal],
+            density_percent=density,
+            modifiers=modifiers[ordinal],
+            material_profile=None,
+            phase_clock=clock,
+            wall_loops=wall_loops,
+        )
+        token = clock.begin("travel_s")
+        moves = _emit_paths(sections[ordinal], plan, None, retract_optimize=retract_on)
+        clock.end(token)
+        slow_token = clock.begin("layer_plan_s")
+        moves, _scale = _slow(moves, MIN_LAYER_S)
+        clock.end(slow_token)
+        # The seam close uses this layer's end and outline. Prepending the
+        # next layer's entry does not move that end, so the parent would
+        # append the same travel after the entry.
+        seam_token = clock.begin("travel_s")
+        _close_layer_seam(plan, moves)
+        clock.end(seam_token)
+        summary = clock.summary() or {}
+        gyroid_s += summary.get("gyroid_s", 0.0)
+        layer_plan_s += summary.get("layer_plan_s", 0.0)
+        travel_s += summary.get("travel_s", 0.0)
+        # Prepared outlines do not travel back to the parent. The buffered
+        # polygons do, and the parent prepares those same polygons again.
+        cached = plan.get("_travel")
+        if isinstance(cached, dict):
+            keep = (
+                "material",
+                "grown",
+                "components",
+                "covers",
+                "walls",
+                "wall_outers",
+                "wall_inners",
+                "inner_walls",
+                "inner_vertices",
+                "leak_grown",
+                "holes",
+                "selective_grown",
+            )
+            plan["_travel"] = {key: cached[key] for key in keep if key in cached}
+        drafted.append((plan, moves))
+    handle = job["dir"] / f"{start}.pkl"
+    import pickle
+
+    handle.write_bytes(pickle.dumps((drafted, gyroid_s, layer_plan_s, travel_s), protocol=pickle.HIGHEST_PROTOCOL))
+    return str(handle)
+
+
+def _split_ranges(count: int, workers: int):
+    size = (count + workers - 1) // workers
+    return [(start, min(count, start + size)) for start in range(0, count, size)]
+
+
+def _parallel_core_drafts(sections, modifiers, shells, density, wall_loops, retract_on):
+    """One draft per layer, in layer order. Wall time is scaled into the phases."""
+    global _CORE_DRAFT_JOB
+    import pickle
+    import tempfile
+
+    folder = Path(tempfile.mkdtemp(prefix="vs-layer-"))
+    _CORE_DRAFT_JOB = {
+        "sections": sections,
+        "modifiers": modifiers,
+        "shells": shells,
+        "density": int(density),
+        "wall_loops": wall_loops,
+        "retract_on": retract_on,
+        "dir": folder,
+    }
+    workers = min(4, os.cpu_count() or 1, len(sections))
+    ranges = _split_ranges(len(sections), workers)
+    started = time.perf_counter()
+    try:
+        import multiprocessing as mp
+
+        with mp.get_context("fork").Pool(workers) as pool:
+            paths = pool.map(_core_draft_range, ranges)
+        drafts = []
+        gyroid_s = 0.0
+        layer_plan_s = 0.0
+        travel_s = 0.0
+        for name in paths:
+            drafted, gyroid, layer_plan, travel = pickle.loads(Path(name).read_bytes())
+            drafts.extend(drafted)
+            gyroid_s += gyroid
+            layer_plan_s += layer_plan
+            travel_s += travel
+    finally:
+        _CORE_DRAFT_JOB = None
+        for child in folder.glob("*.pkl"):
+            child.unlink(missing_ok=True)
+        folder.rmdir()
+    wall = time.perf_counter() - started
+    total = gyroid_s + layer_plan_s + travel_s
+    if total > 1e-9:
+        scale = wall / total
+        gyroid_s *= scale
+        layer_plan_s *= scale
+        travel_s *= scale
+    return drafts, gyroid_s, layer_plan_s, travel_s
+
+
+# Forked workers read this. It is set only for the duration of one pool.
+_CORE_ENFORCE_JOB = None
+
+
+def _core_enforce_range(bounds):
+    """Enforce one contiguous run of layers and write the result for the parent."""
+    start, stop = bounds
+    job = _CORE_ENFORCE_JOB
+    layers = job["layers"]
+    sections = job["sections"]
+    zones = job["zones"]
+    enforced = []
+    skipped_all = []
+    for ordinal in range(start, stop):
+        before = set(_SKIP_INWARD)
+        section = sections[ordinal]
+        result = _enforce_apexlight_zero_cross(
+            layers[ordinal],
+            {"index": section["index"], "c": section["c"]},
+            zones[ordinal],
+        )
+        skipped = []
+        for index, (kind, pts, _width, _speed, _tag) in enumerate(result):
+            if kind in ("outer", "inner") and id(pts) in _SKIP_INWARD and id(pts) not in before:
+                skipped.append(index)
+        enforced.append(result)
+        skipped_all.append(skipped)
+    handle = job["dir"] / f"{start}.pkl"
+    import pickle
+
+    handle.write_bytes(pickle.dumps((enforced, skipped_all), protocol=pickle.HIGHEST_PROTOCOL))
+    return str(handle)
+
+
+def _parallel_enforce(layers, sections, zones):
+    """Enforce every layer on its own core. The parent applies the wipe skips."""
+    global _CORE_ENFORCE_JOB
+    import pickle
+    import tempfile
+
+    folder = Path(tempfile.mkdtemp(prefix="vs-enforce-"))
+    _CORE_ENFORCE_JOB = {
+        "layers": layers,
+        "sections": sections,
+        "zones": zones,
+        "dir": folder,
+    }
+    workers = min(4, os.cpu_count() or 1, len(layers))
+    ranges = _split_ranges(len(layers), workers)
+    try:
+        import multiprocessing as mp
+
+        with mp.get_context("fork").Pool(workers) as pool:
+            paths = pool.map(_core_enforce_range, ranges)
+        enforced = [None] * len(layers)
+        skipped = [None] * len(layers)
+        for bounds, name in zip(ranges, paths):
+            start, _stop = bounds
+            drafted, skipped_all = pickle.loads(Path(name).read_bytes())
+            for offset, (moves, skip_at) in enumerate(zip(drafted, skipped_all)):
+                enforced[start + offset] = moves
+                skipped[start + offset] = skip_at
+    finally:
+        _CORE_ENFORCE_JOB = None
+        for child in folder.glob("*.pkl"):
+            child.unlink(missing_ok=True)
+        folder.rmdir()
+    return enforced, skipped
+
 
 def _settle_layer_entry(entry, plan, prev_moves, prev_plan, moves):
     """Walk a layer entry the new outline cannot contain.
@@ -8984,23 +9235,36 @@ def build_gcode(
     finally:
         clock.end(section_token)
     count = len(sections)
-    plans = []
-    shells = []
-    for ordinal, section in enumerate(sections):
-        bottom = ordinal < BOTTOM_SHELL_LAYERS
-        top = TOP_SHELL_LAYERS > 0 and ordinal >= count - TOP_SHELL_LAYERS
-        shells.append(bottom or top)
-        plans.append(
-            _plan_layer(
-                section,
-                bottom_shell=bottom or top,
-                density_percent=int(density_percent),
-                modifiers=modifiers[ordinal],
-                material_profile=profile,
-                phase_clock=clock,
-                wall_loops=wall_loops,
-            )
+    shells = [
+        ordinal < BOTTOM_SHELL_LAYERS or (TOP_SHELL_LAYERS > 0 and ordinal >= count - TOP_SHELL_LAYERS)
+        for ordinal in range(count)
+    ]
+    # Retract ordering is read here so a parallel draft uses the same flag
+    # the move loop would have passed to _emit_paths.
+    retract_on = resolve_flag(retract_optimize, "VERTEXSLICE_RETRACT_OPTIMIZE")
+    drafts = None
+    if _core_layers_parallel(count, profile):
+        drafts, gyroid_s, layer_plan_s, travel_s = _parallel_core_drafts(
+            sections, modifiers, shells, int(density_percent), wall_loops, retract_on
         )
+        clock.add("gyroid_s", gyroid_s)
+        clock.add("layer_plan_s", layer_plan_s)
+        clock.add("travel_s", travel_s)
+        plans = [plan for plan, _moves in drafts]
+    else:
+        plans = []
+        for ordinal, section in enumerate(sections):
+            plans.append(
+                _plan_layer(
+                    section,
+                    bottom_shell=shells[ordinal],
+                    density_percent=int(density_percent),
+                    modifiers=modifiers[ordinal],
+                    material_profile=profile,
+                    phase_clock=clock,
+                    wall_loops=wall_loops,
+                )
+            )
     # ApexLight does not print a leading slice that never meets the belt.
     # The toe cap's first plane can be only the tip of the CAD leader, with
     # its lowest point well above Y 0.090. Emitting it, or drawing a bead
@@ -9029,12 +9293,16 @@ def build_gcode(
     match_spacing = profile is None or profile.match_spacing_slowdown
     infill_mm_s = None if profile is None else profile.infill_mm_s
     wall_tol = resolve_wall_simplify_mm(wall_simplify_mm)
-    retract_on = resolve_flag(retract_optimize, "VERTEXSLICE_RETRACT_OPTIMIZE")
     motion_on = resolve_flag(motion_optimize, "VERTEXSLICE_MOTION_OPTIMIZE")
     # Zero-cross and open-air retracts are on for every native material
     # unless a kill switch is set. A travel that stays inside one island
     # does not retract, on ApexCore or on ApexLight.
     avoid_walls = zero_cross_enabled()
+    # Enforcement reads only this layer's walls. The entry that is parked on
+    # the previous layer is appended after that layer was enforced, so it is
+    # held out of the pool and written back on the parent.
+    parallel_enforce = drafts is not None and avoid_walls
+    held_tails = []
     selective = selective_retract_enabled()
     filament_flow = 1.0 if profile is None else float(profile.filament_flow)
     wall_stats = {
@@ -9044,17 +9312,22 @@ def build_gcode(
         "max_deviation_mm": 0.0,
         "max_volume_deviation_pct": 0.0,
     }
-    for section, plan, mods, is_shell in zip(sections, plans, modifiers, shells):
+    for ordinal, (section, plan, mods, is_shell) in enumerate(zip(sections, plans, modifiers, shells)):
         # The first emitted ApexLight layer starts on the belt point of its
         # own outer wall. The seam moves there. The wall is not extended.
         if profile is not None and not first_printed:
             seat_token = clock.begin("layer_plan_s")
             _seat_first_wall_on_belt(plan)
             clock.end(seat_token)
-        travel_token = clock.begin("travel_s")
-        moves = _emit_paths(section, plan, infill_mm_s, retract_optimize=retract_on)
-        clock.end(travel_token)
-        has_gyroid = any(kind == "gyroid" for kind, _pts, _w, _s, _tag in moves)
+        if drafts is not None:
+            _draft_plan, moves = drafts[ordinal]
+            plan = _draft_plan
+            has_gyroid = False
+        else:
+            travel_token = clock.begin("travel_s")
+            moves = _emit_paths(section, plan, infill_mm_s, retract_optimize=retract_on)
+            clock.end(travel_token)
+            has_gyroid = any(kind == "gyroid" for kind, _pts, _w, _s, _tag in moves)
         if (
             use_fixed
             and match_spacing
@@ -9082,7 +9355,7 @@ def build_gcode(
             scale_token = clock.begin("layer_plan_s")
             moves = _scale_extrusion(moves, scale)
             clock.end(scale_token)
-        else:
+        elif drafts is None:
             slow_token = clock.begin("layer_plan_s")
             moves, _scale = _slow(moves, MIN_LAYER_S)
             clock.end(slow_token)
@@ -9108,26 +9381,19 @@ def build_gcode(
         # case. A heel cup or arch overhang lifts the next seam off that
         # line, and the old belt face is then outside the new 0.6 mm rim.
         if entry is not None and moves_by_layer and prev_plan is not None:
+            before_tail = len(moves_by_layer[-1])
             entry = _settle_layer_entry(entry, plan, moves_by_layer[-1], prev_plan, moves)
+            if parallel_enforce and len(moves_by_layer[-1]) > before_tail:
+                held_tails[-1].extend(moves_by_layer[-1][before_tail:])
+                del moves_by_layer[-1][before_tail:]
         if entry is not None:
             moves = [entry] + moves
         # Finish on this layer's seam. The next belt advance then starts on the
         # bottom face, which is where the printed reference advances the belt.
-        end = _end_point(moves)
-        cache = _plan_cache(plan)
-        seam = _seam_point(plan, end, cache)
-        # The butt joint already closed on this wall's start, and the nozzle
-        # is on the inward step. A chord back to that start leaves the
-        # centerline. The next layer begins inside the loop.
-        if (
-            seam is not None
-            and end is not None
-            and math.hypot(seam[0] - end[0], seam[1] - end[1]) > 0.05
-            and _wipe_back_to_seam(moves, end, seam) is None
-        ):
-            outer = max(plan["outers"], key=lambda g: g.area) if plan["outers"] else plan["material"]
-            path, kind = _connect(end, seam, cache, outer)
-            moves.append(("travel", path, None, PROD_TRAVEL, kind))
+        # A parallel draft already closed the seam. The entry was prepended
+        # above and does not move the end the seam was planned from.
+        if drafts is None:
+            _close_layer_seam(plan, moves)
         if wall_tol > 0:
             moves, layer_stats = _apply_wall_simplify(moves, wall_tol, filament_flow)
             # Simplify moves the inner wall after the comb was built. Seat the
@@ -9139,14 +9405,30 @@ def build_gcode(
                     wall_stats[key] = max(wall_stats[key], layer_stats[key])
                 else:
                     wall_stats[key] += layer_stats[key]
-        if avoid_walls:
+        if avoid_walls and not parallel_enforce:
             moves = _enforce_apexlight_zero_cross(
                 moves, {"index": section["index"], "c": section["c"]}, plan.get("material")
             )
         clock.end(route_token)
         moves_by_layer.append(moves)
+        if parallel_enforce:
+            held_tails.append([])
         prev = _end_point(moves) or prev
         prev_plan = plan
+    if parallel_enforce:
+        enforce_started = time.perf_counter()
+        enforced, skipped = _parallel_enforce(
+            moves_by_layer,
+            sections,
+            [plan.get("material") for plan in plans],
+        )
+        clock.add("travel_s", time.perf_counter() - enforce_started)
+        for index, (moves, skip_at) in enumerate(zip(enforced, skipped)):
+            for wall_index in skip_at:
+                kind, pts, _width, _speed, _tag = moves[wall_index]
+                if kind in ("outer", "inner"):
+                    _SKIP_INWARD.add(id(pts))
+            moves_by_layer[index] = list(moves) + held_tails[index]
     emit_token = clock.begin("emit_s")
     out = _Out()
     if profile is not None:

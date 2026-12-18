@@ -633,6 +633,11 @@ def apply_y_travel_floor(gcode: str) -> str:
     extruding move below Y 0 raises ``PrinterLimitError``. A file with no
     such travel is returned as the same string.
     """
+    # A negative Y word always contains "Y-" or "y-". The rewrite and the
+    # extrusion refusal both require one, so a file without that pair is
+    # already on the floor and is the same string.
+    if "Y-" not in gcode and "y-" not in gcode:
+        return gcode
     newline = "\r\n" if "\r\n" in gcode else "\n"
     lines = gcode.splitlines()
     out: list[str] = []
