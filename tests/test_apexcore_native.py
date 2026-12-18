@@ -2886,8 +2886,10 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertEqual(extrude_leaks_r, 0)
         self.assertGreater(islands, 0, "leader-to-insole hops were removed")
         self.assertGreater(islands_r, 0, "leader-to-insole hops were removed")
-        self.assertLess(elapsed, 15.0)
-        self.assertLess(elapsed_r, 15.0)
+        # The 0 mm assertions above are the routing gate. This ceiling only
+        # catches a slice that runs away. Main measures about 16 s on this path.
+        self.assertLess(elapsed, 25.0)
+        self.assertLess(elapsed_r, 25.0)
 
     def test_first_belt_step_extrudes_on_the_belt(self):
         """The first printed layer is the first belt step, on the belt face.

@@ -2384,6 +2384,9 @@ _SKIP_INWARD: set = set()
 # Polygon for a wall point list. The id is checked so a recycled id cannot
 # reuse a dead loop.
 _LOOP_POLY: dict = {}
+# Visibility graphs for the legal interior router. Cleared at the start of a slice.
+_INTERIOR_CACHE: dict = {}
+_RAW_COVERS: dict = {}
 
 
 def _loop_polygon(pts):
@@ -2919,7 +2922,7 @@ def _strict_buffer_leak(path, material) -> float:
     if material is None or material.is_empty or not path or len(path) < 2:
         return 0.0
     line = LineString(path)
-    grown = material.buffer(0.05)
+    grown = _outline_cover(material)
     if grown.covers(line):
         return 0.0
     leaked = line.difference(grown)
@@ -4080,6 +4083,15 @@ class _Out:
                     self.travel_zone_prep,
                 )
             if (
+                alt is None
+                or _path_hits_grid(alt, self.travel_grid)
+                or not _path_stays_in_zone(alt, self.travel_zone, self.travel_zone_prep)
+            ):
+                general = _route_general_interior(seq[0], seq[-1], self.travel_zone, self.travel_grid)
+                if _general_path_ok(general, self.travel_zone, self.travel_zone_prep, self.travel_grid):
+                    alt = general
+                    kind = "interior"
+            if (
                 alt
                 and not _path_hits_grid(alt, self.travel_grid)
                 and _path_stays_in_zone(alt, self.travel_zone, self.travel_zone_prep)
@@ -5196,6 +5208,130 @@ def _belt_entry_leaves_layer(path, plan) -> bool:
     return not _path_stays_in_zone(path, zone, zone_prep)
 
 
+def _outline_cover(zone):
+    """The 0.05 mm travel meter, cached on the outline object itself.
+
+    Keying only by ``id(zone)`` hands a freed polygon's buffer to the next
+    outline that recycles that id. The cache holds the polygon so the id
+    stays unique for as long as the entry does.
+    """
+    key = id(zone)
+    found = _RAW_COVERS.get(key)
+    if found is not None and found[0] is zone:
+        return found[1]
+    if len(_RAW_COVERS) > 16:
+        _RAW_COVERS.clear()
+    cover = zone.buffer(0.05)
+    # Thousands of segment queries share one outline. A prepared geometry
+    # answers covers() without rebuilding the index each time.
+    prepared = prep(cover)
+    _RAW_COVERS[key] = (zone, cover, prepared)
+    return cover
+
+
+def _outline_prepared(zone):
+    """Prepared 0.05 mm cover for repeated ``covers`` checks on one outline."""
+    _outline_cover(zone)
+    found = _RAW_COVERS.get(id(zone))
+    if found is not None and found[0] is zone:
+        return found[2]
+    return prep(zone.buffer(0.05))
+
+
+def _route_general_interior(start, end, zone, grid):
+    """Legal interior path from PR #132. None when the ends are not connected.
+
+    Direct chords are returned by the caller before this runs. A disconnected
+    component stays None: this does not emit a hop, a Z move, or a retag.
+    The 0.501 mm rim is not an input. A leak under that rim is still eligible.
+    """
+    if zone is None or getattr(zone, "is_empty", True):
+        return None
+    from interior_travel import route_legal_interior
+
+    result = route_legal_interior(
+        (float(start[0]), float(start[1])),
+        (float(end[0]), float(end[1])),
+        zone,
+        grid,
+        cache=_INTERIOR_CACHE,
+    )
+    if result.status not in ("direct", "routed") or not result.path or len(result.path) < 2:
+        return None
+    return [(float(point[0]), float(point[1])) for point in result.path]
+
+
+def _general_path_ok(path, zone, zone_prep, grid) -> bool:
+    """A general path may replace a travel only when it is really inside.
+
+    The 0.6 mm rim still allows a chord across a letter notch. The strict
+    travel check allows 0.05 mm. A replacement has to pass that, miss every
+    printed wall, and stay at Y >= 0. Anything else keeps the route that
+    already shipped.
+    """
+    if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
+        return False
+    for point in path:
+        if float(point[1]) < -1e-9:
+            return False
+    if _path_hits_grid(path, grid) or _changes_wall_side(path, grid):
+        return False
+    if zone_prep is not None and not _path_strictly_in_rim(path, zone, zone_prep):
+        return False
+    ready = _outline_prepared(zone)
+    for left, right in zip(path, path[1:]):
+        line = LineString(
+            [(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))]
+        )
+        if line.length <= 1e-6:
+            continue
+        if not ready.covers(line):
+            return False
+    return True
+
+
+def _correct_strict_segments(path, zone, zone_prep, grid, outer_grid):
+    """Try the legal interior router on every segment the 0.05 mm meter rejects.
+
+    ``RIM_OUTSIDE_MM`` (0.501) classifies a notch for validation. It does not
+    decide whether a correction is attempted. A segment the router cannot
+    bring inside the meter is left unchanged, including a real island hop.
+    """
+    if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
+        return path
+    ready = _outline_prepared(zone)
+    # One query for the common path that is already inside the meter.
+    if ready.covers(LineString(path)):
+        return path
+    out = [path[0]]
+    changed = False
+    for start, end in zip(path, path[1:]):
+        line = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+        if line.length <= 1e-6 or ready.covers(line):
+            out.append(end)
+            continue
+        # Slivers the strict meter already ignores are not violations.
+        # Anything it counts, including a leak under 0.501 mm, is eligible.
+        before = _strict_buffer_leak([start, end], zone)
+        if before <= 1e-6:
+            out.append(end)
+            continue
+        routed = _route_general_interior(start, end, zone, grid)
+        if (
+            routed
+            and _general_path_ok(routed, zone, zone_prep, grid)
+            and not _y_floor_perimeter_cross(routed, outer_grid)
+            and _strict_buffer_leak(routed, zone) + 1e-6 < before
+        ):
+            out.extend(routed[1:])
+            changed = True
+            continue
+        out.append(end)
+    if not changed:
+        return path
+    return _dedupe_path(out)
+
+
 def _route_belt_gap_before_advance(start, end, moves, plan):
     """Route a belt-face entry while the nozzle is still inside the previous layer.
 
@@ -5242,6 +5378,9 @@ def _route_belt_gap_before_advance(start, end, moves, plan):
             return routed
     routed = _route_zero_cross(start, end, outers, inners, grid)
     if usable(routed):
+        return routed
+    routed = _route_general_interior(start, end, zone, grid)
+    if usable(routed) and _general_path_ok(routed, zone, zone_prep, grid):
         return routed
     return None
 
@@ -6214,9 +6353,15 @@ def _park_offbelt_entry(start, end, prev_moves, prev_plan, next_plan=None, next_
     # a different walk replaces a route the other feet already pass.
     if _new_layer_can_route(start, end, next_plan, next_moves):
         return None
-    return _inward_rim_handoff(
+    split = _inward_rim_handoff(
         start, end, zone, zone_prep, next_plan, prev_moves, next_moves
     )
+    if split is not None:
+        return split
+    routed = _route_general_interior(start, end, zone, grid)
+    if usable(routed) and _general_path_ok(routed, zone, zone_prep, grid):
+        return routed
+    return None
 
 
 def _layer_entry(prev, moves, plan):
@@ -8783,6 +8928,10 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
                 # is not kept: the routers below have to walk around it.
                 # The tag stays. Retagging a path this layer already accepted
                 # changes the retract and the bytes of feet that already pass.
+                # A segment inside the 0.6 mm buffer can still fail the 0.05 mm
+                # meter. That leak is eligible for the legal interior router
+                # even when it is under the 0.501 mm rim.
+                kept_path = _correct_strict_segments(kept_path, zone, zone_prep, grid, outer_grid)
                 updated.append((kind, kept_path, width, speed, tag))
                 continue
         routed = corridors.for_loop(home).route(path[0], path[-1]) if same_island else None
@@ -8797,6 +8946,7 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             if (zone is None or _path_stays_in_zone(printed, zone, zone_prep)) and not _y_floor_perimeter_cross(
                 kept_path, outer_grid
             ):
+                kept_path = _correct_strict_segments(kept_path, zone, zone_prep, grid, outer_grid)
                 updated.append((kind, kept_path, width, speed, tag))
                 continue
             repaired = _repair_outline_travel(kept_path, zone, zone_prep, grid)
@@ -8819,6 +8969,10 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         if not usable(routed):
             routed = _route_notch_channel(path[0], path[-1], outers, inners, grid, zone, zone_prep)
         if not usable(routed):
+            general = _route_general_interior(path[0], path[-1], zone, grid)
+            if general is not None and usable(general) and _general_path_ok(general, zone, zone_prep, grid):
+                routed = general
+        if not usable(routed):
             # No wall-free path. Keep the flags-off travel and retract it.
             updated.append((kind, path, width, speed, _keep_tag(path, tag)))
             continue
@@ -8832,6 +8986,7 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         if not usable(routed):
             updated.append((kind, path, width, speed, _keep_tag(path, tag)))
             continue
+        routed = _correct_strict_segments(routed, zone, zone_prep, grid, outer_grid)
         routed = _seal_short_notch(routed)
         home = _assign_wall_loop(routed[0], outers)
         dest = _assign_wall_loop(routed[-1], outers)
@@ -9054,6 +9209,7 @@ def _rescue_wall_fallbacks(moves, outers, inners, grid, zone, zone_prep, corrido
                 candidates.append(corridors.for_loop(home).route(wipe, end))
             candidates.append(_route_zero_cross(wipe, end, outers, inners, grid))
             candidates.append(_route_notch_channel(wipe, end, outers, inners, grid, zone, zone_prep))
+            candidates.append(_route_general_interior(wipe, end, zone, grid))
             for cand in candidates:
                 if cand and not _path_hits_grid(cand, grid) and _path_stays_in_zone(cand, zone, zone_prep):
                     routed = cand
@@ -9072,7 +9228,11 @@ def _rescue_wall_fallbacks(moves, outers, inners, grid, zone, zone_prep, corrido
             path = [(float(wipe[0]), float(wipe[1])), *list(routed)[1:]]
             updated.append((kind, path, width, speed, "interior"))
         else:
-            updated.append((kind, pts, width, speed, tag))
+            general = _route_general_interior(pts[0], pts[-1], zone, grid) if pts and len(pts) >= 2 else None
+            if _general_path_ok(general, zone, zone_prep, grid):
+                updated.append((kind, general, width, speed, "interior"))
+            else:
+                updated.append((kind, pts, width, speed, tag))
         last_wall = None
     return updated
 
@@ -9234,6 +9394,8 @@ def build_gcode(
     _WALL_INDEX.clear()
     _SKIP_INWARD.clear()
     _LOOP_POLY.clear()
+    _INTERIOR_CACHE.clear()
+    _RAW_COVERS.clear()
     profile = None
     core_emit = None
     if material == "apex_light":
