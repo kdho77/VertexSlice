@@ -2018,7 +2018,11 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertEqual(stats["native_foot"], "LEFT")
         self.assertLess(stats["elapsed_s"], 15.0)
         self.assertIn("sparse infill 26% gyroid. regions 20%, 38%.", text)
-        self.assertIn("G1 E-1.5 F1800", text)
+        # Heel and forefoot are density zones inside one insole outline.
+        # A travel that stays in that outline does not retract: this slice
+        # emits no in-layer G1 E-1.5 F1800. The end-of-file retract stays.
+        self.assertEqual(text.count("G1 E-1.5 F1800"), 0)
+        self.assertIn("G1 E-1 ; Retract 1mm", text)
 
     def test_soft_pad_modifier_passes_production_validator(self):
         """POST /v1/slice of a 20% pad on the 26% profile must satisfy the regional check.
@@ -2095,7 +2099,11 @@ class NativeGeometryTest(unittest.TestCase):
                     self.assertNotIn("\nM562", "\n" + text)
                     self.assertNotIn("\nM567", "\n" + text)
                     self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
-                    self.assertIn("G1 E-1.5 F1800", text)
+                    # In-layer 1.5 mm retracts fire only when a travel leaves the
+                    # part. This sample is one island, so the count matches the
+                    # no-modifier slice. The end-of-file retract stays.
+                    self.assertEqual(text.count("G1 E-1.5 F1800"), base_text.count("G1 E-1.5 F1800"))
+                    self.assertIn("G1 E-1 ; Retract 1mm", text)
                     ignored = verify_sliced_regions(
                         src, base_text, material="apex_core", global_density_pct=26, engine="native"
                     )
