@@ -80,7 +80,7 @@ def slice_stl(
     if not stl_path.is_file():
         raise FileNotFoundError(stl_path)
 
-    if material in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"):
+    if material in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon"):
         from server.chains import run_material_chain
 
         return run_material_chain(

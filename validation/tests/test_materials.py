@@ -70,6 +70,7 @@ def test_registry_and_api_contract() -> list[str]:
         "apex_forge": ("ApexForge", 245, 0),
         "apex_bounce": ("ApexBounce", 220, 70),
         "apex_light": ("ApexLight", 260, 0),
+        "apex_vylon": ("ApexVylon", 255, 0),
     }
     if set(mats) != set(expect):
         fails.append(f"material ids {sorted(mats)} != {sorted(expect)}")
@@ -115,6 +116,9 @@ def test_registry_and_api_contract() -> list[str]:
         fails.append("apex_light did not select ApexLight.json")
     elif not light.process_overrides or light.process_overrides.get("wall_loops") != "2":
         fails.append("apex_light missing 2-wall process override")
+    vylon = get_profile("apex-v2-insole-95a", material="apex_vylon")
+    if vylon is None or vylon.filament.name != "ApexVylon.json":
+        fails.append("apex_vylon did not select ApexVylon.json")
     return fails
 
 
@@ -135,7 +139,7 @@ def test_http_400_and_materials_endpoint() -> list[str]:
     if body.get("default") != "apex_core":
         fails.append(f"GET /v1/materials default {body.get('default')!r}")
     ids = [m["id"] for m in body.get("materials") or []]
-    if ids != ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"]:
+    if ids != ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon"]:
         fails.append(f"GET /v1/materials ids {ids}")
     bad = client.post(
         "/v1/slice",
@@ -189,7 +193,7 @@ def test_profile_temps_and_print_start() -> list[str]:
             fails.append(f"ApexCore differs from 95A at {k}: {core_named.get(k)!r} vs {v!r}")
             break
 
-    for mid in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"):
+    for mid in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon"):
         spec = resolve_material(mid)
         flat = _flatten(spec.filament)
         nozzle, bed = filament_temps(flat)

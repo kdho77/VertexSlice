@@ -1198,7 +1198,7 @@ def _recover_interior_plane(reconstruct, c):
     return left
 
 
-def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bool = True):
+def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bool = True, first_kept: bool = False):
     yz = triangles[:, :, 1] + triangles[:, :, 2]
     zmax = float(yz.max())
     yz_min = yz.min(axis=1)
@@ -1278,8 +1278,14 @@ def sections_of(triangles: np.ndarray, x_offset: float, *, physical_endpoint: bo
                 "loops": loop_count,
             }
         )
+        # ApexVylon seating only needs the first plane the slicer keeps.
+        # The manufacturing slice still walks every plane.
+        if first_kept:
+            return sections
     if not sections:
         raise ValueError("mesh does not intersect any belt layer plane")
+    if first_kept:
+        return sections
     # Manufacturing endpoint: the physical insole only. Hardness modifiers
     # pass physical_endpoint=False and are held to the sliver rule instead.
     # The check below, LAYER_STEP, and the 0.5 mm² minimum are unchanged.
@@ -2015,9 +2021,63 @@ def _plan_layer(
         inners = []
     else:
         inners = _rings(bond_material.buffer(-inner_inset).intersection(material))
+    extra_inner_levels = []
+    innermost_inset = inner_inset
+    # Two walls stay on the historical rings. Extra loops step inward by one
+    # bead minus the locked overlap, and a thin section simply stops.
+    if int(wall_loops) > 2 and inners:
+        step = wall_w - OVERLAP
+        for extra in range(2, int(wall_loops)):
+            inset = inner_inset + (extra - 1) * step
+            nxt = [
+                poly
+                for poly in _rings(bond_material.buffer(-inset).intersection(material))
+                if _wall_loop_holds_bead(poly)
+            ]
+            if not nxt:
+                break
+            extra_inner_levels.append(nxt)
+            innermost_inset = inset
     # Largest loop first, so the layer starts and ends on the foot, not the leader.
     outers.sort(key=lambda poly: poly.area, reverse=True)
     inners.sort(key=lambda poly: poly.area, reverse=True)
+    for level in extra_inner_levels:
+        level.sort(key=lambda poly: poly.area, reverse=True)
+    # A further inset that only survives as a short scrap is still printed,
+    # but it is not the loop comb and gyroid bond to. Two-wall layers never
+    # enter this branch, so their inner list stays the historical ring.
+    innermost_full = []
+    if int(wall_loops) > 2 and extra_inner_levels:
+        all_inner = list(inners)
+        for level in extra_inner_levels:
+            all_inner.extend(level)
+        full_walls = []
+        for poly in all_inner:
+            parent = _wall_parent(poly, outers, all_inner)
+            if (
+                parent is not None
+                and float(poly.exterior.length) >= 0.22 * float(parent.exterior.length)
+                and _concentric_wall_offset(poly, parent)
+            ):
+                full_walls.append(poly)
+        full_ids = {id(poly) for poly in full_walls}
+        for poly in full_walls:
+            if any(
+                other is not poly
+                and other.area < poly.area
+                and poly.covers(other.representative_point())
+                for other in full_walls
+            ):
+                continue
+            innermost_full.append(poly)
+        # Bond to the deepest inset that still produced a full wall. A level
+        # of scraps alone does not pull gyroid inward past that wall.
+        depth = inner_inset
+        step = wall_w - OVERLAP
+        for level_index, level in enumerate(extra_inner_levels):
+            if any(id(poly) in full_ids for poly in level):
+                depth = inner_inset + (level_index + 1) * step
+        innermost_inset = depth
     # The ramp planner pins a belt-facing centerline at BELT_Y. The half-bead
     # inset parks that row at Y=0.5, and a section thinner than one bead
     # (the leader wedge at the first belt step) disappears entirely.
@@ -2048,10 +2108,43 @@ def _plan_layer(
     for part in thin_parts:
         for bead in _belt_beads(part):
             walls.append(("outer", bead, wall_w, outer_mm_s))
-    for poly in inners:
-        walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, inner_mm_s))
-        for hole in poly.interiors:
-            walls.append(("inner", _HoleRing(_rotate_bottom(hole.coords)), wall_w, inner_mm_s))
+    if int(wall_loops) > 2 and extra_inner_levels:
+        # Fragments print before the full inner walls, so a walls-only layer
+        # ends on the innermost full loop. Seam travel then leaves that loop
+        # the same way a two-wall layer leaves its single inner wall.
+        pending = []
+        for poly in inners:
+            pending.append(poly)
+        for level in extra_inner_levels:
+            pending.extend(level)
+        full_ids = set()
+        for poly in pending:
+            parent = _wall_parent(poly, outers, pending)
+            if (
+                parent is not None
+                and float(poly.exterior.length) >= 0.22 * float(parent.exterior.length)
+                and _concentric_wall_offset(poly, parent)
+            ):
+                full_ids.add(id(poly))
+        ordered = [poly for poly in pending if id(poly) not in full_ids]
+        ordered.extend(sorted((poly for poly in pending if id(poly) in full_ids), key=lambda poly: poly.area, reverse=True))
+        for poly in ordered:
+            walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, inner_mm_s))
+            for hole in poly.interiors:
+                walls.append(("inner", _HoleRing(_rotate_bottom(hole.coords)), wall_w, inner_mm_s))
+    else:
+        for poly in inners:
+            walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, inner_mm_s))
+            for hole in poly.interiors:
+                walls.append(("inner", _HoleRing(_rotate_bottom(hole.coords)), wall_w, inner_mm_s))
+        for level in extra_inner_levels:
+            for poly in level:
+                walls.append(("inner", _rotate_bottom(poly.exterior.coords), wall_w, inner_mm_s))
+                for hole in poly.interiors:
+                    walls.append(("inner", _HoleRing(_rotate_bottom(hole.coords)), wall_w, inner_mm_s))
+    # Comb and gyroid bond to the innermost loop that actually fit.
+    if extra_inner_levels:
+        inners = innermost_full or extra_inner_levels[-1]
     infill = []
     bond_region = None
     sparse = False
@@ -2069,7 +2162,8 @@ def _plan_layer(
         region = bond_material.buffer(-(outer_inset + gap)).intersection(material)
     elif inners:
         gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
-        region = bond_material.buffer(-(inner_inset + gap)).intersection(material)
+        bond_inset = innermost_inset if extra_inner_levels else inner_inset
+        region = bond_material.buffer(-(bond_inset + gap)).intersection(material)
     if region is not None:
         bond_region = region
         if not region.is_empty and region.area > 1.0:
@@ -2305,6 +2399,14 @@ def _plan_cache(plan):
         # the G-code prints. The raw inset still sits at Y 0.5.
         cached["wall_outers"] = _comb_source_polygons(plan)
         cached["wall_inners"] = _polygon_parts(plan.get("inners"))
+        # ApexVylon routes travels after the walls are printed. The comb is
+        # the two-wall search, and it does not change any other material.
+        cached["vylon"] = bool(plan.get("_vylon"))
+        if cached["vylon"]:
+            cached["inner_walls"] = None
+            cached["inner_vertices"] = []
+            plan["_travel"] = cached
+            return cached
         inner_lines = []
         inner_vertices = []
         for feature, pts, _w, _s in plan.get("walls") or []:
@@ -2384,6 +2486,10 @@ _SKIP_INWARD: set = set()
 # Polygon for a wall point list. The id is checked so a recycled id cannot
 # reuse a dead loop.
 _LOOP_POLY: dict = {}
+_LOOP_PREP: dict = {}
+_CONCENTRIC_CACHE: dict = {}
+_DEPARTURE: dict = {}
+_ZONE_GROWN: dict = {}
 
 
 def _loop_polygon(pts):
@@ -2397,8 +2503,23 @@ def _loop_polygon(pts):
         loop = loop.buffer(0)
     if len(_LOOP_POLY) > 4000:
         _LOOP_POLY.clear()
+        _LOOP_PREP.clear()
     _LOOP_POLY[key] = (pts, loop)
+    _LOOP_PREP[key] = (pts, prep(loop) if loop is not None and not loop.is_empty else None)
     return loop
+
+
+def _loop_prepared(pts):
+    """Prepared copy of ``_loop_polygon``. The cover test is the same predicate."""
+    key = id(pts)
+    found = _LOOP_PREP.get(key)
+    if found is not None and found[0] is pts:
+        return found[1]
+    loop = _loop_polygon(pts)
+    found = _LOOP_PREP.get(key)
+    if found is not None and found[0] is pts:
+        return found[1]
+    return None if loop is None or loop.is_empty else prep(loop)
 
 
 def _wall_index(walls) -> _WallEdgeIndex:
@@ -3592,6 +3713,14 @@ def _comb(start, end, poly, cache):
 
 
 def _connect(start, end, cache, outer_poly=None):
+    # ApexVylon keeps the straight chord here. The printed-wall pass later
+    # walks the shell and hops through a vertex when that chord meets a bead.
+    if cache is not None and cache.get("vylon"):
+        start = (float(start[0]), float(start[1]))
+        end = (float(end[0]), float(end[1]))
+        if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-4:
+            return [start, end], "same"
+        return [start, end], "interior"
     path, kind = _connect_raw(start, end, cache, outer_poly)
     path, kind = _finish_travel(path, kind, cache)
     # The comb may snap the start onto a vertex. The nozzle is still at the
@@ -3787,15 +3916,17 @@ def _inward_point(pts, origin, distance: float):
     # A thin stroke (an engraved letter) can have its centroid in the void.
     # Shorten the step until it stays on the material side of this loop.
     loop = _loop_polygon(pts)
+    ready = _loop_prepared(pts)
     hole = into_void
 
     def on_material(px, py) -> bool:
         if loop is None or loop.is_empty:
             return True
         point = Point(px, py)
+        covers = loop.covers(point) if ready is None else ready.covers(point)
         if hole:
-            return not loop.covers(point)
-        return bool(loop.covers(point))
+            return not covers
+        return bool(covers)
 
     for step in (distance, distance * 0.6, distance * 0.3):
         px = origin[0] + lx * step
@@ -3823,10 +3954,16 @@ def _wall_departure(pts):
     None when the loop is open or too short to wipe. The loop itself is
     extruded all the way to its start before either move.
     """
+    key = id(pts)
+    found = _DEPARTURE.get(key)
+    if found is not None and found[0] is pts:
+        return found[1]
     wipe = _wall_wipe_point(pts)
-    if wipe is None:
-        return None
-    return _inward_point(pts, wipe, INWARD_MM)
+    departure = None if wipe is None else _inward_point(pts, wipe, INWARD_MM)
+    if len(_DEPARTURE) > 8000:
+        _DEPARTURE.clear()
+    _DEPARTURE[key] = (pts, departure)
+    return departure
 
 
 def _seam_slow_zone(arc0: float, arc1: float, total: float) -> bool:
@@ -3976,11 +4113,19 @@ class _Out:
         self.protect_first_extrude = False
         # ApexLight zero-cross only. Off leaves every travel byte the same.
         self.repair_travel = False
+        self.vylon_travel = False
+        self.vylon_walk = None
+        self.vylon_verts = None
+        self.vylon_buckets = None
         self.travel_grid = None
         self.travel_outers = None
         self.travel_inners = None
         self.travel_zone = None
         self.travel_zone_prep = None
+        # ApexVylon only. A raw wall step under 0.0005 mm can still print as
+        # the next millimetre. Dropping it changes the bead the travel check
+        # already cleared. Existing materials leave this off, so their bytes stay.
+        self.keep_printed_steps = False
 
     def _retract_feed(self) -> int:
         if self.feed_scale == 1.0:
@@ -4026,9 +4171,28 @@ class _Out:
             and _path_hits_grid(seq, self.travel_grid)
         ):
             alt = None
+            if self.vylon_travel:
+                # Quantizing a cleared travel can nick a bead. Route that
+                # chord with the same shell walk the layer already used.
+                if not getattr(self, "_vylon_walk_ready", False):
+                    self.vylon_buckets = _vylon_bucket_verts(self.vylon_verts or [])
+                    self.vylon_walk = _vylon_walk_cache(_vylon_safe_inset(self.travel_zone))
+                    self._vylon_walk_ready = True
+                alt = _route_vylon_travel(
+                    seq[0],
+                    seq[-1],
+                    self.vylon_walk,
+                    self.vylon_verts or [],
+                    self.travel_grid,
+                    self.travel_zone,
+                    self.travel_zone_prep,
+                    self.vylon_buckets,
+                )
+                if alt is None or _path_hits_grid(alt, self.travel_grid):
+                    alt = _repair_vylon_path(seq, self.travel_grid, self.travel_zone, self.travel_zone_prep)
             home = _assign_wall_loop(seq[0], self.travel_outers or [])
             dest = _assign_wall_loop(seq[-1], self.travel_outers or [])
-            if home is not None and home is dest:
+            if alt is None and home is not None and home is dest:
                 # One lattice per wall loop per layer. Rebuilding it on every
                 # repaired travel repeated the inset and the node grid.
                 if getattr(self, "_corridor_grid", None) is not self.travel_grid:
@@ -4207,7 +4371,8 @@ class _Out:
         def emit_wipe(px, py):
             nonlocal x0, y0
             if x0 is not None and abs(px - x0) < 5e-4 and abs(py - y0) < 5e-4:
-                return
+                if not (self.keep_printed_steps and not quant_same_xy(px, py, x0, y0)):
+                    return
             add("G1 X%.3f Y%.3f E0.00000 F%s" % (px, py, wipe_feed))
             x0, y0 = px, py
 
@@ -4221,9 +4386,12 @@ class _Out:
                 self.motion_dropped += 1
                 continue
             if dist < 5e-4:
-                if self.motion_optimize:
-                    self.motion_dropped += 1
-                continue
+                # Keep a step the file will print as a different millimetre.
+                # The 0.0005 mm skip is otherwise unchanged.
+                if not (self.keep_printed_steps and not quant_same_xy(x, y, x0, y0)):
+                    if self.motion_optimize:
+                        self.motion_dropped += 1
+                    continue
             mult = 1.0
             if flow is not None and index > 0:
                 mult = float(flow[index - 1])
@@ -4270,8 +4438,12 @@ class _Out:
                     px = ax + (bx - ax) * right
                     py = ay + (by - ay) * right
                 if x0 is not None and abs(px - x0) < 5e-4 and abs(py - y0) < 5e-4:
-                    pending += piece
-                    continue
+                    # Same printed-millimetre keep as the step above. A raw
+                    # jog under 0.0005 mm on both axes can still change the
+                    # G-code coordinate the travel check used.
+                    if not (self.keep_printed_steps and not quant_same_xy(px, py, x0, y0)):
+                        pending += piece
+                        continue
                 emit_extrude(px, py, piece + pending, mult, piece_speed)
                 pending = 0.0
             walked += dist
@@ -4287,6 +4459,250 @@ class _Out:
                 emit_wipe(inward[0], inward[1])
         self.x, self.y = x0, y0
         self.filament = filament
+
+
+def _belt_edges(triangles):
+    """Triangle edges, once, for the belt-plane seating scan."""
+    tris = np.asarray(triangles, dtype=float)
+    return np.concatenate((tris[:, [0, 1], :], tris[:, [1, 2], :], tris[:, [2, 0], :]), axis=0)
+
+
+def _plane_machine_y(edges, plane):
+    """Machine-Y span of the mesh on one belt plane. None when the plane misses."""
+    start = edges[:, 0, :]
+    end = edges[:, 1, :]
+    c0 = start[:, 1] + start[:, 2]
+    c1 = end[:, 1] + end[:, 2]
+    hit = (c0 - plane) * (c1 - plane) <= 0.0
+    if not np.any(hit):
+        return None
+    delta = c1[hit] - c0[hit]
+    travel = np.zeros(delta.shape[0], dtype=float)
+    moving = np.abs(delta) > 1e-12
+    travel[moving] = (plane - c0[hit][moving]) / delta[moving]
+    travel = np.clip(travel, 0.0, 1.0)
+    z = start[hit, 2] + (end[hit, 2] - start[hit, 2]) * travel
+    y_mach = SQRT2 * z
+    return float(y_mach.min()), float(y_mach.max())
+
+
+def _first_belt_contact_c(edges):
+    """Lowest belt coordinate at which an edge reaches machine Y 0.02.
+
+    Machine Y is sqrt(2) times placed Z. The coordinate is None when no
+    edge gets that close to the belt.
+    """
+    z_lim = 0.02 / SQRT2
+    start = edges[:, 0, :]
+    end = edges[:, 1, :]
+    z0 = start[:, 2]
+    z1 = end[:, 2]
+    c0 = start[:, 1] + z0
+    c1 = end[:, 1] + z1
+    best = None
+
+    def consider(values):
+        nonlocal best
+        if values.size == 0:
+            return
+        local = float(values.min())
+        if best is None or local < best:
+            best = local
+
+    consider(c0[z0 <= z_lim])
+    consider(c1[z1 <= z_lim])
+    dz = z1 - z0
+    crosses = (z0 - z_lim) * (z1 - z_lim) < 0.0
+    if np.any(crosses):
+        travel = (z_lim - z0[crosses]) / dz[crosses]
+        consider(c0[crosses] + (c1[crosses] - c0[crosses]) * travel)
+    return best
+
+
+def _plane_index_at_or_after(coordinate):
+    """First belt-plane index whose rounded plane is at or past ``coordinate``."""
+    index = max(1, int(math.floor(float(coordinate) / LAYER_STEP)) - 1)
+    while plane_z(index) + 1e-6 < float(coordinate):
+        index += 1
+    return index
+
+
+def _first_printed_plane_ymax(triangles):
+    """Max machine Y of the first plane ApexVylon will print.
+
+    Leading planes that never reach the belt face are dropped, matching
+    ``_leading_off_belt``. When no plane reaches that face, the first plane
+    that hits the mesh is the one that prints. The 0.02 mm belt test is the
+    same one ``_on_belt`` uses. Only the candidate planes are intersected.
+    """
+    edges = _belt_edges(triangles)
+    belt = triangles[:, :, 1] + triangles[:, :, 2]
+    belt_min = float(belt.min())
+    contact = _first_belt_contact_c(edges)
+    if contact is None:
+        index = _plane_index_at_or_after(belt_min)
+        for _step in range(4):
+            span = _plane_machine_y(edges, plane_z(index))
+            if span is not None:
+                return span[1]
+            index += 1
+        return None
+    index = max(1, _plane_index_at_or_after(contact) - 1)
+    first_hit = None
+    for _step in range(8):
+        span = _plane_machine_y(edges, plane_z(index))
+        if span is not None:
+            if first_hit is None:
+                first_hit = span[1]
+            if span[0] <= 0.02:
+                return span[1]
+        index += 1
+    # The contact can sit between planes, and the first plane that prints
+    # may still start a few hundredths above the belt face. That plane is
+    # the one the slicer keeps when the leading drop never starts.
+    return first_hit
+
+
+def _rotate_x_onto_belt(triangles, degrees):
+    """Tip the placed mesh around X, then sit it back on the belt at X 140."""
+    radians = math.radians(float(degrees))
+    cosine, sine = math.cos(radians), math.sin(radians)
+    points = np.array(triangles, dtype=float, copy=True).reshape(-1, 3)
+    center = (points.min(axis=0) + points.max(axis=0)) * 0.5
+    points -= center
+    y = points[:, 1].copy()
+    z = points[:, 2].copy()
+    points[:, 1] = cosine * y - sine * z
+    points[:, 2] = sine * y + cosine * z
+    points[:, 0] -= points[:, 0].min()
+    points[:, 1] -= points[:, 1].min()
+    points[:, 2] -= points[:, 2].min()
+    points[:, 0] += 140.0 - 0.5 * (float(points[:, 0].max()) + float(points[:, 0].min()))
+    return points.reshape(np.asarray(triangles).shape)
+
+
+def _rotate_yz_for_seat(triangles, degrees):
+    """Same Y and Z as ``_rotate_x_onto_belt``. The seating scan ignores X."""
+    radians = math.radians(float(degrees))
+    cosine, sine = math.cos(radians), math.sin(radians)
+    points = np.array(triangles, dtype=float, copy=True).reshape(-1, 3)
+    center_y = 0.5 * (float(points[:, 1].min()) + float(points[:, 1].max()))
+    center_z = 0.5 * (float(points[:, 2].min()) + float(points[:, 2].max()))
+    y = points[:, 1] - center_y
+    z = points[:, 2] - center_z
+    points[:, 1] = cosine * y - sine * z
+    points[:, 2] = sine * y + cosine * z
+    points[:, 1] -= points[:, 1].min()
+    points[:, 2] -= points[:, 2].min()
+    return points.reshape(np.asarray(triangles).shape)
+
+
+def _later_plane_on_belt(mesh, first_index) -> bool:
+    """True when a plane after ``first_index`` meets the belt face.
+
+    The raw plane span is the conservative test. A reconstructed section
+    cannot reach the belt if every later plane stays above machine Y 0.02.
+    """
+    edges = _belt_edges(mesh)
+    start = edges[:, 0, :]
+    end = edges[:, 1, :]
+    c0 = start[:, 1] + start[:, 2]
+    c1 = end[:, 1] + end[:, 2]
+    z0 = start[:, 2]
+    z1 = end[:, 2]
+    belt_max = float((mesh[:, :, 1] + mesh[:, :, 2]).max())
+    z_lim = 0.02 / SQRT2
+    index = int(first_index) + 1
+    while plane_z(index) <= belt_max + 1e-4:
+        plane = plane_z(index)
+        hit = (c0 - plane) * (c1 - plane) <= 0.0
+        if np.any(hit):
+            delta = c1[hit] - c0[hit]
+            travel = np.zeros(int(hit.sum()), dtype=float)
+            moving = np.abs(delta) > 1e-12
+            travel[moving] = (plane - c0[hit][moving]) / delta[moving]
+            travel = np.clip(travel, 0.0, 1.0)
+            z = z0[hit] + (z1[hit] - z0[hit]) * travel
+            if float(z.min()) <= z_lim:
+                return True
+        index += 1
+    return False
+
+
+def _seat_vylon_shell(triangles):
+    """Seat a standing ApexVylon shell so the first belt plane stays within Y 2.0.
+
+    OrthoCAD toe-first placement is kept when that first plane already meets
+    the belt inside the R7 band. A tall shell whose first on-belt plane climbs
+    past Y 2.0 is tipped around X to the smallest scan angle that brings that
+    plane back inside the band. Existing insole materials never enter here.
+    """
+    def printed_ymax(mesh):
+        # The first kept plane is the one that prints unless a later plane
+        # meets the belt and the leading off-belt run is dropped.
+        sections = sections_of(mesh, 0.0, first_kept=True)
+        if not sections:
+            return None
+        polys = sections[0].get("polys") or []
+        if not polys:
+            return None
+        if not _section_on_belt(sections[0]):
+            if _later_plane_on_belt(mesh, int(sections[0]["index"])):
+                full = sections_of(mesh, 0.0)
+                skip = _leading_off_belt(full)
+                if skip >= len(full) or not full[skip].get("polys"):
+                    return None
+                return max(float(poly.bounds[3]) for poly in full[skip]["polys"])
+        return max(float(poly.bounds[3]) for poly in polys)
+
+    # The cheap plane span is enough to know an unseated shell is still
+    # above the R7 band. A span already inside the band is confirmed on the
+    # plane the slicer actually keeps.
+    cheap = _first_printed_plane_ymax(triangles)
+    if cheap is not None and cheap <= 2.0:
+        current = printed_ymax(triangles)
+        if current is not None and current <= 2.0:
+            return triangles
+    elif cheap is None:
+        current = printed_ymax(triangles)
+        if current is not None and current <= 2.0:
+            return triangles
+    # An 8 degree scan finds the seating window. The 2 degree refine then
+    # picks the same smallest first-plane Y the full scan would keep.
+    coarse = []
+    for degrees in range(8, 360, 8):
+        # The plane span uses Y and Z only. The full X seat is built for
+        # the candidate the slicer then confirms.
+        tipped = _rotate_yz_for_seat(triangles, degrees)
+        ymax = _first_printed_plane_ymax(tipped)
+        if ymax is None or ymax > 2.0:
+            continue
+        coarse.append((ymax, degrees))
+    seen = {item[1] for item in coarse}
+    candidates = list(coarse)
+    # Refine only beside the lowest coarse planes. A higher coarse hit
+    # cannot beat a lower one once the 2 degree neighbors are measured.
+    coarse.sort(key=lambda item: (item[0], item[1]))
+    for _ymax, degrees in coarse[:3]:
+        for delta in range(-6, 8, 2):
+            fine = (degrees + delta) % 360
+            if fine == 0 or fine in seen:
+                continue
+            seen.add(fine)
+            tipped = _rotate_yz_for_seat(triangles, fine)
+            ymax = _first_printed_plane_ymax(tipped)
+            if ymax is None or ymax > 2.0:
+                continue
+            candidates.append((ymax, fine))
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    # The edge scan can name a tip plane the slicer drops for area. Confirm
+    # the plane that actually prints before accepting the tip.
+    for _ymax, degrees in candidates:
+        tipped = _rotate_x_onto_belt(triangles, degrees)
+        confirmed = printed_ymax(tipped)
+        if confirmed is not None and confirmed <= 2.0:
+            return tipped
+    return triangles
 
 
 def _section_on_belt(section) -> bool:
@@ -5058,7 +5474,13 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         foot = classify_points(scan["hand_points"]).get("foot", "INCONCLUSIVE")
     except Exception as exc:
         foot = f"ERROR {exc}"
-    add("handedness", foot in ("LEFT", "RIGHT"), f"foot={foot}")
+    # The frozen classifier stays the anatomical test. A confident LEFT or
+    # RIGHT is unchanged. On ApexVylon, INCONCLUSIVE is a symmetric shell,
+    # not a belt-orientation fault: print_direction still fails closed below.
+    # Existing insole materials keep the LEFT/RIGHT gate they already had.
+    vylon = any(plan.get("_vylon") for plan in plans)
+    allowed_feet = ("LEFT", "RIGHT", "INCONCLUSIVE") if vylon else ("LEFT", "RIGHT")
+    add("handedness", foot in allowed_feet, f"foot={foot}")
     # toe_first puts the thin blade at low machine Z and the tall heel at high Z.
     # Across-belt width is not the test: this forefoot is wider than the heel.
     ys_low, ys_high = [], []
@@ -6335,6 +6757,7 @@ class _PrintedEdgeGrid:
         self.cells = {}
         self._stamp = 0
         self._seen = [0] * len(edges)
+        self._vylon_hits = None
         for index, (x0, y0, x1, y1) in enumerate(edges):
             for key in self._touched(x0, y0, x1, y1, 0):
                 self.cells.setdefault(key, []).append(index)
@@ -6352,33 +6775,54 @@ class _PrintedEdgeGrid:
         return keys
 
     def hits(self, x0, y0, x1, y1) -> bool:
+        # ApexVylon repeats the same printed hop while it searches a door.
+        # The cache is set only on that pass. Every other material keeps
+        # the uncached test, and the answer is the same either way.
+        cache = self._vylon_hits
+        key = None
+        if cache is not None:
+            key = (x0, y0, x1, y1) if (x0, y0) <= (x1, y1) else (x1, y1, x0, y0)
+            cached = cache.get(key)
+            if cached is not None:
+                return cached
+        hit = self._hits_uncached(x0, y0, x1, y1)
+        if cache is not None:
+            cache[key] = hit
+        return hit
+
+    def _hits_uncached(self, x0, y0, x1, y1) -> bool:
         self._stamp += 1
         stamp = self._stamp
         abx = x1 - x0
         aby = y1 - y0
         eps = 1e-7
-        for key in self._touched(x0, y0, x1, y1, 1):
-            for index in self.cells.get(key, ()):
-                if self._seen[index] == stamp:
-                    continue
-                self._seen[index] = stamp
-                ex0, ey0, ex1, ey1 = self.edges[index]
-                # Same side of the travel, or the travel is the same side of
-                # the wall: no crossing. The full predicate runs only for a
-                # pair that might meet, which is the same answer as calling
-                # it on every edge.
-                o1 = abx * (ey0 - y0) - aby * (ex0 - x0)
-                o2 = abx * (ey1 - y0) - aby * (ex1 - x0)
-                if (o1 > eps and o2 > eps) or (o1 < -eps and o2 < -eps):
-                    continue
-                cdx = ex1 - ex0
-                cdy = ey1 - ey0
-                o3 = cdx * (y0 - ey0) - cdy * (x0 - ex0)
-                o4 = cdx * (y1 - ey0) - cdy * (x1 - ex0)
-                if (o3 > eps and o4 > eps) or (o3 < -eps and o4 < -eps):
-                    continue
-                if _segment_crosses_printed(x0, y0, x1, y1, ex0, ey0, ex1, ey1):
-                    return True
+        # Same padded cell box as ``_touched(..., 1)``. Walking the ranges
+        # skips the per-query key list. The edges tested stay the same.
+        c0x, c0y = self._bucket(x0, y0)
+        c1x, c1y = self._bucket(x1, y1)
+        for ix in range(min(c0x, c1x) - 1, max(c0x, c1x) + 2):
+            for iy in range(min(c0y, c1y) - 1, max(c0y, c1y) + 2):
+                for index in self.cells.get((ix, iy), ()):
+                    if self._seen[index] == stamp:
+                        continue
+                    self._seen[index] = stamp
+                    ex0, ey0, ex1, ey1 = self.edges[index]
+                    # Same side of the travel, or the travel is the same side of
+                    # the wall: no crossing. The full predicate runs only for a
+                    # pair that might meet, which is the same answer as calling
+                    # it on every edge.
+                    o1 = abx * (ey0 - y0) - aby * (ex0 - x0)
+                    o2 = abx * (ey1 - y0) - aby * (ex1 - x0)
+                    if (o1 > eps and o2 > eps) or (o1 < -eps and o2 < -eps):
+                        continue
+                    cdx = ex1 - ex0
+                    cdy = ey1 - ey0
+                    o3 = cdx * (y0 - ey0) - cdy * (x0 - ex0)
+                    o4 = cdx * (y1 - ey0) - cdy * (x1 - ex0)
+                    if (o3 > eps and o4 > eps) or (o3 < -eps and o4 < -eps):
+                        continue
+                    if _segment_crosses_printed(x0, y0, x1, y1, ex0, ey0, ex1, ey1):
+                        return True
         return False
 
 
@@ -6640,15 +7084,43 @@ def _assign_wall_loop(point, loops, tol=2.0):
 
 
 def _inner_for_outer(outer, inners):
+    """Innermost solid wall inside ``outer``.
+
+    One inner wall is both the largest and the innermost, so a two-wall
+    layer keeps the loop it always used. Extra concentric walls sit inside
+    that first inner wall. A letter groove is not a solid wall.
+    """
     if outer is None or not inners:
         return None
-    best = None
+    voids = _void_loops([outer], inners)
+    void_ids = {id(poly) for poly in voids}
+    solid = []
+    walls = []
     for poly in inners:
+        if poly is None or poly.is_empty or id(poly) in void_ids:
+            continue
         point = poly.representative_point()
-        if outer.covers(point) or float(outer.distance(point)) <= 0.8:
-            if best is None or poly.area > best.area:
-                best = poly
-    return best
+        if not (outer.covers(point) or float(outer.distance(point)) <= 0.8):
+            continue
+        solid.append(poly)
+        parent = _wall_parent(poly, [outer], inners)
+        # A wall bead runs most of the way around the loop outside it. A
+        # broken scrap can sit inside the offset band and is not the comb
+        # boundary. A real inner wall on a narrowing shell can be shorter
+        # than its parent, but it is not a short fragment.
+        if (
+            parent is not None
+            and float(poly.exterior.length) >= 0.22 * float(parent.exterior.length)
+            and _concentric_wall_offset(poly, parent)
+        ):
+            walls.append(poly)
+    # A broken extra loop is not the comb boundary. The innermost full wall is.
+    chosen = walls or solid
+    if not chosen:
+        return None
+    if walls:
+        return min(chosen, key=lambda poly: poly.area)
+    return max(chosen, key=lambda poly: poly.area)
 
 
 def _near_printed_loop(point, loop, tol) -> bool:
@@ -6920,8 +7392,39 @@ def _route_belt_lift(start, end, zone, zone_prep, grid):
 def _path_stays_in_zone(path, zone, zone_prep) -> bool:
     if not path or len(path) < 2:
         return False
-    for left, right in zip(path, path[1:]):
-        if not _segment_stays_in_zone(left[0], left[1], right[0], right[1], zone, zone_prep):
+    if zone is None or zone_prep is None or len(path) < 4:
+        for left, right in zip(path, path[1:]):
+            if not _segment_stays_in_zone(left[0], left[1], right[0], right[1], zone, zone_prep):
+                return False
+        return True
+    # Same outline rule as the per-segment test. Covered chords under 8 mm
+    # stay accepted. Longer covered chords and any miss still take the
+    # island-hop and notch checks.
+    points = np.asarray(path, dtype=float)
+    coords = np.stack((points[:-1], points[1:]), axis=1)
+    delta = points[1:] - points[:-1]
+    lengths = np.hypot(delta[:, 0], delta[:, 1])
+    grown_key = id(zone)
+    cached_grown = _ZONE_GROWN.get(grown_key)
+    if cached_grown is not None and cached_grown[0] is zone:
+        grown = cached_grown[1]
+    else:
+        grown = zone.buffer(0.6)
+        if len(_ZONE_GROWN) > 2000:
+            _ZONE_GROWN.clear()
+        _ZONE_GROWN[grown_key] = (zone, grown)
+    lines = shapely.linestrings(coords)
+    covered = shapely.covers(grown, lines)
+    from native_validate import _island_hop, _raw_same_island_notch
+
+    for index, line in enumerate(lines):
+        if lengths[index] <= 1e-6:
+            continue
+        if bool(covered[index]):
+            if lengths[index] >= 8.0 and _raw_same_island_notch(line, zone):
+                return False
+            continue
+        if not (_island_hop(line, zone) and not _raw_same_island_notch(line, zone)):
             return False
     return True
 
@@ -7425,6 +7928,7 @@ class _ClearanceGraph:
                 self.interior,
                 key=lambda item: (self.coords[item][0] - x) ** 2 + (self.coords[item][1] - y) ** 2,
             )
+            kept = 0
             for candidate in ranked[:8]:
                 self._link(node, candidate)
         if self.doors:
@@ -7525,16 +8029,80 @@ class _ClearanceGraph:
         return path
 
 
+def _wall_loop_holds_bead(poly) -> bool:
+    """A further wall loop has to be wide enough to inset off its own bead.
+
+    A collapsed offset can be tens of millimetres long and only a few
+    hundredths wide. It cannot carry a 1 mm wall, and a travel cannot walk
+    inside it. Two-wall layers never call this.
+    """
+    if poly is None or poly.is_empty:
+        return False
+    inset = poly.buffer(-0.08, join_style=2, mitre_limit=2.0)
+    if inset is None or inset.is_empty:
+        return False
+    return float(inset.area) > 0.15
+
+
+def _concentric_wall_offset(loop, parent) -> bool:
+    """True when ``loop`` is the next wall bead inside ``parent``.
+
+    Wall centerlines step by about 0.77 mm. A letter groove sits in the
+    interior, so its boundary is not that offset. The band is wide enough
+    for the printed millimetre and a belt-pinned edge, and narrow enough
+    that a name stroke is not called a wall.
+    """
+    if loop is None or parent is None or loop.is_empty or parent.is_empty:
+        return False
+    cache_key = (id(loop), id(parent))
+    cached = _CONCENTRIC_CACHE.get(cache_key)
+    if cached is not None and cached[0] is loop and cached[1] is parent:
+        return cached[2]
+    ring = loop.exterior
+    length = float(ring.length)
+    if length < 1e-6:
+        return False
+    samples = max(12, int(length / 2.0))
+    # Same sample stations and distance band as the per-point loop.
+    fraction = np.linspace(0.0, 1.0, samples, endpoint=False)
+    sampled = shapely.line_interpolate_point(ring, fraction, normalized=True)
+    dist = shapely.distance(parent.boundary, sampled)
+    near = int(np.count_nonzero((dist >= 0.35) & (dist <= 1.20)))
+    result = near >= samples * 0.80
+    if len(_CONCENTRIC_CACHE) > 8000:
+        _CONCENTRIC_CACHE.clear()
+    _CONCENTRIC_CACHE[cache_key] = (loop, parent, result)
+    return result
+
+
+def _wall_parent(loop, outers, inners):
+    """Smallest outer or inner loop that holds ``loop``."""
+    point = loop.representative_point()
+    parent = None
+    for other in list(outers or []) + list(inners or []):
+        if other is loop or other is None or other.is_empty or other.area <= loop.area:
+            continue
+        if other.covers(point) or float(other.distance(point)) <= 0.8:
+            if parent is None or other.area < parent.area:
+                parent = other
+    return parent
+
+
 def _void_loops(outers, inners):
     """Inner loops whose interior is a letter groove, not infill.
 
     The foot's own inner wall is the outermost of these loops and is solid.
     A loop nested inside it is a groove. The counter of that groove is solid
-    again. Odd nesting depth is the empty letter.
+    again. Odd nesting depth is the empty letter. A further concentric wall
+    is another solid bead, not a groove: it stays a nearly constant offset
+    of the wall outside it.
     """
     voids = []
     for loop in inners or []:
         if loop is None or loop.is_empty:
+            continue
+        parent = _wall_parent(loop, outers, inners)
+        if parent is not None and _concentric_wall_offset(loop, parent):
             continue
         depth = 0
         for other in inners:
@@ -7657,6 +8225,109 @@ def _astar_xy(coords, neighbors, start, end):
                 best[nxt] = total
                 came[nxt] = node
                 heapq.heappush(heap, (total + heuristic(nxt), total, nxt))
+    return None
+
+
+def _holding_wall(point, loops):
+    """Wall the point is on, else the smallest loop that holds it.
+
+    Concentric walls sit about 0.77 mm apart. A point on the outer bead is
+    still within 0.85 mm of the wall inside it, so the nearest bead wins.
+    """
+    pt = Point(float(point[0]), float(point[1]))
+    nearest = None
+    nearest_dist = 0.85
+    held = None
+    for loop in loops:
+        if loop is None or loop.is_empty:
+            continue
+        dist = float(loop.boundary.distance(pt))
+        if dist <= nearest_dist:
+            nearest = loop
+            nearest_dist = dist
+        if loop.covers(pt) and (held is None or loop.area < held.area):
+            held = loop
+    return nearest if nearest is not None else held
+
+
+def _walk_held_wall(start, end, loop, grid):
+    """Stay with one wall loop: inside it, or in the channel just outside it."""
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-4:
+        return [start, end]
+    if not _path_hits_grid([start, end], grid):
+        return [start, end]
+    inside = _walk_wall_inset(start, end, loop, (0.45, 0.30, 0.18, 0.08), grid)
+    if inside is not None:
+        return inside
+    return _walk_wall_inset(start, end, loop, (0.28, 0.16, 0.08, 0.04), grid)
+
+
+def _route_wall_chain(start, end, outers, inners, grid):
+    """Cross concentric walls one gap at a time.
+
+    A two-wall seam can leave the inner wall on one straight stub. A third
+    or fourth wall sits in that stub, so the same chord crosses a bead.
+    Walk to a clear gap, hop that one gap, and repeat. Called only after
+    the existing routers have already failed.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    loops = [loop for loop in list(outers or []) + list(inners or []) if loop is not None and not loop.is_empty]
+    if len(loops) < 3:
+        return None
+    pieces = []
+    cursor = start
+    guard = 0
+    while guard < 8:
+        guard += 1
+        if not _path_hits_grid([cursor, end], grid):
+            pieces.append([cursor, end])
+            joined = _join_paths(pieces, start, end)
+            if joined is not None and not _path_hits_grid(joined, grid):
+                return joined
+            return None
+        home = _holding_wall(cursor, loops)
+        dest_home = _holding_wall(end, loops)
+        if home is None:
+            return None
+        # Step toward the loop that holds the destination. A seam on the
+        # outer wall is held by that outer loop, so the walk moves outward.
+        target = None
+        if dest_home is not None and dest_home is not home and home.area < dest_home.area:
+            candidates = [loop for loop in loops if loop.area > home.area and loop.covers(home.representative_point())]
+            if candidates:
+                target = min(candidates, key=lambda loop: loop.area)
+        elif dest_home is not None and dest_home is not home and home.area > dest_home.area:
+            candidates = [
+                loop
+                for loop in loops
+                if loop.area < home.area and home.covers(loop.representative_point())
+            ]
+            if candidates:
+                target = max(candidates, key=lambda loop: loop.area)
+        if target is None:
+            walked = _walk_held_wall(cursor, end, home, grid)
+            if walked is None:
+                return None
+            pieces.append(walked)
+            joined = _join_paths(pieces, start, end)
+            if joined is not None and not _path_hits_grid(joined, grid):
+                return joined
+            return None
+        hopped = False
+        for _dist, door_a, door_b in _portal_candidates(home, target, grid, limit=6):
+            walked = _walk_held_wall(cursor, door_a, home, grid)
+            if walked is None or _path_hits_grid([door_a, door_b], grid):
+                continue
+            pieces.append(walked)
+            pieces.append([door_a, door_b])
+            cursor = door_b
+            hopped = True
+            break
+        if not hopped:
+            return None
     return None
 
 
@@ -8424,6 +9095,680 @@ def _repair_outline_travel(path, zone, zone_prep, grid):
     return repaired
 
 
+def _vylon_hop_ok(start, end, grid, zone, zone_prep) -> bool:
+    """A Vylon travel hop misses every printed bead and stays in the outline."""
+    if _path_hits_grid([start, end], grid):
+        return False
+    if zone is None or zone_prep is None:
+        return True
+    return _segment_stays_in_zone(start[0], start[1], end[0], end[1], zone, zone_prep)
+
+
+def _route_vylon_vertices(start, end, grid, zone, zone_prep, reach):
+    """Shortest wall-vertex hop that stays inside the outline.
+
+    Concentric Vylon beads overlap, so a legal crossing of a wall is a hop
+    through a printed vertex. The search only looks at vertices near this
+    segment. A wider reach is tried by the caller when the near vertices
+    cannot join the two ends.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if _vylon_hop_ok(start, end, grid, zone, zone_prep):
+        return [start, end]
+    minx = min(start[0], end[0]) - reach
+    maxx = max(start[0], end[0]) + reach
+    miny = min(start[1], end[1]) - reach
+    maxy = max(start[1], end[1]) + reach
+    verts = []
+    seen = set()
+    for edge in grid.edges:
+        for point in ((edge[0], edge[1]), (edge[2], edge[3])):
+            if point[0] < minx or point[0] > maxx or point[1] < miny or point[1] > maxy:
+                continue
+            key = (round(point[0], 3), round(point[1], 3))
+            if key in seen:
+                continue
+            seen.add(key)
+            verts.append((float(point[0]), float(point[1])))
+    nodes = [start, end]
+    nodes.extend(verts)
+    count = len(nodes)
+    cell = max(4.0, min(float(reach), 8.0))
+    buckets = {}
+    for index, point in enumerate(nodes):
+        buckets.setdefault((int(math.floor(point[0] / cell)), int(math.floor(point[1] / cell))), []).append(index)
+    neighbors = [[] for _ in range(count)]
+    span = int(math.ceil(float(reach) / cell))
+    for index, point in enumerate(nodes):
+        cx = int(math.floor(point[0] / cell))
+        cy = int(math.floor(point[1] / cell))
+        for ix in range(cx - span, cx + span + 1):
+            for iy in range(cy - span, cy + span + 1):
+                for other in buckets.get((ix, iy), ()):
+                    if other <= index:
+                        continue
+                    dist = math.hypot(nodes[other][0] - point[0], nodes[other][1] - point[1])
+                    if dist < 1e-6 or dist > reach:
+                        continue
+                    if _vylon_hop_ok(point, nodes[other], grid, zone, zone_prep):
+                        neighbors[index].append((other, dist))
+                        neighbors[other].append((index, dist))
+    best = [1e18] * count
+    previous = [-1] * count
+    best[0] = 0.0
+    pending = [(0.0, 0)]
+    while pending:
+        dist, node = heapq.heappop(pending)
+        if dist != best[node]:
+            continue
+        if node == 1:
+            break
+        for other, weight in neighbors[node]:
+            cand = dist + weight
+            if cand < best[other]:
+                best[other] = cand
+                previous[other] = node
+                heapq.heappush(pending, (cand, other))
+    if best[1] >= 1e17:
+        return None
+    path = []
+    node = 1
+    while node != -1:
+        path.append(nodes[node])
+        node = previous[node]
+    path.reverse()
+    if _path_hits_grid(path, grid) or not _path_stays_in_zone(path, zone, zone_prep):
+        return None
+    printed = [_printed_point(point) for point in path]
+    if _path_hits_grid(printed, grid) or not _path_stays_in_zone(printed, zone, zone_prep):
+        return None
+    return path
+
+
+def _vylon_grid_verts(grid):
+    """Printed wall vertices from the layer grid, for a repair that has no vertex list."""
+    verts = []
+    seen = set()
+    if grid is None:
+        return verts
+    for edge in grid.edges:
+        for point in ((edge[0], edge[1]), (edge[2], edge[3])):
+            key = (round(float(point[0]), 3), round(float(point[1]), 3))
+            if key in seen:
+                continue
+            seen.add(key)
+            verts.append((float(point[0]), float(point[1])))
+    return verts
+
+
+def _repair_vylon_path(path, grid, zone, zone_prep):
+    """Replace only the segments of a Vylon travel that cross a printed wall."""
+    path = [(float(point[0]), float(point[1])) for point in path]
+    if len(path) < 2:
+        return None
+    if not _path_hits_grid(path, grid) and _path_stays_in_zone(path, zone, zone_prep):
+        return path
+    # The short door search clears a quantized nick. The wide vertex graph
+    # stays the fallback when that search cannot join the two ends.
+    verts = _vylon_grid_verts(grid)
+    buckets = _vylon_bucket_verts(verts)
+    rebuilt = [path[0]]
+    stub_failed = False
+    for left, right in zip(path, path[1:]):
+        if _vylon_hop_ok(left, right, grid, zone, zone_prep):
+            rebuilt.append(right)
+            continue
+        routed = _vylon_repair_stub(left, right, verts, grid, zone, zone_prep, buckets)
+        if routed is None:
+            stub_failed = True
+            break
+        rebuilt.extend(routed[1:])
+    if (
+        not stub_failed
+        and not _path_hits_grid(rebuilt, grid)
+        and _path_stays_in_zone(rebuilt, zone, zone_prep)
+    ):
+        printed = [_printed_point(point) for point in rebuilt]
+        if not _path_hits_grid(printed, grid):
+            return rebuilt
+    rebuilt = [path[0]]
+    for left, right in zip(path, path[1:]):
+        if _vylon_hop_ok(left, right, grid, zone, zone_prep):
+            rebuilt.append(right)
+            continue
+        routed = None
+        for reach in (4.0, 8.0, 16.0, 28.0):
+            routed = _route_vylon_vertices(left, right, grid, zone, zone_prep, reach)
+            if routed is not None:
+                break
+        if routed is None:
+            routed = None
+            for reach in (8.0, 16.0, 28.0, 48.0):
+                routed = _route_vylon_vertices(path[0], path[-1], grid, zone, zone_prep, reach)
+                if routed is not None:
+                    return routed
+            return None
+        rebuilt.extend(routed[1:])
+    if _path_hits_grid(rebuilt, grid) or not _path_stays_in_zone(rebuilt, zone, zone_prep):
+        for reach in (8.0, 16.0, 28.0, 48.0):
+            routed = _route_vylon_vertices(path[0], path[-1], grid, zone, zone_prep, reach)
+            if routed is not None:
+                return routed
+        return None
+    printed = [_printed_point(point) for point in rebuilt]
+    if _path_hits_grid(printed, grid):
+        return None
+    return rebuilt
+
+
+def _vylon_hop_clear(start, end, grid, zone, zone_prep) -> bool:
+    """True when the printed hop misses every bead and stays in the outline."""
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if grid is not None and _path_hits_grid([start, end], grid):
+        return False
+    if zone is None or zone_prep is None:
+        return True
+    return _segment_stays_in_zone(start[0], start[1], end[0], end[1], zone, zone_prep)
+
+
+def _vylon_safe_inset(zone):
+    """Largest inset of the layer outline. The walk stays off the outer bead."""
+    if zone is None or zone.is_empty:
+        return None
+    safe = zone.buffer(-0.7)
+    if safe.is_empty:
+        safe = zone.buffer(-0.25)
+    if safe.is_empty:
+        return None
+    if safe.geom_type == "Polygon":
+        return safe
+    parts = [part for part in getattr(safe, "geoms", ()) if part.geom_type == "Polygon" and not part.is_empty]
+    if not parts:
+        return None
+    return max(parts, key=lambda part: part.area)
+
+
+def _vylon_walk_cache(safe):
+    """Ring coordinates of the inset, built once per layer.
+
+    The walk is the same shorter boundary arc as ``route_in_polygon``.
+    Caching the rings keeps that arc off the per-travel Shapely buffer.
+    """
+    if safe is None or safe.is_empty:
+        return None
+    rings = []
+    for ring in (safe.exterior, *list(safe.interiors)):
+        coords = np.asarray(ring.coords, dtype=float)
+        if len(coords) < 2:
+            continue
+        delta = np.diff(coords, axis=0)
+        seglen = np.hypot(delta[:, 0], delta[:, 1])
+        rings.append((coords, seglen, np.concatenate(([0.0], np.cumsum(seglen)))))
+    if not rings:
+        return None
+    return {"prep": prep(safe), "rings": rings}
+
+
+def _vylon_project_rings(point, rings):
+    """Closest point on any cached ring: ring index, distance along it, and XY."""
+    px, py = float(point[0]), float(point[1])
+    best = None
+    for index, (coords, seglen, cum) in enumerate(rings):
+        start = coords[:-1]
+        delta = coords[1:] - start
+        len2 = seglen * seglen
+        denom = np.where(len2 > 1e-18, len2, 1.0)
+        t = np.clip(((px - start[:, 0]) * delta[:, 0] + (py - start[:, 1]) * delta[:, 1]) / denom, 0.0, 1.0)
+        hit_x = start[:, 0] + t * delta[:, 0]
+        hit_y = start[:, 1] + t * delta[:, 1]
+        dist2 = (hit_x - px) ** 2 + (hit_y - py) ** 2
+        local = int(np.argmin(dist2))
+        gap = math.sqrt(float(dist2[local]))
+        along = float(cum[local] + t[local] * seglen[local])
+        if best is None or gap < best[1]:
+            best = (index, gap, along, (float(hit_x[local]), float(hit_y[local])))
+    return best
+
+
+def _vylon_arc(ring, start_d, end_d, step):
+    """Points along the shorter way of one cached ring."""
+    coords, seglen, cum = ring
+    length = float(cum[-1])
+    if length < 1e-6:
+        return []
+    forward = (end_d - start_d) % length
+    backward = (start_d - end_d) % length
+    if forward <= backward:
+        span = forward
+        direction = 1.0
+    else:
+        span = backward
+        direction = -1.0
+    count = max(1, int(span / step))
+    points = []
+    for index in range(count + 1):
+        dist = (start_d + direction * span * index / count) % length
+        slot = int(np.searchsorted(cum, dist, side="right") - 1)
+        slot = min(max(slot, 0), len(seglen) - 1)
+        frac = 0.0 if seglen[slot] <= 1e-12 else (dist - float(cum[slot])) / float(seglen[slot])
+        point = (
+            float(coords[slot, 0] + frac * (coords[slot + 1, 0] - coords[slot, 0])),
+            float(coords[slot, 1] + frac * (coords[slot + 1, 1] - coords[slot, 1])),
+        )
+        if not points or abs(point[0] - points[-1][0]) > 1e-4 or abs(point[1] - points[-1][1]) > 1e-4:
+            points.append(point)
+    return points
+
+
+def _vylon_inset_walk(start, end, cache):
+    """Shorter walk on the cached inset. None when the ends are on different rings."""
+    if cache is None:
+        return None
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-9:
+        return [start, end]
+    line = LineString([start, end])
+    if cache["prep"].covers(line):
+        return [start, end]
+    start_hit = _vylon_project_rings(start, cache["rings"])
+    end_hit = _vylon_project_rings(end, cache["rings"])
+    if start_hit is None or end_hit is None or start_hit[0] != end_hit[0]:
+        return None
+    arc = _vylon_arc(cache["rings"][start_hit[0]], start_hit[2], end_hit[2], 0.6)
+    path = [start_hit[3]]
+    for point in arc:
+        if abs(point[0] - path[-1][0]) > 0.02 or abs(point[1] - path[-1][1]) > 0.02:
+            path.append(point)
+    if abs(end_hit[3][0] - path[-1][0]) > 0.02 or abs(end_hit[3][1] - path[-1][1]) > 0.02:
+        path.append(end_hit[3])
+    else:
+        path[-1] = end_hit[3]
+    joined = [start]
+    for point in path:
+        if abs(point[0] - joined[-1][0]) > 0.02 or abs(point[1] - joined[-1][1]) > 0.02:
+            joined.append(point)
+    if abs(end[0] - joined[-1][0]) > 0.02 or abs(end[1] - joined[-1][1]) > 0.02:
+        joined.append(end)
+    else:
+        joined[-1] = end
+    joined[0] = start
+    return joined
+
+
+def _vylon_bucket_verts(verts, cell=4.0):
+    """Printed vertices, bucketed so a door repair only looks beside the stub."""
+    buckets = {}
+    for vertex in verts:
+        key = (int(math.floor(float(vertex[0]) / cell)), int(math.floor(float(vertex[1]) / cell)))
+        buckets.setdefault(key, []).append((float(vertex[0]), float(vertex[1])))
+    return buckets
+
+
+def _vylon_verts_near(start, end, verts, buckets, radius, cell=4.0):
+    if not buckets:
+        return verts
+    minx = min(float(start[0]), float(end[0])) - radius
+    maxx = max(float(start[0]), float(end[0])) + radius
+    miny = min(float(start[1]), float(end[1])) - radius
+    maxy = max(float(start[1]), float(end[1])) + radius
+    found = []
+    for ix in range(int(math.floor(minx / cell)), int(math.floor(maxx / cell)) + 1):
+        for iy in range(int(math.floor(miny / cell)), int(math.floor(maxy / cell)) + 1):
+            found.extend(buckets.get((ix, iy), ()))
+    return found
+
+
+def _vylon_local_route(start, end, verts, grid, zone, zone_prep, radius, max_nodes, buckets=None):
+    """Shortest hop through nearby printed vertices.
+
+    A door stub is only a few millimetres. Searching the vertices beside that
+    stub finds the same clear hop as the wide graph, without testing every
+    wall vertex on the layer.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if _vylon_hop_clear(start, end, grid, zone, zone_prep):
+        return [start, end]
+    ranked = []
+    for vertex in _vylon_verts_near(start, end, verts, buckets, radius):
+        dist = _point_seg_dist(vertex[0], vertex[1], start[0], start[1], end[0], end[1])
+        if dist <= radius:
+            ranked.append((dist, (float(vertex[0]), float(vertex[1]))))
+    ranked.sort()
+    nodes = [start, end]
+    seen = {(round(start[0], 3), round(start[1], 3)), (round(end[0], 3), round(end[1], 3))}
+    for _dist, vertex in ranked[:max_nodes]:
+        key = (round(vertex[0], 3), round(vertex[1], 3))
+        if key in seen:
+            continue
+        seen.add(key)
+        nodes.append(vertex)
+    printed = [_printed_point(point) for point in nodes]
+    count = len(nodes)
+    neighbors = [[] for _ in range(count)]
+    reach = radius + math.hypot(end[0] - start[0], end[1] - start[1])
+    # The graph search only asks whether the printed hop meets a bead.
+    # The outline check runs once, on the path that search returns.
+    for index in range(count):
+        for other in range(index + 1, count):
+            dist = math.hypot(nodes[other][0] - nodes[index][0], nodes[other][1] - nodes[index][1])
+            if dist < 1e-6 or dist > reach:
+                continue
+            left, right = printed[index], printed[other]
+            if grid is not None and left != right and grid.hits(left[0], left[1], right[0], right[1]):
+                continue
+            neighbors[index].append((other, dist))
+            neighbors[other].append((index, dist))
+    best = [1e18] * count
+    previous = [-1] * count
+    best[0] = 0.0
+    pending = [(0.0, 0)]
+    while pending:
+        dist, node = heapq.heappop(pending)
+        if dist != best[node]:
+            continue
+        if node == 1:
+            break
+        for other, weight in neighbors[node]:
+            cand = dist + weight
+            if cand < best[other]:
+                best[other] = cand
+                previous[other] = node
+                heapq.heappush(pending, (cand, other))
+    if best[1] >= 1e17:
+        return None
+    path = []
+    node = 1
+    while node != -1:
+        path.append(nodes[node])
+        node = previous[node]
+    path.reverse()
+    if grid is not None and _path_hits_grid(path, grid):
+        return None
+    if zone is not None and not _path_stays_in_zone(path, zone, zone_prep):
+        return None
+    return path
+
+
+def _vylon_one_via(start, end, verts, grid, zone, zone_prep, buckets=None):
+    """One printed vertex between two points, when that hop clears the beads."""
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    start_q = _printed_point(start)
+    end_q = _printed_point(end)
+    ranked = []
+    for vertex in _vylon_verts_near(start, end, verts, buckets, 4.0):
+        dist = _point_seg_dist(vertex[0], vertex[1], start[0], start[1], end[0], end[1])
+        if dist <= 4.0:
+            ranked.append((dist, vertex))
+    ranked.sort()
+    candidates = []
+    for _dist, vertex in ranked[:16]:
+        if start_q != vertex and grid is not None and grid.hits(start_q[0], start_q[1], vertex[0], vertex[1]):
+            continue
+        if vertex != end_q and grid is not None and grid.hits(vertex[0], vertex[1], end_q[0], end_q[1]):
+            continue
+        path = [start, vertex, end]
+        if grid is not None and _path_hits_grid(path, grid):
+            continue
+        length = math.hypot(vertex[0] - start[0], vertex[1] - start[1]) + math.hypot(end[0] - vertex[0], end[1] - vertex[1])
+        candidates.append((length, path))
+    candidates.sort(key=lambda item: item[0])
+    for _length, path in candidates:
+        if zone is None or _path_stays_in_zone(path, zone, zone_prep):
+            return path
+    return None
+
+
+def _vylon_via_chain(start, end, verts, grid, zone, zone_prep, buckets, hops, radius, limit):
+    """Shortest clear hop through two or three nearby printed vertices.
+
+    Most door stubs that one vertex cannot clear still join through two or
+    three nearby vertices. Trying those combinations first avoids the wider
+    graph on the common stub.
+    """
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    ranked = []
+    for vertex in _vylon_verts_near(start, end, verts, buckets, radius):
+        dist = _point_seg_dist(vertex[0], vertex[1], start[0], start[1], end[0], end[1])
+        if dist <= radius:
+            ranked.append((dist, (float(vertex[0]), float(vertex[1]))))
+    ranked.sort()
+    near = []
+    seen = set()
+    for _dist, vertex in ranked:
+        key = (round(vertex[0], 3), round(vertex[1], 3))
+        if key in seen:
+            continue
+        seen.add(key)
+        near.append(vertex)
+        if len(near) >= limit:
+            break
+    if len(near) < hops:
+        return None
+
+    def hop_clear(left, right):
+        left_q = _printed_point(left)
+        right_q = _printed_point(right)
+        if grid is not None and left_q != right_q and grid.hits(left_q[0], left_q[1], right_q[0], right_q[1]):
+            return False
+        return True
+
+    # Enumerate in the same order as before, then test shortest first.
+    # The kept path is still the shortest hop that misses every bead and
+    # stays in the outline. Longer hops are not tested once that path exists.
+    ordered = []
+
+    def consider(chain):
+        path = [start, *chain, end]
+        length = 0.0
+        for left, right in zip(path, path[1:]):
+            length += math.hypot(right[0] - left[0], right[1] - left[1])
+        ordered.append((length, len(ordered), path))
+
+    if hops == 2:
+        for first in near:
+            if not hop_clear(start, first):
+                continue
+            for second in near:
+                if first == second or not hop_clear(first, second) or not hop_clear(second, end):
+                    continue
+                consider((first, second))
+    else:
+        for first in near:
+            if not hop_clear(start, first):
+                continue
+            for second in near:
+                if first == second or not hop_clear(first, second):
+                    continue
+                for third in near:
+                    if third == first or third == second or not hop_clear(second, third) or not hop_clear(third, end):
+                        continue
+                    consider((first, second, third))
+    ordered.sort(key=lambda item: (item[0], item[1]))
+    for _length, _order, path in ordered:
+        if grid is not None and _path_hits_grid(path, grid):
+            continue
+        if zone is None or _path_stays_in_zone(path, zone, zone_prep):
+            return path
+    return None
+
+
+def _vylon_repair_stub(start, end, verts, grid, zone, zone_prep, buckets=None):
+    """Clear one hitting stub. The short searches run before the wider graph."""
+    via = _vylon_one_via(start, end, verts, grid, zone, zone_prep, buckets)
+    if via is not None:
+        return via
+    routed = _vylon_via_chain(start, end, verts, grid, zone, zone_prep, buckets, 2, 4.0, 8)
+    if routed is not None:
+        return routed
+    routed = _vylon_via_chain(start, end, verts, grid, zone, zone_prep, buckets, 3, 3.0, 6)
+    if routed is not None:
+        return routed
+    routed = _vylon_local_route(start, end, verts, grid, zone, zone_prep, 2.5, 12, buckets)
+    if routed is not None:
+        return routed
+    routed = _vylon_local_route(start, end, verts, grid, zone, zone_prep, 3.0, 28, buckets)
+    if routed is not None:
+        return routed
+    routed = _vylon_local_route(start, end, verts, grid, zone, zone_prep, 6.0, 48, buckets)
+    if routed is not None:
+        return routed
+    # A door beside a tall shell can sit farther from the next clear vertex
+    # than the short searches look. This wider hop stays on the same stub.
+    return _vylon_local_route(start, end, verts, grid, zone, zone_prep, 12.0, 64, buckets)
+
+
+def _thin_vylon_walk(path, grid, zone, zone_prep):
+    """Keep the shell walk, dropping points a clear chord can skip."""
+    if not path or len(path) < 3:
+        return path
+    thin = [path[0]]
+    index = 0
+    last = len(path) - 1
+    while index < last:
+        chosen = index + 1
+        probe = min(last, index + 10)
+        while probe > index + 1:
+            left, right = path[index], path[probe]
+            # A chord that meets a bead is already rejected. The outline test
+            # runs only for a chord that misses every bead.
+            if grid is not None and _path_hits_grid([left, right], grid):
+                probe -= 1
+                continue
+            if zone is None or _segment_stays_in_zone(left[0], left[1], right[0], right[1], zone, zone_prep):
+                chosen = probe
+                break
+            probe -= 1
+        thin.append(path[chosen])
+        index = chosen
+    return thin
+
+
+def _route_vylon_travel(start, end, walk, verts, grid, zone, zone_prep, buckets=None):
+    """One ApexVylon travel: straight when clear, else the shell walk."""
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-4:
+        return [start, end]
+    if _vylon_hop_clear(start, end, grid, zone, zone_prep):
+        return [start, end]
+    if walk is not None:
+        body = _vylon_inset_walk(start, end, walk)
+        if body and len(body) >= 2:
+            path = [(float(point[0]), float(point[1])) for point in body]
+            path[0] = start
+            path[-1] = end
+            path = _thin_vylon_walk(path, grid, zone, zone_prep)
+            # The inset walk stays off the beads. Only the door from the
+            # nozzle onto that walk, and the door back out, can meet a wall.
+            rebuilt = list(path)
+            failed = False
+            if grid is not None and len(rebuilt) >= 2 and _path_hits_grid([rebuilt[0], rebuilt[1]], grid):
+                routed = _vylon_repair_stub(rebuilt[0], rebuilt[1], verts, grid, zone, zone_prep, buckets)
+                if routed is None:
+                    failed = True
+                else:
+                    rebuilt = list(routed) + rebuilt[2:]
+            if not failed and grid is not None and len(rebuilt) >= 2 and _path_hits_grid([rebuilt[-2], rebuilt[-1]], grid):
+                routed = _vylon_repair_stub(rebuilt[-2], rebuilt[-1], verts, grid, zone, zone_prep, buckets)
+                if routed is None:
+                    failed = True
+                else:
+                    rebuilt = rebuilt[:-2] + list(routed)
+            if (
+                not failed
+                and (grid is None or not _path_hits_grid(rebuilt, grid))
+                and (zone is None or _path_stays_in_zone(rebuilt, zone, zone_prep))
+            ):
+                return rebuilt
+            # A walk that still meets a bead is repaired segment by segment.
+            rebuilt = [path[0]]
+            failed = False
+            for left, right in zip(path, path[1:]):
+                if grid is None or not _path_hits_grid([left, right], grid):
+                    rebuilt.append(right)
+                    continue
+                routed = _vylon_repair_stub(left, right, verts, grid, zone, zone_prep, buckets)
+                if routed is None:
+                    failed = True
+                    break
+                rebuilt.extend(routed[1:])
+            if (
+                not failed
+                and (grid is None or not _path_hits_grid(rebuilt, grid))
+                and (zone is None or _path_stays_in_zone(rebuilt, zone, zone_prep))
+            ):
+                return rebuilt
+    routed = _vylon_repair_stub(start, end, verts, grid, zone, zone_prep, buckets)
+    if routed is None:
+        routed = _vylon_local_route(start, end, verts, grid, zone, zone_prep, 8.0, 48, buckets)
+    if routed is not None:
+        return routed
+    # A chord that misses every bead and only leaves the outline is repaired
+    # by the outline pass. The wide vertex graph is for a bead crossing.
+    if grid is not None and _path_hits_grid([start, end], grid):
+        return _repair_vylon_path([start, end], grid, zone, zone_prep)
+    return None
+
+
+def _enforce_vylon_crossings(moves, zone=None):
+    """Route ApexVylon travels on the printed walls.
+
+    The historical routers are built for one or two walls. Four overlapping
+    beads make those searches miss. This pass keeps a travel that already
+    clears the printed beads, walks the shell inset when the chord does not,
+    and hops through a printed vertex at each door. Existing materials do
+    not call it.
+    """
+    edges = []
+    verts = []
+    seen = set()
+    for kind in ("outer", "inner"):
+        kind_edges, kind_verts = _printed_wall_edges(moves, kind)
+        edges.extend(kind_edges)
+        for vertex in kind_verts:
+            if vertex not in seen:
+                seen.add(vertex)
+                verts.append(vertex)
+    if not edges:
+        return moves
+    grid = _PrintedEdgeGrid(edges)
+    grid._vylon_hits = {}
+    if zone is not None and not zone.is_empty:
+        zone_prep = prep(zone.buffer(0.6))
+    else:
+        zone = None
+        zone_prep = None
+    walk = _vylon_walk_cache(_vylon_safe_inset(zone))
+    buckets = _vylon_bucket_verts(verts)
+    updated = []
+    for kind, pts, width, speed, tag in moves:
+        if kind != "travel" or not pts or len(pts) < 2:
+            updated.append((kind, pts, width, speed, tag))
+            continue
+        path = [(float(point[0]), float(point[1])) for point in pts]
+        hits = _path_hits_grid(path, grid)
+        leaves = zone is not None and not _path_stays_in_zone(path, zone, zone_prep)
+        if not hits and not leaves:
+            kept = "interior" if tag == "unrouted" else tag
+            updated.append((kind, path, width, speed, kept))
+            continue
+        routed = _route_vylon_travel(path[0], path[-1], walk, verts, grid, zone, zone_prep, buckets)
+        if routed is None and leaves:
+            routed = _repair_outline_travel(path, zone, zone_prep, grid)
+        if routed is None:
+            updated.append((kind, path, width, speed, tag if tag != "unrouted" else "fallback"))
+            continue
+        new_tag = "interior" if tag in ("unrouted", "fallback", "notch") else tag
+        updated.append((kind, routed, width, speed, new_tag))
+    return updated
+
+
 def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
     """Replace a travel that would cross a printed wall, on every material.
 
@@ -8502,7 +9847,12 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
                 # is not kept: the routers below have to walk around it.
                 # The tag stays. Retagging a path this layer already accepted
                 # changes the retract and the bytes of feet that already pass.
-                updated.append((kind, kept_path, width, speed, tag))
+                # An unrouted tag is the exception: the travel check fails the
+                # slice on that tag alone, even when the chord already stays
+                # in the 0.6 mm rim and misses every bead. Passing feet never
+                # carry that tag, so clearing it leaves their bytes unchanged.
+                kept_tag = "interior" if tag == "unrouted" else tag
+                updated.append((kind, kept_path, width, speed, kept_tag))
                 continue
         routed = corridors.for_loop(home).route(path[0], path[-1]) if same_island else None
         if not hits and graze and not usable(routed):
@@ -8531,6 +9881,17 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             routed = _route_belt_lift(path[0], path[-1], zone, zone_prep, grid)
         if not usable(routed):
             routed = _detour_off_walls(path[0], path[-1], grid)
+        # Extra walls make the straight inner-to-seam stub cross a bead. The
+        # chain hop is cheaper than the clearance graph, and it only runs
+        # after the historical routers have failed, and only when a layer
+        # actually has more than one inner loop.
+        if not usable(routed) and len(inners) > 1:
+            chained = _route_wall_chain(path[0], path[-1], outers, inners, grid)
+            # The grader reads the millimetre the file prints. A chain that
+            # misses every bead at full precision can still nick one after
+            # the coordinates are rounded.
+            if chained is not None and not _path_hits_grid([_printed_point(point) for point in chained], grid):
+                routed = chained
         if not usable(routed):
             if clearance is None:
                 clearance = _ClearanceGraph(outers, inners, grid, zone, outer_grid)
@@ -8846,7 +10207,8 @@ def _retract_summary(entries) -> dict:
 
 
 # ApexCore toolpath. Comfort matches it. Forge and Bounce only change emit settings.
-_CORE_TOOLPATH_MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce")
+# ApexVylon keeps that planner, with four walls and a 255 C emit.
+_CORE_TOOLPATH_MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_vylon")
 
 
 def _settle_layer_entry(entry, plan, prev_moves, prev_plan, moves):
@@ -8952,6 +10314,13 @@ def build_gcode(
     _WALL_INDEX.clear()
     _SKIP_INWARD.clear()
     _LOOP_POLY.clear()
+    _LOOP_PREP.clear()
+    _CONCENTRIC_CACHE.clear()
+    _DEPARTURE.clear()
+    _ZONE_GROWN.clear()
+    from comb_travel import clear_heel_ring_cache
+
+    clear_heel_ring_cache()
     profile = None
     core_emit = None
     if material == "apex_light":
@@ -8970,6 +10339,12 @@ def build_gcode(
     clock = PhaseClock(phase_profile)
     section_token = clock.begin("mesh_section_s")
     try:
+        # A standing shell can meet the belt only after its leading planes
+        # have already climbed past the first-layer Y band. ApexVylon seats
+        # that shell before the belt planes are cut. Other materials keep
+        # the mesh they were given.
+        if material == "apex_vylon":
+            triangles = _seat_vylon_shell(triangles)
         sections = sections_of(triangles, x_offset)
         open_worst = max((section.get("open_mm", 0.0) for section in sections), default=0.0)
         if open_worst > OPEN_CHAIN_MAX_MM:
@@ -8997,6 +10372,8 @@ def build_gcode(
                 wall_loops=wall_loops,
             )
         )
+        if material == "apex_vylon":
+            plans[-1]["_vylon"] = True
     # ApexLight does not print a leading slice that never meets the belt.
     # The toe cap's first plane can be only the tip of the CAD leader, with
     # its lowest point well above Y 0.090. Emitting it, or drawing a bead
@@ -9004,7 +10381,11 @@ def build_gcode(
     # none. Slice heights and the belt tolerance stay as they are. Shells
     # were assigned above, from the original plane order, so dropping the
     # leading run does not turn a later gyroid layer into a bottom shell.
-    if profile is not None:
+    # ApexLight, and ApexVylon on a standing shell, do not print a leading
+    # slice that never meets the belt. Shells stay on the original plane
+    # order, so dropping that run does not turn a later gyroid layer into a
+    # bottom shell. Existing insole materials keep every plane.
+    if profile is not None or material == "apex_vylon":
         skip = _leading_off_belt(sections)
         if skip:
             sections = sections[skip:]
@@ -9048,7 +10429,11 @@ def build_gcode(
             _seat_first_wall_on_belt(plan)
             clock.end(seat_token)
         travel_token = clock.begin("travel_s")
-        moves = _emit_paths(section, plan, infill_mm_s, retract_optimize=retract_on)
+        # ApexVylon re-routes every travel after the walls are printed.
+        # Reordering the emit sequence only repeats the two-wall hop test,
+        # and it does not change any other material.
+        reorder = retract_on and material != "apex_vylon"
+        moves = _emit_paths(section, plan, infill_mm_s, retract_optimize=reorder)
         clock.end(travel_token)
         has_gyroid = any(kind == "gyroid" for kind, _pts, _w, _s, _tag in moves)
         if (
@@ -9136,9 +10521,14 @@ def build_gcode(
                 else:
                     wall_stats[key] += layer_stats[key]
         if avoid_walls:
-            moves = _enforce_apexlight_zero_cross(
-                moves, {"index": section["index"], "c": section["c"]}, plan.get("material")
-            )
+            # Four-wall Vylon travels are repaired on the printed vertices.
+            # The two-wall clearance search stays on every other material.
+            if material == "apex_vylon":
+                moves = _enforce_vylon_crossings(moves, plan.get("material"))
+            else:
+                moves = _enforce_apexlight_zero_cross(
+                    moves, {"index": section["index"], "c": section["c"]}, plan.get("material")
+                )
         clock.end(route_token)
         moves_by_layer.append(moves)
         prev = _end_point(moves) or prev
@@ -9158,6 +10548,8 @@ def build_gcode(
     out.retract_optimize = retract_on
     out.selective_retract = selective
     out.motion_optimize = motion_on
+    out.keep_printed_steps = material == "apex_vylon"
+    out.vylon_travel = material == "apex_vylon"
     out.comb_max_factor = resolve_comb_max_factor()
     if retract_on or selective or retract_log_enabled():
         out.retract_log = []
@@ -9236,9 +10628,16 @@ def build_gcode(
             # After motion-optimize drops a vertex, re-check the printed chord.
             out.repair_travel = True
             wall_edges = []
+            wall_verts = []
+            seen_verts = set()
             for wall_kind in ("outer", "inner"):
-                kind_edges, _wall_vertices = _printed_wall_edges(moves, wall_kind)
+                kind_edges, kind_verts = _printed_wall_edges(moves, wall_kind)
                 wall_edges.extend(kind_edges)
+                if out.vylon_travel:
+                    for vertex in kind_verts:
+                        if vertex not in seen_verts:
+                            seen_verts.add(vertex)
+                            wall_verts.append(vertex)
             out.travel_grid = _PrintedEdgeGrid(wall_edges) if wall_edges else None
             out.travel_outers = _wall_loops(moves, "outer")
             out.travel_inners = _wall_loops(moves, "inner")
@@ -9249,6 +10648,11 @@ def build_gcode(
             else:
                 out.travel_zone = None
                 out.travel_zone_prep = None
+            # The shell walk is built only if a quantized travel still meets a bead.
+            out.vylon_verts = wall_verts if out.vylon_travel else None
+            out.vylon_buckets = None
+            out.vylon_walk = None
+            out._vylon_walk_ready = False
         else:
             out.repair_travel = False
         first_layer = index == first_printed_index

@@ -92,7 +92,7 @@ class ShellWallRuleTest(unittest.TestCase):
         self.assertEqual(shell_wall_loops("apex_core", 22), 2)
         for percent in (14, 16, 20, 22, 26, 32, 38):
             self.assertEqual(shell_wall_loops("apex_light", percent), 2)
-            self.assertEqual(shell_wall_loops("apex_vylon", percent), 2)
+            self.assertEqual(shell_wall_loops("apex_vylon", percent), 4)
             self.assertEqual(shell_wall_loops(None, percent), 2)
             self.assertEqual(shell_wall_loops("", percent), 2)
 

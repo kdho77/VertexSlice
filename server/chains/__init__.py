@@ -18,7 +18,7 @@ def run_material_chain(
     process_overrides: dict | None,
     print_direction: str | None,
 ) -> tuple[Path, dict]:
-    if material in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce"):
+    if material in ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_vylon"):
         from server.chains.apex_core import run_apex_core
 
         return run_apex_core(

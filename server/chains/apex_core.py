@@ -50,7 +50,7 @@ def prepare_belt_stl(stl_path: Path) -> tuple[Path, dict]:
 
 # These three always use the native ApexCore toolpath. ApexCore itself stays
 # behind VS_APEX_CORE_NATIVE, which is how the live image runs it.
-_NATIVE_CORE_MATERIALS = ("apex_comfort", "apex_forge", "apex_bounce")
+_NATIVE_CORE_MATERIALS = ("apex_comfort", "apex_forge", "apex_bounce", "apex_vylon")
 
 
 def _use_native_apex_core(material: str) -> bool:
@@ -298,7 +298,7 @@ def _slice_native(
         sys.path.insert(0, str(engine))
     from native_orthotic import slice_stl
 
-    percent = _native_percent(process_overrides)
+    percent = _native_percent(process_overrides, material)
     regions = _native_regions(prep_meta, percent)
     # STL placement is already centered. A 3MF uses the placed main solid.
     mesh = prep_meta.get("placed_main_stl") or prepped
@@ -312,7 +312,7 @@ def _slice_native(
     )
 
 
-def _native_percent(process_overrides: dict | None) -> int:
+def _native_percent(process_overrides: dict | None, material: str = "apex_core") -> int:
     from native_orthotic import DENSITY_SCALE, NativeUnsupported
 
     overrides = process_overrides or {}
@@ -320,9 +320,10 @@ def _native_percent(process_overrides: dict | None) -> int:
     if extra:
         raise NativeUnsupported("unsupported process settings " + ", ".join(sorted(extra)))
     walls = overrides.get("wall_loops")
-    if walls is not None and str(walls).strip() != "" and int(walls) not in (1, 2):
+    allowed_walls = (1, 2, 4) if str(material).strip().lower() == "apex_vylon" else (1, 2)
+    if walls is not None and str(walls).strip() != "" and int(walls) not in allowed_walls:
         # The approved reference is two walls. 1 is the Orca profile default and
-        # stays on that reference. 3 or more is a different customer spec.
+        # stays on that reference. ApexVylon is the four-wall shell.
         raise NativeUnsupported(f"unsupported wall_loops {walls}")
     direction = overrides.get("print_direction")
     if direction is not None and str(direction).strip() not in ("", "toe_first"):
