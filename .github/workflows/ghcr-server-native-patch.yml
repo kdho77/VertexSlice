@@ -7,6 +7,9 @@ on:
     branches:
       - cursor/docker-native-engine-1204
       - cursor/native-soft-zone-1204
+      # PR #146 runtime layered on the live 2c1d6d1c image.
+      # This branch does not move the :latest tag.
+      - cursor/pr146-thin-deploy-2ac8
     paths:
       - 'Dockerfile.server-native-patch'
       - 'scripts/native_smoke.py'

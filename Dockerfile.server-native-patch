@@ -1,36 +1,78 @@
-# Thin patch on the LIVE Railway image.
-# Digest sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a
-# is production vertexslice-server deployment 13a433f1-cc86-411c-8504-a7a2b3f8cd98
-# (2026-12-14). Health did not publish VERTEXSLICE_IMAGE; Railway's live image
-# is that digest. This layer copies only the engine file the tip-graze bound changes.
-# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a
-# Stage 1: the same synthetic-pair smoke on the unmodified live image (reference only;
-# nothing from this stage is copied into the deployed image).
-FROM ghcr.io/kdho77/vertexslice-server@sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a AS livesmoke
+# Thin patch on the LIVE Railway image: native reliability recoveries from main 623d88f6 (PR #146).
+# FROM digest sha256:2c1d6d1c00add431779f67c822a9269563c2200637bc38e6c8c1d4ff60456140
+# is production vertexslice-server. That image is the PR #131 native_orthotic.py
+# layer on the PR #127 belt index 770.18. main 623d88f6 printers.py has
+# Decimal("780") from PR #129; this layer keeps Decimal("770.18") and copies the
+# 623d88f6 final-gcode validation changes. Failure capture stays disabled:
+# VERTEXSLICE_FAILURE_CAPTURE is unset, and server/jobs.py is not copied.
+# Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:2c1d6d1c00add431779f67c822a9269563c2200637bc38e6c8c1d4ff60456140
+# Stage 1: confirm the base files, then the same synthetic-pair smoke on the
+# unmodified live image (reference only; nothing from this stage is copied).
+FROM ghcr.io/kdho77/vertexslice-server@sha256:2c1d6d1c00add431779f67c822a9269563c2200637bc38e6c8c1d4ff60456140 AS livesmoke
+RUN printf '%s\n' \
+  '07e8a89aec57122dd8f02c213359a862dc55a3107b0be60cefe27b17c7627336  /app/experiments/native_slicer_handoff/engine/native_orthotic.py' \
+  '4d096edc589da2233dd4c1cdcce29eb3e87e78558d6b013c6273201255b0f414  /app/server/printers.py' \
+ | sha256sum -c - \
+ && cd /app && PYTHONDONTWRITEBYTECODE=1 /app/venv/bin/python -c "from decimal import Decimal; from server.printers import APEX_V1_BELT_REVOLUTION_MM as R; assert R == Decimal('770.18'), R; print('LIVE revolution', R)"
 RUN --mount=type=bind,source=scripts/pr92_material_smoke.py,target=/tmp/pr92_smoke.py --mount=type=bind,source=tests/test_native_core_variants.py,target=/tmp/pr92_variants.py \
     mkdir -p /out /tmp/pr92tmp && cd /tmp && TMPDIR=/tmp/pr92tmp VS_APEX_CORE_NATIVE=1 VERTEXSLICE_APEXLIGHT_NATIVE=1 \
     /app/venv/bin/python /tmp/pr92_smoke.py /tmp/pr92_variants.py /out
 
-# Stage 2: the deployed image. COPY list is exactly the runtime file this fix changes.
-FROM ghcr.io/kdho77/vertexslice-server@sha256:eaabe7de2a05ab4bfa9fec49790a15e70f8beed2ddaad17a873616d887fd520a
+# Stage 2: the deployed image. COPY list is the runtime files 623d88f6 changes,
+# plus failure_capture.py because copied app.py imports it. jobs.py stays live.
+FROM ghcr.io/kdho77/vertexslice-server@sha256:2c1d6d1c00add431779f67c822a9269563c2200637bc38e6c8c1d4ff60456140
+COPY ["experiments/native_slicer_handoff/engine/interior_travel.py", "/app/experiments/native_slicer_handoff/engine/interior_travel.py"]
 COPY ["experiments/native_slicer_handoff/engine/native_orthotic.py", "/app/experiments/native_slicer_handoff/engine/native_orthotic.py"]
-# Fail the build unless the copied engine is exactly this commit's blob.
+COPY ["experiments/native_slicer_handoff/engine/native_validate.py", "/app/experiments/native_slicer_handoff/engine/native_validate.py"]
+COPY ["server/app.py", "/app/server/app.py"]
+COPY ["server/chains/apex_core.py", "/app/server/chains/apex_core.py"]
+COPY ["server/chains/apex_light.py", "/app/server/chains/apex_light.py"]
+COPY ["server/failure_capture.py", "/app/server/failure_capture.py"]
+COPY ["server/final_crossing_recovery.py", "/app/server/final_crossing_recovery.py"]
+COPY ["server/final_gcode.py", "/app/server/final_gcode.py"]
+COPY ["server/printers.py", "/app/server/printers.py"]
+COPY ["server/region_infill.py", "/app/server/region_infill.py"]
+COPY ["server/region_partition.py", "/app/server/region_partition.py"]
+COPY ["server/runtime_fingerprint.py", "/app/server/runtime_fingerprint.py"]
+COPY ["server/slice_overrides.py", "/app/server/slice_overrides.py"]
+COPY ["server/threemf_modifiers.py", "/app/server/threemf_modifiers.py"]
+COPY ["validation/stl_preprocess.py", "/app/validation/stl_preprocess.py"]
+# Fail the build unless the copied files are exactly this thin-deploy tree.
+# printers.py is 623d88f6 with APEX_V1_BELT_REVOLUTION_MM kept at 770.18.
 RUN printf "%s\n" \
-  "2cc799ca2ecc82747826e3e7ca0714ba20f819b6dc28b6dc4a957b5ab895535e  /app/experiments/native_slicer_handoff/engine/native_orthotic.py" \
+  "6de3d6b93d039c0b0922693006259aa2422bea1580359ca2b74d6da5df841d78  /app/experiments/native_slicer_handoff/engine/interior_travel.py" \
+  "a2f6275ca71c32f19018b3e58ba6eb7ce86a266e3bf07ebaa471dfa59a7aecf2  /app/experiments/native_slicer_handoff/engine/native_orthotic.py" \
+  "2341d7a632061f81488929bae289aa5452198520fd12c5c1f1816b18519a5e47  /app/experiments/native_slicer_handoff/engine/native_validate.py" \
+  "2dff156a758f480a3e0e236085ef13033d4e8e99ab45691764cf7ab2998ff64a  /app/server/app.py" \
+  "f1c105345d20c8579ffe0f0e963bbec7ade35d136ff6a579f6da7a305a959852  /app/server/chains/apex_core.py" \
+  "2653c1d0323bd4c53273de3fbf47747902294188895342a17ab8f80d9a56b2e2  /app/server/chains/apex_light.py" \
+  "adccb7570da54dd37468b84bbbf791b1c870e9f9fea3c10c2e7f31da6633e3e7  /app/server/failure_capture.py" \
+  "42d3d1b3fa2c371098c8195f0dec814a25861dbe0758592e2ae4805713ac2b8f  /app/server/final_crossing_recovery.py" \
+  "7cbb1bfb5be021cb996cc08eaec64c2122c6537b2fc0d6d7a013d1f90da50af7  /app/server/final_gcode.py" \
+  "a3ecae45cd92f8991d1bdf973a0f0b8ef6c56533aa8b33f36826b3edc0721df5  /app/server/printers.py" \
+  "6f63f87a92a1c21536998d1d68284003128eaf44a8a9bbe5cc6e5c93694aa1c1  /app/server/region_infill.py" \
+  "5a04f7362841b726c26e0516cc728ed087d5929c762d852af1e87e874d7faef4  /app/server/region_partition.py" \
+  "8b7d8e5935b7116eed6545c1093a4d385bdab63ee8d53e6fc8c86db2df0762cc  /app/server/runtime_fingerprint.py" \
+  "2187adf6d43d348b3d84c8f6058423bd902eafdf7e290ead9486220b2c4f1269  /app/server/slice_overrides.py" \
+  "ecf9347ffe2e0522bfb119f85f1d1928f50a6b3c10aad18b8564d6e32585ae7b  /app/server/threemf_modifiers.py" \
+  "9f6802e26ecc6471938917150bb9c83690b56e1bd4aecced872a3b8591b1e787  /app/validation/stl_preprocess.py" \
  | sha256sum -c -
 # Fail the build if the patched runtime cannot import or the live profiles are missing.
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); import native_orthotic, native_validate; from server.chains.apex_core import REGIONAL_SOFT_PAD_SCALE, regional_infill_scale, _use_native_apex_core; from server.chains import run_material_chain; from server.profile_registry import resolve_material; from server import region_infill, slice_engine, app; from pathlib import Path; assert REGIONAL_SOFT_PAD_SCALE == 3.0; assert _use_native_apex_core('apex_comfort') and _use_native_apex_core('apex_forge') and _use_native_apex_core('apex_bounce'); assert resolve_material('apex_forge').nozzle_c == 245; assert resolve_material('apex_bounce').nozzle_c == 220 and resolve_material('apex_bounce').bed_c == 70 and resolve_material('apex_bounce').native_feed_scale == 0.8; root = Path('/app/resources/profiles/IdeaFormer'); \
+# PYTHONDONTWRITEBYTECODE keeps the live image's compiled files unchanged.
+# The copied source is what the process loads.
+RUN cd /app && PYTHONDONTWRITEBYTECODE=1 /app/venv/bin/python -c "import os, sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import interior_travel, native_orthotic, native_validate; import server.final_gcode, server.final_crossing_recovery, server.region_partition, server.runtime_fingerprint, server.app, server.printers, validation.stl_preprocess; from server.failure_capture import enabled; from server.chains.apex_core import REGIONAL_SOFT_PAD_SCALE, regional_infill_scale, _use_native_apex_core; from server.chains import run_material_chain; from server.profile_registry import resolve_material; from server import region_infill, slice_engine, jobs; from pathlib import Path; from decimal import Decimal; from server.printers import APEX_V1_BELT_REVOLUTION_MM as R; assert R == Decimal('770.18'), R; assert not enabled(); assert os.environ.get('VERTEXSLICE_FAILURE_CAPTURE', '').strip() == ''; assert hasattr(native_orthotic, '_settle_layer_entry'); assert native_orthotic.TIP_GRAZE_MAX_PLANES == 2 and native_orthotic.TIP_GRAZE_MAX_AREA == 1.0; assert REGIONAL_SOFT_PAD_SCALE == 3.0; assert _use_native_apex_core('apex_comfort') and _use_native_apex_core('apex_forge') and _use_native_apex_core('apex_bounce'); mats = ('apex_core', 'apex_comfort', 'apex_forge', 'apex_bounce', 'apex_light'); [resolve_material(m) for m in mats]; assert resolve_material('apex_forge').nozzle_c == 245; assert resolve_material('apex_bounce').nozzle_c == 220 and resolve_material('apex_bounce').bed_c == 70 and resolve_material('apex_bounce').native_feed_scale == 0.8; root = Path('/app/resources/profiles/IdeaFormer'); \
 assert (root / 'filament' / 'ApexComfort.json').is_file(); \
 assert (root / 'filament' / 'ApexBounce.json').is_file(); \
 assert Path('/app/resources/profiles/IdeaFormer.json').is_file(); \
-assert (root / 'machine' / 'Vertex Apex V2.json').is_file()"
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner, region_infill; from server.chains import apex_core, apex_light"
+assert (root / 'machine' / 'Vertex Apex V2.json').is_file(); \
+print('import smoke ok', R, mats)"
 # Five-material synthetic pair through the server slice path, gated against the live image:
 # toe-first, Y0.090/F600 first extrusion, one Soft wall on the ApexCore family
 # and two walls on ApexLight, Comfort==Core,
-# Core/Light extrusion moves == live (travels and retracts differ),
+# previously safe outputs byte-identical to livesmoke,
 # Forge S245, Bounce S220 + bed S70 + feeds x0.8. Leaves nothing behind in the image.
 RUN --mount=type=bind,source=scripts/pr92_material_smoke.py,target=/tmp/pr92_smoke.py --mount=type=bind,source=tests/test_native_core_variants.py,target=/tmp/pr92_variants.py --mount=type=bind,from=livesmoke,source=/out,target=/liveout \
-    mkdir -p /tmp/pr92tmp /tmp/pr92_new && cd /tmp && TMPDIR=/tmp/pr92tmp VS_APEX_CORE_NATIVE=1 VERTEXSLICE_APEXLIGHT_NATIVE=1 \
+    mkdir -p /tmp/pr92tmp /tmp/pr92_new && cd /tmp && TMPDIR=/tmp/pr92tmp VS_APEX_CORE_NATIVE=1 VERTEXSLICE_APEXLIGHT_NATIVE=1 PYTHONDONTWRITEBYTECODE=1 \
     /app/venv/bin/python /tmp/pr92_smoke.py /tmp/pr92_variants.py /tmp/pr92_new /liveout \
+ && /app/venv/bin/python -c "from pathlib import Path; live=Path('/liveout'); new=Path('/tmp/pr92_new'); files=sorted(live.glob('*.gcode')); assert files, 'livesmoke wrote no gcode'; bad=[p.name for p in files if not (new/p.name).is_file() or p.read_bytes()!=(new/p.name).read_bytes()]; extra=sorted(p.name for p in new.glob('*.gcode') if not (live/p.name).is_file()); assert not bad and not extra, (bad, extra); print('SAFE OUTPUTS BYTE-IDENTICAL', len(files))" \
  && rm -rf /tmp/pr92tmp /tmp/pr92_new
