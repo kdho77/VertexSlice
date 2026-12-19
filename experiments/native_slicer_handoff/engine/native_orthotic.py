@@ -5115,7 +5115,12 @@ def foot_side_claims_from_stl(path: Path) -> list[str]:
     The 80-byte header is the only binary region read. Triangle bytes are not
     a side, and the filename is not a side.
     """
-    data = Path(path).read_bytes()
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        # Optional metadata. A caller that already supplied the mesh, or a
+        # path that is not on disk, has no header claim.
+        return []
     if not data:
         return []
     if data[:5].lower() == b"solid" and b"\n" in data[:200]:

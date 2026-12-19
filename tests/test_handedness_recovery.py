@@ -212,6 +212,7 @@ class HandednessPolicyTests(unittest.TestCase):
             ascii_path = directory / "ascii.stl"
             ascii_path.write_text("solid side=LEFT name\nfacet normal 0 0 0\nendsolid\n", encoding="utf-8")
             self.assertEqual(foot_side_claims_from_stl(ascii_path), ["LEFT"])
+            self.assertEqual(foot_side_claims_from_stl(directory / "missing.stl"), [])
         xml = (
             '<metadata name="Application">OrthoCAD</metadata>'
             '<metadata name="foot_side">Left</metadata>'
