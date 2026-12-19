@@ -36,6 +36,10 @@ def apply_json_overrides(preset_json: Path, overrides: dict[str, Any]) -> None:
         return
     data = json.loads(preset_json.read_text())
     for key, value in overrides.items():
+        # Side metadata is not a process setting. Writing it into the JSON
+        # would change a non-native profile for a field the toolpath ignores.
+        if key in ("foot_side", "side"):
+            continue
         if key == "wall_loops":
             data[key] = str(int(value))
         elif key == "sparse_infill_density":

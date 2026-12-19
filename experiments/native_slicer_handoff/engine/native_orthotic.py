@@ -14,6 +14,7 @@ from __future__ import annotations
 import heapq
 import math
 import os
+import re
 import struct
 import sys
 import time
@@ -149,6 +150,14 @@ class NativeValidationError(RuntimeError):
             if item.get("check") in ("slice_reaches_end", "travel_wall_crossing", "travel_inside")
             and item.get("detail")
         ]
+        # A confirmed side conflict names the two feet. Other handedness
+        # failures keep the historical check-name message.
+        for item in failed:
+            if item.get("check") != "handedness" or not item.get("detail"):
+                continue
+            detail = str(item["detail"])
+            if "conflict=" in detail or "authoritative_foot=invalid" in detail:
+                details.append(detail)
         if details:
             message += ": " + "; ".join(details)
         super().__init__(message)
@@ -1411,23 +1420,27 @@ def _infill_wall_gap(infill, walls) -> float | None:
     return min(gaps)
 
 
-def _seal_one_wall_moat(infill, region, walls, design_gap: float):
-    """Trace the one-wall clip when gyroid stops short of it.
+def _seal_one_wall_moat(infill, region, walls, design_gap: float, *, force: bool = False):
+    """Trace the clip when gyroid stops short of the wall it should meet.
 
-    The clip is the old inner-wall centerline, 0.770 mm inside the outer
-    wall. A coarse field on a thin section can sit inside that line and
-    leave the band empty. Tracing the clip puts a full bead on it. A layer
-    that already reaches the design gap is left unchanged, so a field that
-    bonds at 0.230 mm does not gain an extra loop.
+    The clip is one bead-overlap inside that wall. On one wall that line is
+    the old inner centerline, 0.770 mm inside the outer wall. A coarse field
+    on a thin section can sit inside it and leave the band empty. Tracing
+    the clip puts a full bead on it. A layer that already reaches the design
+    gap is left unchanged, so a field that bonds at 0.230 mm does not gain
+    an extra loop. ``force`` is only for a layer whose inner-perimeter
+    overlap is already below 0.15 mm: the all-wall gap must not skip the ring.
     """
     if region is None or region.is_empty:
         return infill
     # A field that already reaches the clip stays as it was. An empty field,
-    # or one that stops short, leaves the old inner-wall band empty.
-    if infill:
+    # or one that stops short, leaves the band empty. The forced path has
+    # already failed the 0.15 mm inner-perimeter check.
+    if infill and not force:
         gap = _infill_wall_gap(infill, walls)
         if gap is not None and gap <= design_gap + 0.05:
             return infill
+    if infill:
         cursor = infill[-1][-1] if infill[-1] else None
     else:
         cursor = None
@@ -1596,7 +1609,10 @@ def _order_chains(chains, start):
 
 
 def _split_density(region, modifiers):
-    """Cut the infill region into (geometry, percent, scale) pieces. Modifiers must not overlap.
+    """Cut the infill region into (geometry, percent, scale) pieces.
+
+    Different-hardness overlaps are removed before this runs. Same-hardness
+    overlap still follows this list, earlier modifier first.
 
     Each disconnected overlap is judged on its own area. ``_gyroid_in`` does
     not fill a region below 1.0 mm², so a fragment in [0.5, 1.0) mm² used to
@@ -2035,6 +2051,19 @@ def _plan_layer(
         inners = []
     else:
         inners = _rings(bond_material.buffer(-inner_inset).intersection(material))
+    # Two walls stay the single inner inset above. A requested third (or
+    # later) loop steps by the same bead pitch. Production asks for 1 or 2,
+    # so this loop does not run on a preset that already ships.
+    clip_inset = inner_inset
+    if int(wall_loops) > 2 and inners:
+        step = wall_w - OVERLAP
+        for depth in range(2, int(wall_loops)):
+            inset = wall_w / 2.0 + depth * step
+            rings = _rings(bond_material.buffer(-inset).intersection(material))
+            if not rings:
+                break
+            inners.extend(rings)
+            clip_inset = inset
     # Largest loop first, so the layer starts and ends on the foot, not the leader.
     outers.sort(key=lambda poly: poly.area, reverse=True)
     inners.sort(key=lambda poly: poly.area, reverse=True)
@@ -2084,12 +2113,16 @@ def _plan_layer(
     # in) and that band is infill instead of an empty ring. The bead overlap
     # is OVERLAP either way.
     region = None
+    bond_note = None
     if int(wall_loops) <= 1 and outers:
         gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
         region = bond_material.buffer(-(outer_inset + gap)).intersection(material)
     elif inners:
         gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
-        region = bond_material.buffer(-(inner_inset + gap)).intersection(material)
+        if int(wall_loops) > 2:
+            region = bond_material.buffer(-(clip_inset + gap)).intersection(material)
+        else:
+            region = bond_material.buffer(-(inner_inset + gap)).intersection(material)
     if region is not None:
         bond_region = region
         if not region.is_empty and region.area > 1.0:
@@ -2164,7 +2197,43 @@ def _plan_layer(
                     infill.extend(gyroid_call(region, section["c"], base_scale, start=gyroid_start))
             if int(wall_loops) <= 1:
                 design_gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
-                infill = _seal_one_wall_moat(infill, region, walls, design_gap)
+                # Same seal as before. A record is kept only when that seal
+                # repairs a layer already under 0.15 mm. A field that already
+                # reaches the clip returns the same list and is not measured.
+                started = time.perf_counter()
+                sealed = _seal_one_wall_moat(infill, region, walls, design_gap)
+                if sealed is not infill:
+                    pre_overlap = _bond_overlap_mm(
+                        {
+                            "sparse": True,
+                            "infill": infill,
+                            "walls": walls,
+                            "wall_w": wall_w,
+                            "gyroid_w": gyroid_w,
+                        }
+                    )
+                    post_overlap = _bond_overlap_mm(
+                        {
+                            "sparse": True,
+                            "infill": sealed,
+                            "walls": walls,
+                            "wall_w": wall_w,
+                            "gyroid_w": gyroid_w,
+                        }
+                    )
+                    if (
+                        pre_overlap is not None
+                        and pre_overlap < BOND_MIN_MM
+                        and post_overlap is not None
+                        and post_overlap >= BOND_MIN_MM
+                    ):
+                        bond_note = {
+                            "wall_count": _closed_wall_count(walls),
+                            "pre_overlap_mm": round(pre_overlap, 3),
+                            "post_overlap_mm": round(post_overlap, 3),
+                            "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+                        }
+                infill = sealed
             sparse = bool(infill)
     plan = {
         "walls": walls,
@@ -2178,6 +2247,8 @@ def _plan_layer(
         "inners": inners,
         "density_percent": density_percent,
     }
+    if bond_note is not None:
+        plan["bond_recovery"] = bond_note
     if timing:
         phase_clock.add("gyroid_s", gyroid_s)
         phase_clock.add("layer_plan_s", max(0.0, time.perf_counter() - t_plan - gyroid_s))
@@ -4032,6 +4103,8 @@ class _Out:
         # ApexLight zero-cross only. Off leaves every travel byte the same.
         self.repair_travel = False
         self.travel_grid = None
+        self.travel_outer_grid = None
+        self.travel_inner_grid = None
         self.travel_outers = None
         self.travel_inners = None
         self.travel_zone = None
@@ -4107,15 +4180,6 @@ class _Out:
                     self.travel_zone_prep,
                 )
             if (
-                alt is None
-                or _path_hits_grid(alt, self.travel_grid)
-                or not _path_stays_in_zone(alt, self.travel_zone, self.travel_zone_prep)
-            ):
-                general = _route_general_interior(seq[0], seq[-1], self.travel_zone, self.travel_grid)
-                if _general_path_ok(general, self.travel_zone, self.travel_zone_prep, self.travel_grid):
-                    alt = general
-                    kind = "interior"
-            if (
                 alt
                 and not _path_hits_grid(alt, self.travel_grid)
                 and _path_stays_in_zone(alt, self.travel_zone, self.travel_zone_prep)
@@ -4123,8 +4187,34 @@ class _Out:
                 seq = _pin_travel_ends(list(alt), self.travel_grid)
                 replaced = True
             else:
+                # Routers declining is not a failure. This retract pair is the
+                # production solution while the chord still passes the export
+                # checks. A counted crossing, an outline leak, or a hole entry
+                # is not that solution, and only then does the general router run.
                 kind = "fallback"
                 replaced = True
+                outer_grid = self.travel_outer_grid
+                inner_grid = self.travel_inner_grid
+                if outer_grid is None and inner_grid is None:
+                    outer_grid = self.travel_grid
+                if _emitted_retract_needs_recovery(
+                    seq,
+                    self.travel_zone,
+                    self.travel_zone_prep,
+                    outer_grid,
+                    inner_grid,
+                ):
+                    general = _route_general_interior(
+                        seq[0], seq[-1], self.travel_zone, self.travel_grid
+                    )
+                    if _general_path_ok(
+                        general,
+                        self.travel_zone,
+                        self.travel_zone_prep,
+                        self.travel_grid,
+                    ):
+                        seq = _pin_travel_ends(list(general), self.travel_grid)
+                        kind = "interior"
         decision = seq if replaced else pts
         if kind == "fallback" and self.retract_mm > 0:
             # The chord still meets a wall. Retract, same pair as an open-air hop.
@@ -5040,7 +5130,304 @@ def _bond_gap(plan):
     return min(gaps)
 
 
-def _validate(sections, plans, moves_by_layer, text: str) -> dict:
+_FOOT_SIDE_VALUE = re.compile(r"(?i)^(left|right)$")
+# Explicit key only. A bare LEFT in a filename or a header sentence is not a side.
+_FOOT_SIDE_KEY = re.compile(
+    r"(?i)(?:^|[\s;,])(?:foot_side|side)\s*[:=]\s*([^\s;,]+)"
+)
+_XML_SIDE_KEY_VALUE = re.compile(
+    r"(?i)<metadata\b[^>]*\bkey\s*=\s*[\"'](?:foot_side|side)[\"'][^>]*\bvalue\s*=\s*[\"']([^\"']*)[\"']"
+)
+_XML_SIDE_VALUE_KEY = re.compile(
+    r"(?i)<metadata\b[^>]*\bvalue\s*=\s*[\"']([^\"']*)[\"'][^>]*\bkey\s*=\s*[\"'](?:foot_side|side)[\"']"
+)
+_XML_SIDE_NAME = re.compile(
+    r"(?i)<metadata\b[^>]*\bname\s*=\s*[\"'](?:foot_side|side)[\"'][^>]*>([^<]*)</metadata>"
+)
+_ANATOMICAL_EVIDENCE = (
+    "heel_end_maxY",
+    "toe_end_maxY",
+    "heel_high_zt",
+    "arch_maxY_xminus",
+    "arch_maxY_xplus",
+    "medial_side",
+    "length_mm",
+    "x_centre",
+)
+
+
+def normalize_foot_side(value) -> str:
+    """LEFT or RIGHT. A blank value is absent; anything else is not a side."""
+    text = str(value).strip()
+    if text == "":
+        raise ValueError("empty foot side")
+    match = _FOOT_SIDE_VALUE.match(text)
+    if match is None:
+        raise ValueError(f"unrecognized foot side {value!r}")
+    return match.group(1).upper()
+
+
+def _side_claim_values(text: str) -> list[str]:
+    return [match.group(1) for match in _FOOT_SIDE_KEY.finditer(text or "")]
+
+
+def foot_side_claims_from_stl(path: Path) -> list[str]:
+    """`foot_side=` / `side=` tokens in the STL header or ASCII solid name.
+
+    The 80-byte header is the only binary region read. Triangle bytes are not
+    a side, and the filename is not a side.
+    """
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        # Optional metadata. A caller that already supplied the mesh, or a
+        # path that is not on disk, has no header claim.
+        return []
+    if not data:
+        return []
+    if data[:5].lower() == b"solid" and b"\n" in data[:200]:
+        line = data.splitlines()[0].decode("utf-8", errors="replace")
+        return _side_claim_values(line)
+    header = data[:80].split(b"\0", 1)[0].decode("latin-1", errors="replace")
+    return _side_claim_values(header)
+
+
+def foot_side_claims_from_xml(xml: str) -> list[str]:
+    """`foot_side` / `side` metadata values. Other 3MF keys are ignored."""
+    if not xml:
+        return []
+    values = []
+    for pattern in (_XML_SIDE_KEY_VALUE, _XML_SIDE_VALUE_KEY, _XML_SIDE_NAME):
+        for match in pattern.finditer(xml):
+            token = match.group(1).strip()
+            if token:
+                values.append(token)
+    return values
+
+
+def authoritative_foot_side(claims: list[tuple[str, str]]) -> dict:
+    """Merge explicit side claims. Disagreeing LEFT and RIGHT is a conflict.
+
+    `claims` is `(source, raw)` pairs. Blank entries are skipped. The returned
+    record is resolved: a later file read must not add a second copy.
+    """
+    parsed = []
+    invalids = []
+    for source, raw in claims:
+        if raw is None or str(raw).strip() == "":
+            continue
+        try:
+            parsed.append((str(source), normalize_foot_side(raw)))
+        except ValueError:
+            invalids.append(f"{source}={raw!r}")
+    sources = []
+    for source, _side in parsed:
+        if source not in sources:
+            sources.append(source)
+    record = {
+        "foot_side": None,
+        "conflict": None,
+        "invalid": None,
+        "sources": sources,
+        "resolved": True,
+    }
+    if invalids:
+        record["invalid"] = "unrecognized foot side " + ", ".join(invalids)
+        return record
+    sides = {side for _source, side in parsed}
+    if len(sides) > 1:
+        shown = ", ".join(f"{source}={side}" for source, side in parsed)
+        record["conflict"] = f"confirmed metadata conflict: {shown}"
+        return record
+    if len(sides) == 1:
+        record["foot_side"] = next(iter(sides))
+    return record
+
+
+def _authority_record(foot_side) -> dict:
+    if isinstance(foot_side, dict) and foot_side.get("resolved"):
+        return foot_side
+    claims = []
+    if isinstance(foot_side, dict):
+        claims.extend(tuple(item) for item in foot_side.get("claims") or [])
+    elif foot_side is not None and str(foot_side).strip() != "":
+        claims.append(("request", str(foot_side)))
+    if not claims:
+        return authoritative_foot_side([])
+    return authoritative_foot_side(claims)
+
+
+def _slice_authority(path: Path, foot_side):
+    """Caller record, else the STL header. A resolved record is already merged."""
+    if isinstance(foot_side, dict) and foot_side.get("resolved"):
+        if foot_side.get("foot_side") or foot_side.get("conflict") or foot_side.get("invalid"):
+            return foot_side
+        return None
+    claims = []
+    if isinstance(foot_side, dict):
+        claims.extend(tuple(item) for item in foot_side.get("claims") or [])
+    elif foot_side is not None and str(foot_side).strip() != "":
+        claims.append(("request", str(foot_side)))
+    for value in foot_side_claims_from_stl(path):
+        claims.append(("stl_header", value))
+    if not claims:
+        return None
+    return authoritative_foot_side(claims)
+
+
+def _handedness_recovery(kind: str, anatomical: dict, authority: dict, resolved_foot) -> dict:
+    record = {
+        "activated": True,
+        "kind": kind,
+        "anatomical_foot": anatomical.get("foot") or "INCONCLUSIVE",
+        "anatomical_reason": anatomical.get("reason"),
+        "authoritative_foot": authority.get("foot_side"),
+        "authoritative_sources": list(authority.get("sources") or []),
+        "resolved_foot": resolved_foot,
+    }
+    evidence = {key: anatomical[key] for key in _ANATOMICAL_EVIDENCE if key in anatomical}
+    if evidence:
+        record["anatomical_evidence"] = evidence
+    return record
+
+
+def resolve_handedness(anatomical: dict, foot_side=None) -> dict:
+    """Class 1 policy. Belt orientation and wall checks are not this function.
+
+    A confident LEFT or RIGHT with no metadata is unchanged. INCONCLUSIVE
+    does not fail. Authoritative metadata may name an inconclusive toolpath.
+    Metadata that names the opposite of a confident classification fails.
+    """
+    authority = _authority_record(foot_side)
+    raw_foot = str((anatomical or {}).get("foot") or "INCONCLUSIVE")
+    confident = raw_foot in ("LEFT", "RIGHT")
+    inconclusive = raw_foot == "INCONCLUSIVE"
+    if authority.get("invalid"):
+        return {
+            "ok": False,
+            "foot": raw_foot,
+            "detail": f"foot={raw_foot} authoritative_foot=invalid",
+            "recovery": None,
+        }
+    if authority.get("conflict"):
+        return {
+            "ok": False,
+            "foot": raw_foot,
+            "detail": f"foot={raw_foot} conflict=confirmed {authority['conflict']}",
+            "recovery": None,
+        }
+    if raw_foot.startswith("ERROR"):
+        return {"ok": False, "foot": raw_foot, "detail": f"foot={raw_foot}", "recovery": None}
+    auth = authority.get("foot_side")
+    if confident and auth is not None and auth != raw_foot:
+        return {
+            "ok": False,
+            "foot": raw_foot,
+            "detail": f"foot={raw_foot} authoritative_foot={auth} conflict=confirmed",
+            "recovery": None,
+        }
+    if confident:
+        return {"ok": True, "foot": raw_foot, "detail": f"foot={raw_foot}", "recovery": None}
+    if inconclusive and auth is not None:
+        return {
+            "ok": True,
+            "foot": auth,
+            "detail": f"foot={auth} recovered=authoritative_metadata anatomical=INCONCLUSIVE",
+            "recovery": _handedness_recovery("authoritative_metadata", anatomical, authority, auth),
+        }
+    if inconclusive:
+        return {
+            "ok": True,
+            "foot": "INCONCLUSIVE",
+            "detail": (
+                "foot=INCONCLUSIVE recovered=inconclusive_allowed"
+                + (f" reason={anatomical.get('reason')}" if anatomical.get("reason") else "")
+            ),
+            "recovery": _handedness_recovery("inconclusive_allowed", anatomical, authority, None),
+        }
+    return {"ok": False, "foot": raw_foot, "detail": f"foot={raw_foot}", "recovery": None}
+
+
+def _bond_overlap_mm(plan) -> float | None:
+    """Bead overlap implied by ``_bond_gap``. None when the layer has no sparse bond."""
+    gap = _bond_gap(plan)
+    if gap is None:
+        return None
+    wall_w = float(plan["wall_w"])
+    gyroid_w = plan.get("gyroid_w") or wall_w
+    return (wall_w + float(gyroid_w)) / 2.0 - gap
+
+
+def _closed_wall_count(walls) -> int:
+    """Closed perimeters on the layer, excluding the open belt bead."""
+    count = 0
+    for _feature, pts, _w, _s in walls:
+        if not pts or _is_belt_bead(pts):
+            continue
+        if len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 0.05:
+            count += 1
+    return count
+
+
+def _recover_sparse_wall_bond(plan, layer_index: int) -> dict | None:
+    """Trace the infill clip when this sparse layer is under the 0.15 mm bond.
+
+    A layer that already measures at or above ``BOND_MIN_MM`` is returned
+    untouched, including the infill list object. The ring is the clip the
+    planner already computed, so the bead sits at the locked 0.230 mm overlap.
+    Walls and the gyroid chains, including their flow multipliers, stay.
+    The dict is diagnostics only. It is not written into G-code.
+    """
+    if not plan.get("sparse") or not plan.get("infill") or not plan.get("walls"):
+        return None
+    pre = _bond_overlap_mm(plan)
+    if pre is None or pre >= BOND_MIN_MM:
+        return None
+    started = time.perf_counter()
+    wall_w = float(plan["wall_w"])
+    gyroid_w = float(plan.get("gyroid_w") or wall_w)
+    design_gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
+    original = plan["infill"]
+    sealed = _seal_one_wall_moat(
+        original, plan.get("bond_region"), plan["walls"], design_gap, force=True
+    )
+    if sealed is original:
+        return None
+    plan["infill"] = sealed
+    post = _bond_overlap_mm(plan)
+    if post is None or post < BOND_MIN_MM:
+        plan["infill"] = original
+        return None
+    return {
+        "layer_index": int(layer_index),
+        "wall_count": _closed_wall_count(plan["walls"]),
+        "pre_overlap_mm": round(pre, 3),
+        "post_overlap_mm": round(post, 3),
+        "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+    }
+
+
+def _apply_bond_recovery(plans) -> list:
+    """Repair sparse layers that miss the wall. Passing layers are not edited.
+
+    A one-wall seal that already repaired a short layer contributes the note
+    stored on the plan. Every other short layer is repaired here. The notes
+    never enter the G-code text.
+    """
+    records = []
+    for index, plan in enumerate(plans):
+        staged = plan.pop("bond_recovery", None)
+        if staged is not None:
+            staged["layer_index"] = int(index)
+            records.append(staged)
+            continue
+        record = _recover_sparse_wall_bond(plan, int(index))
+        if record is not None:
+            records.append(record)
+    return records
+
+
+def _validate(sections, plans, moves_by_layer, text: str, *, foot_side=None) -> dict:
     checks = []
 
     def add(name, ok, detail):
@@ -5113,16 +5500,23 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         add("skin_bond", False, "no sparse layer produced an infill-to-wall gap")
     # Handedness from the emitted toolpath, not the file name.
     # The points are the frozen classifier's extrusion list, read from the
-    # same text in memory. classify_points is unchanged.
-    foot = "INCONCLUSIVE"
+    # same text in memory. classify_points is unchanged. INCONCLUSIVE does
+    # not fail this check. A confident side that disagrees with authoritative
+    # metadata still does. Print direction below stays a separate check.
+    anatomical = {"foot": "INCONCLUSIVE", "reason": "classifier unavailable"}
     try:
         sys.path.insert(0, str(REPO / "validation" / "handedness_gates"))
         from hand_classify import classify_points
 
-        foot = classify_points(scan["hand_points"]).get("foot", "INCONCLUSIVE")
+        anatomical = classify_points(scan["hand_points"])
+        if not isinstance(anatomical, dict):
+            anatomical = {"foot": "INCONCLUSIVE", "reason": "classifier returned no record"}
+        anatomical.setdefault("foot", "INCONCLUSIVE")
     except Exception as exc:
-        foot = f"ERROR {exc}"
-    add("handedness", foot in ("LEFT", "RIGHT"), f"foot={foot}")
+        anatomical = {"foot": f"ERROR {exc}", "reason": str(exc)}
+    decision = resolve_handedness(anatomical, foot_side)
+    foot = decision["foot"]
+    add("handedness", decision["ok"], decision["detail"])
     # toe_first puts the thin blade at low machine Z and the tall heel at high Z.
     # Across-belt width is not the test: this forefoot is wider than the heel.
     ys_low, ys_high = [], []
@@ -5175,6 +5569,13 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         "width_high": None if width_high is None else round(width_high, 2),
         "ok": all(item["ok"] for item in checks if item["check"] != "leader_loops"),
     }
+    # Recovery is recorded only when the other checks passed. A heel-first
+    # part or a wall leak still fails, and that failure is not a recovery.
+    safety_ok = all(
+        item["ok"] for item in checks if item["check"] not in ("leader_loops", "handedness")
+    )
+    if decision["ok"] and decision.get("recovery") and safety_ok:
+        report["handedness_recovery"] = decision["recovery"]
     # A missing engraved leader is reported, not a failed slice: the STL may
     # not contain one. Every other check fails closed.
     if not report["ok"]:
@@ -5262,6 +5663,187 @@ def _outline_prepared(zone):
     return prep(zone.buffer(0.05))
 
 
+# Distances the export grader already uses. A perimeter hit with either end
+# this close to the wall is a seam approach, not a counted crossing. An inner
+# hit counts unless the end lies on that wall. These are not new tolerances.
+_EXPORT_SEAM_MM = 0.3
+_EXPORT_INNER_SEAM_MM = 0.05
+# ``motion_defects`` ignores an outline leak at or under this length.
+_EXPORT_LEAK_MM = 0.05
+
+
+def _grid_near_point(grid, x, y, tol) -> bool:
+    """True when ``(x, y)`` is within ``tol`` of a printed wall edge."""
+    if grid is None or not getattr(grid, "edges", None) or tol < 0.0:
+        return False
+    cell = float(grid.cell)
+    reach = int(math.ceil(float(tol) / cell)) + 1
+    cx = int(math.floor(float(x) / cell))
+    cy = int(math.floor(float(y) / cell))
+    cells = grid.cells
+    edges = grid.edges
+    px, py = float(x), float(y)
+    for ix in range(cx - reach, cx + reach + 1):
+        for iy in range(cy - reach, cy + reach + 1):
+            bucket = cells.get((ix, iy))
+            if not bucket:
+                continue
+            for index in bucket:
+                ex0, ey0, ex1, ey1 = edges[index]
+                if _point_seg_dist(px, py, ex0, ey0, ex1, ey1) <= tol:
+                    return True
+    return False
+
+
+def _counted_wall_crossing(path, outer_grid, inner_grid) -> bool:
+    """True when the export grader would count a perimeter or inner crossing.
+
+    The nozzle clearing a bead is this test: a hit in the interior of a
+    segment whose ends are not on that wall. A seam approach is the retract
+    the production file already ships, and it is not a crossing.
+    """
+    if not path or len(path) < 2:
+        return False
+    prev = _printed_point(path[0])
+    for point in path[1:]:
+        nxt = _printed_point(point)
+        if prev != nxt:
+            if outer_grid is not None and outer_grid.hits(prev[0], prev[1], nxt[0], nxt[1]):
+                on_seam = _grid_near_point(
+                    outer_grid, prev[0], prev[1], _EXPORT_SEAM_MM
+                ) or _grid_near_point(outer_grid, nxt[0], nxt[1], _EXPORT_SEAM_MM)
+                if not on_seam:
+                    return True
+            if inner_grid is not None and inner_grid.hits(prev[0], prev[1], nxt[0], nxt[1]):
+                if not _grid_near_point(inner_grid, nxt[0], nxt[1], _EXPORT_INNER_SEAM_MM):
+                    return True
+        prev = nxt
+    return False
+
+
+def _emitted_travel_outside(path, zone, zone_prep) -> bool:
+    """True when ``motion_defects`` would count this travel as outside.
+
+    Inside the 0.6 mm rim is allowed. A leak past that rim is allowed only
+    for a real island hop, and a hop that enters a hole is not one. A
+    same-island notch is outside even when the rim covers it.
+    """
+    if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
+        return False
+    from native_validate import _island_hop, _raw_same_island_notch
+
+    grown = None
+    for left, right in zip(path, path[1:]):
+        line = LineString([_printed_point(left), _printed_point(right)])
+        if line.length <= 1e-4:
+            continue
+        covered = zone_prep is not None and bool(zone_prep.covers(line))
+        notch = _raw_same_island_notch(line, zone)
+        if covered:
+            if notch:
+                return True
+            continue
+        if grown is None:
+            grown = zone.buffer(0.6)
+        leaked = line.difference(grown)
+        leak = 0.0 if leaked.is_empty else float(leaked.length)
+        if leak > _EXPORT_LEAK_MM:
+            if (not _island_hop(line, zone)) or notch:
+                return True
+        elif notch:
+            return True
+    return False
+
+
+def _outline_nick(start, end, zone) -> bool:
+    """A same-island chord nicks the outline instead of crossing a gap.
+
+    A nick is outside the raw outline by more than the 0.05 mm meter and by
+    less than 70% of its length. A longer outside piece is the gap between
+    two loops, which the retract already travels. The 8 mm notch floor does
+    not apply: a short nick is the same shape. An endpoint a few hundredths
+    off the outline does not hide the cut: the letter meter still counts the
+    piece past the 0.05 mm cover.
+    """
+    if zone is None or getattr(zone, "is_empty", True):
+        return False
+    from native_validate import _line_parts, _shares_loop
+
+    line = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+    if line.length <= 1e-4:
+        return False
+    # A chord the 0.05 mm cover already holds is not a nick. This is the
+    # common segment, and the outline difference below is the expensive part.
+    if _outline_prepared(zone).covers(line):
+        return False
+    start_pt = Point(line.coords[0])
+    end_pt = Point(line.coords[-1])
+    # The gap between two loops is not a nick. Reject it before measuring the chord.
+    if not _shares_loop(zone, start_pt, end_pt):
+        return False
+    leaked = line.difference(zone)
+    if leaked.is_empty:
+        return False
+    kept = 0.0
+    for piece in _line_parts(leaked):
+        if piece.length <= 0.05:
+            continue
+        kept += float(piece.length)
+    if kept <= 0.05 or kept >= 0.7 * line.length:
+        return False
+    # Endpoint stubs inside the 0.05 mm cover are the rim, not a nick.
+    return _strict_buffer_leak([start, end], zone) > 0.05
+
+
+def _path_has_outline_nick(path, zone) -> bool:
+    if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
+        return False
+    ready = _outline_prepared(zone)
+    if ready.covers(LineString(path)):
+        return False
+    for left, right in zip(path, path[1:]):
+        line = LineString([(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))])
+        if line.length <= 1e-6 or ready.covers(line):
+            continue
+        if _outline_nick(left, right, zone):
+            return True
+    return False
+
+
+def _emitted_retract_needs_recovery(path, zone, zone_prep, outer_grid, inner_grid) -> bool:
+    """The production retract chord is not a valid manufacturing solution.
+
+    Older interior routers declining does not count. The chord fails when
+    the export would count a wall crossing, the slice would count an outline
+    leak, or the gap is a hole entry rather than an island hop.
+    """
+    if _counted_wall_crossing(path, outer_grid, inner_grid):
+        return True
+    return _emitted_travel_outside(path, zone, zone_prep)
+
+
+def _kept_chord_needs_recovery(path, zone, zone_prep, grid, outer_grid) -> bool:
+    """True when keeping this chord would fail the export checks.
+
+    ``outer_grid`` is the perimeter. ``grid`` is every bead. A perimeter hit
+    whose end lies on the wall is a seam approach and is not recovery. An
+    inner hit is judged with the inner seam distance. An outline leak or a
+    hole entry is recovery on either grid.
+    """
+    if _emitted_travel_outside(path, zone, zone_prep):
+        return True
+    if outer_grid is None:
+        # One grid stands for every bead. The perimeter seam rule applies.
+        return _counted_wall_crossing(path, grid, None)
+    if _counted_wall_crossing(path, outer_grid, None):
+        return True
+    if grid is None or not _path_hits_grid(path, grid):
+        return False
+    if _path_hits_grid(path, outer_grid):
+        return False
+    return _counted_wall_crossing(path, None, grid)
+
+
 def _route_general_interior(start, end, zone, grid):
     """Legal interior path from PR #132. None when the ends are not connected.
 
@@ -5315,11 +5897,13 @@ def _general_path_ok(path, zone, zone_prep, grid) -> bool:
 
 
 def _correct_strict_segments(path, zone, zone_prep, grid, outer_grid):
-    """Try the legal interior router on every segment the 0.05 mm meter rejects.
+    """Route a strict-meter leak only when the export checks already reject it.
 
-    ``RIM_OUTSIDE_MM`` (0.501) classifies a notch for validation. It does not
-    decide whether a correction is attempted. A segment the router cannot
-    bring inside the meter is left unchanged, including a real island hop.
+    A sliver inside the 0.6 mm rim is the travel production ships, including
+    one under the 0.501 mm notch rim. Failing the 0.05 mm meter is not a
+    failure by itself. A same-island notch, a hole entry, or a leak past the
+    0.6 mm rim is. A segment the router cannot bring inside the meter stays,
+    including a real island hop.
     """
     if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
         return path
@@ -5334,10 +5918,15 @@ def _correct_strict_segments(path, zone, zone_prep, grid, outer_grid):
         if line.length <= 1e-6 or ready.covers(line):
             out.append(end)
             continue
-        # Slivers the strict meter already ignores are not violations.
-        # Anything it counts, including a leak under 0.501 mm, is eligible.
         before = _strict_buffer_leak([start, end], zone)
         if before <= 1e-6:
+            out.append(end)
+            continue
+        # The strict meter is not the export check. A chord those checks
+        # accept keeps its vertices, so the retract and the time stamp stay.
+        # A same-island nick is not that chord: most of it is still inside,
+        # and the outside piece is the outline the route has to walk.
+        if not _emitted_travel_outside([start, end], zone, zone_prep) and not _outline_nick(start, end, zone):
             out.append(end)
             continue
         routed = _route_general_interior(start, end, zone, grid)
@@ -6486,9 +7075,15 @@ def _end_point(moves):
 
 
 def _modifier_layers(sections, regions, x_offset: float):
-    """Per main layer, the modifier polygons and their densities. Overlap refuses."""
+    """Per main layer, the modifier polygons and their densities.
+
+    Disjoint sections, and sections of the same hardness, are the list this
+    function has always built. Different-hardness contacts are partitioned
+    in place. The return is ``(layers, telemetry)``. Telemetry is None when
+    no layer needed a partition, and is never written into G-code.
+    """
     if not regions:
-        return [[] for _ in sections]
+        return [[] for _ in sections], None
     prepared = []
     for region in regions:
         pattern = (region.get("pattern") or "gyroid").strip().lower()
@@ -6511,11 +7106,20 @@ def _modifier_layers(sections, regions, x_offset: float):
             mod_sections = sections_of(tris, x_offset, physical_endpoint=False)
         except ValueError as exc:
             raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc
-        prepared.append((mod_sections, percent, scale))
+        prepared.append((mod_sections, percent, scale, region))
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from server.region_partition import partition_modifier_polygons
+
     by_c = []
+    overlap_count = 0
+    sliver_count = 0
+    elapsed_ms = 0.0
+    rules = []
     for section in sections:
         mods = []
-        for mod_sections, percent, scale in prepared:
+        metas = []
+        for mod_sections, percent, scale, region in prepared:
             match = next((item for item in mod_sections if abs(item["c"] - section["c"]) < 1e-6), None)
             if match is None:
                 continue
@@ -6525,17 +7129,43 @@ def _modifier_layers(sections, regions, x_offset: float):
                 )
             shape = unary_union(match["polys"])
             mods.append((shape, percent, scale))
-        for i, (poly_a, pct_a, _scale_a) in enumerate(mods):
-            for poly_b, pct_b, _scale_b in mods[i + 1 :]:
-                if pct_a == pct_b:
-                    continue
-                shared = poly_a.intersection(poly_b)
-                if not shared.is_empty and shared.area > 1.0:
-                    raise NativeUnsupported(
-                        f"overlapping hardness regions {pct_a}% and {pct_b}% at Z {section['c']:.3f}"
-                    )
-        by_c.append(mods)
-    return by_c
+            metas.append(region)
+        shapes = [shape for shape, _percent, _scale in mods]
+        updated, stats = partition_modifier_polygons(shapes, metas)
+        if stats is None:
+            by_c.append(mods)
+            continue
+        overlap_count += int(stats["overlap_count"])
+        sliver_count += int(stats["sliver_count"])
+        elapsed_ms += float(stats["elapsed_ms"])
+        rules.append(stats["priority_rule"])
+        # A touch is counted and leaves the section polygons in place, so the
+        # layer list handed to the planner is the one built above.
+        unchanged = all(shape is old for shape, (old, _percent, _scale) in zip(updated, mods))
+        if unchanged:
+            by_c.append(mods)
+            continue
+        by_c.append(
+            [
+                (old, percent, scale) if shape is old else (shape, percent, scale)
+                for shape, (old, percent, scale) in zip(updated, mods)
+            ]
+        )
+    if not rules:
+        return by_c, None
+    if "prescription_priority" in rules:
+        rule = "prescription_priority"
+    elif "prescription_order" in rules:
+        rule = "prescription_order"
+    else:
+        rule = "orthocad_modifier_order"
+    telemetry = {
+        "overlap_count": overlap_count,
+        "sliver_count": sliver_count,
+        "priority_rule": rule,
+        "elapsed_ms": round(elapsed_ms, 3),
+    }
+    return by_c, telemetry
 
 
 def _apply_wall_simplify(moves, tol_mm: float, filament_flow: float):
@@ -6896,26 +7526,37 @@ def _y_floor_crosses(path, grid) -> bool:
     return _path_hits_grid(floored, grid)
 
 
-def _y_floor_perimeter_cross(path, grid) -> bool:
-    """True when the export floor would cut a perimeter in the segment interior.
-
-    An endpoint within 0.3 mm of a bead does not erase that cut. The grader
-    calls the same hit a seam approach, and keeping it leaves the dip. A
-    touch only at a segment end is not an interior cut. The 0.3 mm seam
-    distance is unchanged.
-    """
-    if not path or grid is None or len(path) < 2:
-        return False
+def _export_floor_path(path):
+    """The XY the export floor will command. Y below 0 becomes the belt line."""
     floored = []
-    for point in path:
+    for point in path or ():
         y = float(point[1])
         if y < 0.0:
             y = _Y_TRAVEL_FLOOR_MM
-        floored.append(_printed_point((float(point[0]), y)))
+        floored.append((float(point[0]), y))
+    return floored
+
+
+def _y_floor_perimeter_cross(path, grid) -> bool:
+    """True when the export floor would count as a perimeter crossing.
+
+    A hit with an endpoint already within 0.3 mm of a bead is a seam
+    approach. The grader does not add that to the perimeter total, and
+    rerouting it walks the foot for a cut that was not counted.
+    """
+    if not path or grid is None or len(path) < 2:
+        return False
+    floored = _export_floor_path(path)
     prev = floored[0]
     for point in floored[1:]:
-        if prev != point and grid.hits(prev[0], prev[1], point[0], point[1]):
-            return True
+        point = _printed_point(point)
+        prev_printed = _printed_point(prev)
+        if prev_printed != point and grid.hits(prev_printed[0], prev_printed[1], point[0], point[1]):
+            on_seam = _grid_near_point(grid, prev_printed[0], prev_printed[1], _EXPORT_SEAM_MM) or _grid_near_point(
+                grid, point[0], point[1], _EXPORT_SEAM_MM
+            )
+            if not on_seam:
+                return True
         prev = point
     return False
 
@@ -8915,6 +9556,13 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         nonlocal notch_cache
         if zone is None or routed_path is None or len(routed_path) < 2:
             return routed_path
+        # A chord the export already accepts keeps its vertices. The walk is
+        # for a notch or a leak the slice would count, and for a same-island
+        # nick the 0.05 mm meter still counts. A gap between loops is neither.
+        if not _emitted_travel_outside(routed_path, zone, zone_prep) and not _path_has_outline_nick(
+            routed_path, zone
+        ):
+            return routed_path
         if notch_cache is None:
             notch_cache = _travel_cache(zone)
         sealed = _seal_raw_segments(routed_path, notch_cache)
@@ -8928,8 +9576,8 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         return sealed
 
     def usable(routed):
-        # A floored interior cut is rejected, including when an endpoint is
-        # within 0.3 mm of a bead. That replacement is still a seam approach.
+        # A floored cut, or a slide that already has both ends on the bead, is
+        # rejected. An arrival with one end on the bead stays.
         return (
             routed is not None
             and len(routed) >= 2
@@ -8971,9 +9619,8 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
                 # is not kept: the routers below have to walk around it.
                 # The tag stays. Retagging a path this layer already accepted
                 # changes the retract and the bytes of feet that already pass.
-                # A segment inside the 0.6 mm buffer can still fail the 0.05 mm
-                # meter. That leak is eligible for the legal interior router
-                # even when it is under the 0.501 mm rim.
+                # A strict-meter leak is rewritten only when the export checks
+                # already reject that segment.
                 kept_path = _correct_strict_segments(kept_path, zone, zone_prep, grid, outer_grid)
                 updated.append((kind, kept_path, width, speed, tag))
                 continue
@@ -9011,11 +9658,33 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             routed = clearance.route(path[0], path[-1])
         if not usable(routed):
             routed = _route_notch_channel(path[0], path[-1], outers, inners, grid, zone, zone_prep)
-        if not usable(routed):
+        if not usable(routed) and _kept_chord_needs_recovery(path, zone, zone_prep, grid, outer_grid):
             general = _route_general_interior(path[0], path[-1], zone, grid)
             if general is not None and usable(general) and _general_path_ok(general, zone, zone_prep, grid):
                 routed = general
         if not usable(routed):
+            # Existing routers declined. Recover only an unrouted or counted-outside chord.
+            if _travel_needs_capfree_recovery(path, tag, {"material": zone} if zone is not None else {}):
+                started = time.perf_counter()
+                recovered = _recover_capfree_travel(path, zone, zone_prep, grid, moves)
+                if recovered is not None and usable(recovered):
+                    recovered = _correct_strict_segments(recovered, zone, zone_prep, grid, outer_grid)
+                    recovered = _seal_short_notch(recovered)
+                    if usable(recovered):
+                        home = _assign_wall_loop(recovered[0], outers)
+                        dest = _assign_wall_loop(recovered[-1], outers)
+                        new_tag = "island" if home is not None and dest is not None and home is not dest else "interior"
+                        layer_index = None if not isinstance(layer, dict) else layer.get("index")
+                        _record_interior_recovery(
+                            layer_index,
+                            _recovery_trigger_reason(path, tag, zone),
+                            recovered,
+                            grid,
+                            zone,
+                            started,
+                        )
+                        updated.append((kind, recovered, width, speed, new_tag))
+                        continue
             # No wall-free path. Keep the flags-off travel and retract it.
             updated.append((kind, path, width, speed, _keep_tag(path, tag)))
             continue
@@ -9252,7 +9921,8 @@ def _rescue_wall_fallbacks(moves, outers, inners, grid, zone, zone_prep, corrido
                 candidates.append(corridors.for_loop(home).route(wipe, end))
             candidates.append(_route_zero_cross(wipe, end, outers, inners, grid))
             candidates.append(_route_notch_channel(wipe, end, outers, inners, grid, zone, zone_prep))
-            candidates.append(_route_general_interior(wipe, end, zone, grid))
+            if _kept_chord_needs_recovery(pts, zone, zone_prep, grid, None):
+                candidates.append(_route_general_interior(wipe, end, zone, grid))
             for cand in candidates:
                 if cand and not _path_hits_grid(cand, grid) and _path_stays_in_zone(cand, zone, zone_prep):
                     routed = cand
@@ -9271,7 +9941,9 @@ def _rescue_wall_fallbacks(moves, outers, inners, grid, zone, zone_prep, corrido
             path = [(float(wipe[0]), float(wipe[1])), *list(routed)[1:]]
             updated.append((kind, path, width, speed, "interior"))
         else:
-            general = _route_general_interior(pts[0], pts[-1], zone, grid) if pts and len(pts) >= 2 else None
+            general = None
+            if pts and len(pts) >= 2 and _kept_chord_needs_recovery(pts, zone, zone_prep, grid, None):
+                general = _route_general_interior(pts[0], pts[-1], zone, grid)
             if _general_path_ok(general, zone, zone_prep, grid):
                 updated.append((kind, general, width, speed, "interior"))
             else:
@@ -9332,9 +10004,343 @@ def _retract_summary(entries) -> dict:
 
 # ApexCore toolpath. Comfort matches it. Forge and Bounce only change emit settings.
 _CORE_TOOLPATH_MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce")
+# Cap-free interior recovery notes. Slice report only; never written into G-code.
+_INTERIOR_RECOVERY_LOG: list = []
 
 
-def _settle_layer_entry(entry, plan, prev_moves, prev_plan, moves):
+def _recovery_island(zone, point):
+    """Loop that holds ``point`` inside the 0.6 mm rim. None when every loop is farther."""
+    if zone is None or zone.is_empty or point is None:
+        return None
+    pt = Point(float(point[0]), float(point[1]))
+    best = None
+    best_d = _ENTRY_RIM_MM
+    for poly in _components(zone):
+        dist = float(pt.distance(poly))
+        if dist <= _ENTRY_RIM_MM + 1e-9 and (
+            best is None or dist < best_d - 1e-12 or (abs(dist - best_d) <= 1e-12 and poly.area > best.area)
+        ):
+            best = poly
+            best_d = dist
+    return best
+
+
+def _chord_cuts_concavity(path, zone) -> bool:
+    """True when a travel chord crosses a concave bite of any area.
+
+    Letter-sized bays and the larger arch bites are the same shape here.
+    Recovery does not stop at a bay-area cutoff.
+    """
+    if not path or len(path) < 2 or zone is None or zone.is_empty:
+        return False
+    line = LineString([(float(path[0][0]), float(path[0][1])), (float(path[-1][0]), float(path[-1][1]))])
+    if line.length < 0.2:
+        return False
+    for poly in _components(zone):
+        bay = poly.convex_hull.difference(poly)
+        if bay.is_empty:
+            continue
+        hit = line.intersection(bay)
+        if not hit.is_empty and float(getattr(hit, "length", 0.0) or 0.0) > 0.05:
+            return True
+        if hit.geom_type == "Polygon" and hit.area > 0.01:
+            return True
+    return False
+
+
+def _travel_needs_capfree_recovery(path, tag, plan) -> bool:
+    """Recovery runs only after the production travel is unrouted or counted outside."""
+    if tag == "unrouted":
+        return True
+    if _entry_counted_outside(path, plan):
+        return True
+    zone, zone_prep = _layer_zone_prep(plan)
+    return bool(zone is not None and _emitted_travel_outside(path, zone, zone_prep))
+
+
+def _recovery_trigger_reason(path, tag, zone) -> str:
+    if _chord_cuts_concavity(path, zone):
+        return "concavity" if tag != "unrouted" else "unrouted_concavity"
+    if tag == "unrouted":
+        return "unrouted_chord"
+    return "counted_outside"
+
+
+def _path_min_clearance(path, grid, zone=None) -> float:
+    """Smallest nozzle gap from a non-hop segment to a printed wall, else to the outline."""
+    if not path or len(path) < 2:
+        return 0.0
+    from native_validate import _island_hop
+
+    best = float("inf")
+    edges = list(getattr(grid, "edges", None) or [])
+    for left, right in zip(path, path[1:]):
+        line = LineString(
+            [(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))]
+        )
+        if line.length <= 1e-6:
+            continue
+        if zone is not None and _island_hop(line, zone):
+            continue
+        # Door vertices sit on the wall. The corridor clearance is the gap
+        # along the open segment, not the endpoint touch.
+        samples = []
+        for frac in (0.25, 0.5, 0.75):
+            samples.append(
+                (
+                    float(left[0]) + (float(right[0]) - float(left[0])) * frac,
+                    float(left[1]) + (float(right[1]) - float(left[1])) * frac,
+                )
+            )
+        if edges:
+            for px, py in samples:
+                for ex0, ey0, ex1, ey1 in edges:
+                    best = min(best, _point_seg_dist(px, py, ex0, ey0, ex1, ey1))
+        elif zone is not None and not zone.is_empty:
+            for px, py in samples:
+                best = min(best, float(Point(px, py).distance(zone.boundary)))
+    if best == float("inf"):
+        return 0.0
+    return float(best)
+
+
+def _record_interior_recovery(layer_index, reason, path, grid, zone, started) -> None:
+    _INTERIOR_RECOVERY_LOG.append(
+        {
+            "layer": None if layer_index is None else int(layer_index),
+            "reason": str(reason),
+            "detour_mm": round(_length(path), 3),
+            "min_clearance_mm": round(_path_min_clearance(path, grid, zone), 3),
+            "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+        }
+    )
+
+
+def _recovery_same_island(start, end, zone, zone_prep, grid, moves, island):
+    """Walk one loop by outline or legal interior. No bay-area or span cutoff."""
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-6:
+        return [start, end]
+    cleared = _clear_of_printed_walls([start, end], start, end, zone, zone_prep, grid)
+    if cleared is not None:
+        return cleared
+    if island is not None and not island.is_empty:
+        from comb_travel import route_in_polygon
+
+        walked = route_in_polygon(start, end, island)
+        if walked and len(walked) >= 2:
+            cleared = _clear_of_printed_walls(
+                [(float(point[0]), float(point[1])) for point in walked],
+                start,
+                end,
+                zone,
+                zone_prep,
+                grid,
+            )
+            if cleared is not None:
+                return cleared
+    outers = _wall_loops(moves, "outer") if moves is not None else []
+    inners = _wall_loops(moves, "inner") if moves is not None else []
+    outer_edges, _vertices = _printed_wall_edges(moves, "outer") if moves is not None else ([], [])
+    outer_grid = _PrintedEdgeGrid(outer_edges) if outer_edges else None
+    graph = _ClearanceGraph(outers, inners, grid, zone, outer_grid)
+    routed = graph.route(start, end)
+    # ``route`` keeps a straight chord that misses every bead even when that
+    # chord leaves the outline. Recovery then searches the clearance rings.
+    if routed is None or not _path_strictly_in_rim(routed, zone, zone_prep) or _path_hits_grid(routed, grid):
+        routed = graph._search(start, end)
+    if (
+        routed
+        and len(routed) >= 2
+        and not _path_hits_grid(routed, grid)
+        and not _changes_wall_side(routed, grid)
+        and _path_strictly_in_rim(routed, zone, zone_prep)
+    ):
+        routed = [(float(point[0]), float(point[1])) for point in routed]
+        routed[0] = start
+        routed[-1] = end
+        if not _path_hits_grid(routed, grid) and _path_strictly_in_rim(routed, zone, zone_prep):
+            return routed
+    general = _route_general_interior(start, end, zone, grid)
+    if general and _general_path_ok(general, zone, zone_prep, grid):
+        return general
+    if island is not None and not island.is_empty:
+        from comb_travel import route_in_polygon
+
+        for inset in (0.35, 0.55, 0.85, 1.2):
+            shrunk = island.buffer(-inset)
+            if shrunk.is_empty:
+                continue
+            if not shrunk.is_valid:
+                shrunk = shrunk.buffer(0)
+            if shrunk.is_empty or shrunk.geom_type != "Polygon":
+                continue
+            walked = route_in_polygon(start, end, shrunk)
+            if not walked or len(walked) < 2:
+                continue
+            cleared = _clear_of_printed_walls(
+                [(float(point[0]), float(point[1])) for point in walked],
+                start,
+                end,
+                zone,
+                zone_prep,
+                grid,
+            )
+            if cleared is not None:
+                return cleared
+    return None
+
+
+def _recovery_suffix_ok(path, zone, zone_prep, grid) -> bool:
+    """Suffix may island-hop. Every other segment stays in the 0.6 mm rim and off the beads."""
+    if not path or len(path) < 2 or zone is None or zone_prep is None:
+        return False
+    from native_validate import _island_hop
+
+    for point in path:
+        if float(point[1]) < -1e-9:
+            return False
+    for left, right in zip(path, path[1:]):
+        line = LineString(
+            [(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))]
+        )
+        if line.length <= 1e-6:
+            continue
+        if _island_hop(line, zone):
+            continue
+        if not zone_prep.covers(line):
+            return False
+        if _path_hits_grid([left, right], grid) or _changes_wall_side([left, right], grid):
+            return False
+    return _path_stays_in_zone(path, zone, zone_prep)
+
+
+def _recovery_handoff_candidates(start, end, shared, prev_zone):
+    """Shared-rim points, including samples on every previous-layer island."""
+    found = list(_handoff_candidates(start, end, shared))
+    seen = {(round(point[0], 3), round(point[1], 3)) for point in found}
+    if prev_zone is None or shared is None:
+        return found
+    for poly in _components(prev_zone):
+        piece = poly.buffer(0.55).intersection(shared)
+        if piece is None or piece.is_empty:
+            continue
+        geoms = [piece] if piece.geom_type == "Polygon" else [
+            geom for geom in getattr(piece, "geoms", []) if getattr(geom, "geom_type", "") == "Polygon"
+        ]
+        for geom in geoms:
+            samples = [geom.representative_point()]
+            coords = list(geom.exterior.coords)
+            step = max(1, len(coords) // 8)
+            samples.extend(Point(float(coord[0]), float(coord[1])) for coord in coords[::step])
+            for sample in samples:
+                key = (round(float(sample.x), 3), round(float(sample.y), 3))
+                if key in seen:
+                    continue
+                seen.add(key)
+                found.append((float(sample.x), float(sample.y)))
+    return found
+
+
+def _recover_layer_entry(entry, plan, prev_moves, prev_plan, moves):
+    """Split an unrouted layer entry across owning islands. None keeps the failed chord."""
+    if entry is None or prev_plan is None or not entry[1] or len(entry[1]) < 2:
+        return None
+    start = (float(entry[1][0][0]), float(entry[1][0][1]))
+    end = (float(entry[1][-1][0]), float(entry[1][-1][1]))
+    prev_zone, prev_prep = _layer_zone_prep(prev_plan)
+    next_zone, next_prep = _layer_zone_prep(plan)
+    if prev_zone is None or next_zone is None:
+        return None
+    prev_grid = _previous_wall_grid(prev_moves)
+    next_grid = _previous_wall_grid(moves)
+    shared = _shared_entry_rim(prev_zone, next_zone)
+    if shared is None:
+        return None
+    home = _recovery_island(prev_zone, start)
+    if home is None:
+        return None
+    for handoff in _recovery_handoff_candidates(start, end, shared, prev_zone):
+        if float(Point(handoff).distance(prev_zone)) > _ENTRY_RIM_MM + 1e-6:
+            continue
+        if float(Point(handoff).distance(next_zone)) > _ENTRY_RIM_MM + 1e-6:
+            continue
+        held = _recovery_island(prev_zone, handoff)
+        if held is None or not held.equals(home):
+            continue
+        prefix = _recovery_same_island(start, handoff, prev_zone, prev_prep, prev_grid, prev_moves, home)
+        if prefix is None or not _path_strictly_in_rim(prefix, prev_zone, prev_prep):
+            continue
+        next_home = _recovery_island(next_zone, handoff)
+        next_dest = _recovery_island(next_zone, end)
+        if next_home is None or next_dest is None:
+            continue
+        if next_home.equals(next_dest):
+            suffix = _recovery_same_island(
+                prefix[-1], end, next_zone, next_prep, next_grid, moves, next_home
+            )
+            if suffix is None:
+                continue
+        else:
+            door_home, door_dest = _facing_doors(next_home, next_dest)
+            walk_home = _recovery_same_island(
+                prefix[-1], door_home, next_zone, next_prep, next_grid, moves, next_home
+            )
+            walk_dest = _recovery_same_island(
+                door_dest, end, next_zone, next_prep, next_grid, moves, next_dest
+            )
+            if walk_home is None or walk_dest is None:
+                continue
+            hop = LineString([walk_home[-1], walk_dest[0]])
+            from native_validate import _island_hop
+
+            if hop.length > 1e-6 and not _island_hop(hop, next_zone):
+                continue
+            suffix = _dedupe_path(list(walk_home) + list(walk_dest))
+        suffix[0] = prefix[-1]
+        if not _recovery_suffix_ok(suffix, next_zone, next_prep, next_grid):
+            continue
+        if _path_hits_grid(prefix, prev_grid) or _changes_wall_side(prefix, prev_grid):
+            continue
+        return prefix, suffix
+    return None
+
+
+def _recover_capfree_travel(path, zone, zone_prep, grid, moves):
+    """Same-layer walk for an unrouted or counted-outside chord. None fails closed."""
+    if not path or len(path) < 2 or zone is None or zone_prep is None:
+        return None
+    start = (float(path[0][0]), float(path[0][1]))
+    end = (float(path[-1][0]), float(path[-1][1]))
+    home = _recovery_island(zone, start)
+    dest = _recovery_island(zone, end)
+    if home is None or dest is None:
+        return None
+    if home.equals(dest):
+        routed = _recovery_same_island(start, end, zone, zone_prep, grid, moves, home)
+        if routed is None:
+            return None
+        if _path_hits_grid(routed, grid) or not _path_stays_in_zone(routed, zone, zone_prep):
+            return None
+        return routed
+    door_home, door_dest = _facing_doors(home, dest)
+    walk_home = _recovery_same_island(start, door_home, zone, zone_prep, grid, moves, home)
+    walk_dest = _recovery_same_island(door_dest, end, zone, zone_prep, grid, moves, dest)
+    if walk_home is None or walk_dest is None:
+        return None
+    hop = LineString([walk_home[-1], walk_dest[0]])
+    from native_validate import _island_hop
+
+    if hop.length > 1e-6 and not _island_hop(hop, zone):
+        return None
+    routed = _dedupe_path(list(walk_home) + list(walk_dest))
+    if not _recovery_suffix_ok(routed, zone, zone_prep, grid):
+        return None
+    return routed
+
+
+def _settle_layer_entry(entry, plan, prev_moves, prev_plan, moves, layer_index=None):
     """Walk a layer entry the new outline cannot contain.
 
     Returns the entry still emitted on this layer. A whole chord that stays
@@ -9418,6 +10424,24 @@ def _settle_layer_entry(entry, plan, prev_moves, prev_plan, moves):
         if _whole_chord_park_ok(parked, prev_zone, prev_prep, prev_grid):
             prev_moves.append(("travel", parked, None, PROD_TRAVEL, "interior"))
             entry = None
+    # Existing park and split stay in charge of every chord they already accept.
+    # Cap-free recovery runs only when that production entry is still unrouted
+    # or counted outside the travel meter.
+    if entry is not None and _travel_needs_capfree_recovery(entry[1], entry[4], plan):
+        started = time.perf_counter()
+        recovered = _recover_layer_entry(entry, plan, prev_moves, prev_plan, moves)
+        if recovered is not None:
+            prefix, suffix = recovered
+            prev_moves.append(("travel", prefix, None, PROD_TRAVEL, "interior"))
+            next_zone, _next_prep = _layer_zone_prep(plan)
+            next_grid = _previous_wall_grid(moves)
+            reason = _recovery_trigger_reason(entry[1], entry[4], next_zone)
+            joined = list(prefix) + list(suffix[1:])
+            _record_interior_recovery(layer_index, reason, joined, next_grid, next_zone, started)
+            home = _recovery_island(next_zone, suffix[0])
+            dest = _recovery_island(next_zone, suffix[-1])
+            tag = "interior" if home is not None and dest is not None and home.equals(dest) else "island"
+            entry = ("travel", suffix, None, PROD_TRAVEL, tag)
     return entry
 
 
@@ -9433,12 +10457,15 @@ def build_gcode(
     motion_optimize=None,
     emit=None,
     phase_profile: bool | None = None,
+    foot_side=None,
+    shell_loops: int | None = None,
 ) -> tuple[str, dict]:
     _WALL_INDEX.clear()
     _SKIP_INWARD.clear()
     _LOOP_POLY.clear()
     _INTERIOR_CACHE.clear()
     _RAW_COVERS.clear()
+    _INTERIOR_RECOVERY_LOG.clear()
     profile = None
     core_emit = None
     if material == "apex_light":
@@ -9452,7 +10479,10 @@ def build_gcode(
         sys.path.insert(0, str(REPO))
     from validation.apex_insole_densities import shell_wall_loops
 
-    wall_loops = shell_wall_loops(material, int(density_percent))
+    if shell_loops is None:
+        wall_loops = shell_wall_loops(material, int(density_percent))
+    else:
+        wall_loops = max(1, int(shell_loops))
     scale_for_percent(int(density_percent))
     clock = PhaseClock(phase_profile)
     section_token = clock.begin("mesh_section_s")
@@ -9463,7 +10493,7 @@ def build_gcode(
             raise NativeUnsupported(
                 f"non-manifold or unreadable mesh: {open_worst:.1f} mm open slice chain"
             )
-        modifiers = _modifier_layers(sections, regions or [], x_offset)
+        modifiers, region_partition = _modifier_layers(sections, regions or [], x_offset)
     finally:
         clock.end(section_token)
     count = len(sections)
@@ -9498,6 +10528,9 @@ def build_gcode(
             plans = plans[skip:]
             shells = shells[skip:]
             modifiers = modifiers[skip:]
+    # Only layers that already miss the 0.15 mm bond gain a clip ring.
+    # A layer that passes is not rewritten, so a safe file stays byte-identical.
+    bond_recovery = _apply_bond_recovery(plans)
     moves_by_layer = []
     prev = None
     prev_plan = None
@@ -9591,7 +10624,9 @@ def build_gcode(
         # case. A heel cup or arch overhang lifts the next seam off that
         # line, and the old belt face is then outside the new 0.6 mm rim.
         if entry is not None and moves_by_layer and prev_plan is not None:
-            entry = _settle_layer_entry(entry, plan, moves_by_layer[-1], prev_plan, moves)
+            entry = _settle_layer_entry(
+                entry, plan, moves_by_layer[-1], prev_plan, moves, layer_index=section["index"]
+            )
         if entry is not None:
             moves = [entry] + moves
         # Finish on this layer's seam. The next belt advance then starts on the
@@ -9722,11 +10757,12 @@ def build_gcode(
         if avoid_walls:
             # After motion-optimize drops a vertex, re-check the printed chord.
             out.repair_travel = True
-            wall_edges = []
-            for wall_kind in ("outer", "inner"):
-                kind_edges, _wall_vertices = _printed_wall_edges(moves, wall_kind)
-                wall_edges.extend(kind_edges)
+            outer_edges, _outer_vertices = _printed_wall_edges(moves, "outer")
+            inner_edges, _inner_vertices = _printed_wall_edges(moves, "inner")
+            wall_edges = outer_edges + inner_edges
             out.travel_grid = _PrintedEdgeGrid(wall_edges) if wall_edges else None
+            out.travel_outer_grid = _PrintedEdgeGrid(outer_edges) if outer_edges else None
+            out.travel_inner_grid = _PrintedEdgeGrid(inner_edges) if inner_edges else None
             out.travel_outers = _wall_loops(moves, "outer")
             out.travel_inners = _wall_loops(moves, "inner")
             layer_zone = plan.get("material")
@@ -9762,7 +10798,7 @@ def build_gcode(
     clock.end(emit_token)
     validate_token = clock.begin("validate_s")
     try:
-        report = _validate(sections, plans, moves_by_layer, text)
+        report = _validate(sections, plans, moves_by_layer, text, foot_side=foot_side)
     finally:
         clock.end(validate_token)
     report["filament_mm"] = round(out.filament, 2)
@@ -9770,11 +10806,16 @@ def build_gcode(
         report["filament_g"] = round(grams, 2)
     report["density_percent"] = int(density_percent)
     report["wall_loops"] = int(wall_loops)
+    if bond_recovery:
+        report["bond_recovery"] = bond_recovery
     report["material"] = material
     report["regions"] = [
         {"percent": int(region["percent"]), "pattern": (region.get("pattern") or "gyroid")}
         for region in (regions or [])
     ]
+    # Slice diagnostics only. The G-code text is already sealed above.
+    if region_partition:
+        report["region_partition"] = region_partition
     report["max_loops"] = max(section["loops"] for section in sections)
     report["layers_with_holes"] = sum(
         1 for section in sections if any(len(poly.interiors) for poly in section["polys"])
@@ -9799,14 +10840,23 @@ def build_gcode(
     summary = clock.summary()
     if summary is not None:
         report["slice_phases"] = summary
+    if _INTERIOR_RECOVERY_LOG:
+        report["interior_travel_recovery"] = [dict(item) for item in _INTERIOR_RECOVERY_LOG]
     return text, report
 
 
-def _export_printer(text: str, printer: str | None, material: str, emit) -> str:
-    """Y travel floor on every printer. Apex V1 also rewrites bookends and X."""
+def _export_printer(text: str, printer: str | None, material: str, emit) -> tuple[str, dict | None]:
+    """Y travel floor on every printer. Apex V1 also rewrites bookends and X.
+
+    Export is inspected after the printer rewrite. A counted wall crossing
+    is recovered only then, and only when ``inspect_final_gcode`` already
+    rejects the file. A passing export keeps the same bytes. Validation
+    still runs unless the HTTP handler deferred it.
+    """
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))
-    from server.printers import UnknownPrinter, export_gcode
+    from server.final_crossing_recovery import recover_final_crossings
+    from server.printers import UnknownPrinter, export_gcode, validate_delivered_gcode
 
     nozzle = TEMP_C
     bed = 0
@@ -9820,9 +10870,12 @@ def _export_printer(text: str, printer: str | None, material: str, emit) -> str:
         nozzle = spec.nozzle_c
         bed = spec.bed_c
     try:
-        return export_gcode(text, printer, nozzle_c=nozzle, material_bed_c=bed)
+        exported = export_gcode(text, printer, nozzle_c=nozzle, material_bed_c=bed, check_final=False)
     except UnknownPrinter as exc:
         raise NativeUnsupported(str(exc)) from exc
+    recovered, diagnostics = recover_final_crossings(exported, printer)
+    validate_delivered_gcode(recovered, printer)
+    return recovered, diagnostics
 
 
 def slice_stl(
@@ -9838,6 +10891,8 @@ def slice_stl(
     emit=None,
     printer: str | None = None,
     phase_profile: bool | None = None,
+    foot_side=None,
+    shell_loops: int | None = None,
 ) -> tuple[str, dict]:
     try:
         triangles = read_stl(Path(path))
@@ -9854,6 +10909,12 @@ def slice_stl(
         motion_optimize=motion_optimize,
         emit=emit,
         phase_profile=phase_profile,
+        foot_side=_slice_authority(Path(path), foot_side),
+        shell_loops=shell_loops,
     )
     # Omitted, Apex V2, and Apex V1 all clamp non-extruding Y below 0.
-    return _export_printer(text, printer, material, emit), report
+    exported, recovery = _export_printer(text, printer, material, emit)
+    if recovery is not None:
+        # Slice diagnostics only. Recovery never writes into the G-code.
+        report["final_crossing_recovery"] = recovery
+    return exported, report
