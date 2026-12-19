@@ -1,13 +1,17 @@
-"""Optional native toolpath passes. Every pass is off unless a flag says otherwise.
+"""Optional native toolpath passes.
 
-The production path in ``native_orthotic`` does not call these when the flags
-are off, so the G-code stays the bytes that commit 7f1e79d3 emits.
+ApexLight wall simplify is on at 0.025 mm unless ``VERTEXSLICE_WALL_SIMPLIFY``
+is set. Every other pass, and wall simplify on every other material, stays off
+unless a flag says otherwise.
 
 Flags (environment, or the matching ``build_gcode`` argument):
 
-- ``VERTEXSLICE_WALL_SIMPLIFY=1`` merges collinear wall vertices.
+- ``VERTEXSLICE_WALL_SIMPLIFY`` merges collinear wall vertices.
+  ApexLight does this at 0.025 mm unless the variable is set. Every other
+  material stays off unless the variable is ``1``. ``0`` disables the pass
+  on ApexLight too, which is the rollback to the unsimplified wall.
   ``VERTEXSLICE_WALL_SIMPLIFY_MM`` is the Douglas-Peucker deviation in
-  millimetres. When the switch is on and the deviation is unset, it is 0.025.
+  millimetres when the pass is on. When that is unset, the deviation is 0.025.
   0.01, 0.025, and 0.05 were measured. 0.025 is the default because it clears
   the command-count goal with margin under the 0.05 mm deviation cap.
 - ``VERTEXSLICE_RETRACT_OPTIMIZE=1`` skips the 1.5 mm retract on travels that
@@ -44,18 +48,44 @@ E_COMMAND_MAX = 18.0
 COMB_INSET_EXTRA_MM = 0.05
 # An inside detour longer than this times the straight hop retracts instead.
 COMB_MAX_FACTOR = 3.0
+# ApexLight wall simplify. 0.01 and 0.05 were measured beside this. 0.025
+# clears the command-count goal and stays under the 0.05 mm deviation cap.
+WALL_SIMPLIFY_DEFAULT_MM = 0.025
 
 
-def resolve_wall_simplify_mm(override) -> float:
-    """Max wall deviation in mm. 0 disables the pass."""
-    if override is not None:
-        return max(0.0, float(override))
-    if os.environ.get("VERTEXSLICE_WALL_SIMPLIFY", "").strip() != "1":
-        return 0.0
+def _wall_simplify_deviation(fallback: float) -> float:
     raw = os.environ.get("VERTEXSLICE_WALL_SIMPLIFY_MM", "").strip()
     if not raw:
-        return 0.025
+        return max(0.0, float(fallback))
     return max(0.0, float(raw))
+
+
+def resolve_wall_simplify_mm(override, *, default_mm: float = 0.0) -> float:
+    """Max wall deviation in mm. 0 disables the pass.
+
+    An explicit ``override`` wins, including 0. Otherwise
+    ``VERTEXSLICE_WALL_SIMPLIFY`` is the switch:
+
+    * ``0`` disables the pass. That is the ApexLight rollback.
+    * ``1`` enables it. The deviation is ``VERTEXSLICE_WALL_SIMPLIFY_MM``,
+      or 0.025 when that is unset.
+    * unset uses ``default_mm``. ApexLight passes 0.025. Every other
+      material passes 0. A positive default still honors
+      ``VERTEXSLICE_WALL_SIMPLIFY_MM`` when that variable is set.
+
+    Any other value disables the pass. Historically only ``1`` turned the
+    pass on, and a typo must not enable it.
+    """
+    if override is not None:
+        return max(0.0, float(override))
+    flag = os.environ.get("VERTEXSLICE_WALL_SIMPLIFY")
+    if flag is not None:
+        if flag.strip() != "1":
+            return 0.0
+        return _wall_simplify_deviation(WALL_SIMPLIFY_DEFAULT_MM)
+    if float(default_mm) <= 0.0:
+        return 0.0
+    return _wall_simplify_deviation(default_mm)
 
 
 def resolve_flag(override, env_name: str) -> bool:
