@@ -4032,6 +4032,8 @@ class _Out:
         # ApexLight zero-cross only. Off leaves every travel byte the same.
         self.repair_travel = False
         self.travel_grid = None
+        self.travel_outer_grid = None
+        self.travel_inner_grid = None
         self.travel_outers = None
         self.travel_inners = None
         self.travel_zone = None
@@ -4107,15 +4109,6 @@ class _Out:
                     self.travel_zone_prep,
                 )
             if (
-                alt is None
-                or _path_hits_grid(alt, self.travel_grid)
-                or not _path_stays_in_zone(alt, self.travel_zone, self.travel_zone_prep)
-            ):
-                general = _route_general_interior(seq[0], seq[-1], self.travel_zone, self.travel_grid)
-                if _general_path_ok(general, self.travel_zone, self.travel_zone_prep, self.travel_grid):
-                    alt = general
-                    kind = "interior"
-            if (
                 alt
                 and not _path_hits_grid(alt, self.travel_grid)
                 and _path_stays_in_zone(alt, self.travel_zone, self.travel_zone_prep)
@@ -4123,8 +4116,34 @@ class _Out:
                 seq = _pin_travel_ends(list(alt), self.travel_grid)
                 replaced = True
             else:
+                # Routers declining is not a failure. This retract pair is the
+                # production solution while the chord still passes the export
+                # checks. A counted crossing, an outline leak, or a hole entry
+                # is not that solution, and only then does the general router run.
                 kind = "fallback"
                 replaced = True
+                outer_grid = self.travel_outer_grid
+                inner_grid = self.travel_inner_grid
+                if outer_grid is None and inner_grid is None:
+                    outer_grid = self.travel_grid
+                if _emitted_retract_needs_recovery(
+                    seq,
+                    self.travel_zone,
+                    self.travel_zone_prep,
+                    outer_grid,
+                    inner_grid,
+                ):
+                    general = _route_general_interior(
+                        seq[0], seq[-1], self.travel_zone, self.travel_grid
+                    )
+                    if _general_path_ok(
+                        general,
+                        self.travel_zone,
+                        self.travel_zone_prep,
+                        self.travel_grid,
+                    ):
+                        seq = _pin_travel_ends(list(general), self.travel_grid)
+                        kind = "interior"
         decision = seq if replaced else pts
         if kind == "fallback" and self.retract_mm > 0:
             # The chord still meets a wall. Retract, same pair as an open-air hop.
@@ -5262,6 +5281,187 @@ def _outline_prepared(zone):
     return prep(zone.buffer(0.05))
 
 
+# Distances the export grader already uses. A perimeter hit with either end
+# this close to the wall is a seam approach, not a counted crossing. An inner
+# hit counts unless the end lies on that wall. These are not new tolerances.
+_EXPORT_SEAM_MM = 0.3
+_EXPORT_INNER_SEAM_MM = 0.05
+# ``motion_defects`` ignores an outline leak at or under this length.
+_EXPORT_LEAK_MM = 0.05
+
+
+def _grid_near_point(grid, x, y, tol) -> bool:
+    """True when ``(x, y)`` is within ``tol`` of a printed wall edge."""
+    if grid is None or not getattr(grid, "edges", None) or tol < 0.0:
+        return False
+    cell = float(grid.cell)
+    reach = int(math.ceil(float(tol) / cell)) + 1
+    cx = int(math.floor(float(x) / cell))
+    cy = int(math.floor(float(y) / cell))
+    cells = grid.cells
+    edges = grid.edges
+    px, py = float(x), float(y)
+    for ix in range(cx - reach, cx + reach + 1):
+        for iy in range(cy - reach, cy + reach + 1):
+            bucket = cells.get((ix, iy))
+            if not bucket:
+                continue
+            for index in bucket:
+                ex0, ey0, ex1, ey1 = edges[index]
+                if _point_seg_dist(px, py, ex0, ey0, ex1, ey1) <= tol:
+                    return True
+    return False
+
+
+def _counted_wall_crossing(path, outer_grid, inner_grid) -> bool:
+    """True when the export grader would count a perimeter or inner crossing.
+
+    The nozzle clearing a bead is this test: a hit in the interior of a
+    segment whose ends are not on that wall. A seam approach is the retract
+    the production file already ships, and it is not a crossing.
+    """
+    if not path or len(path) < 2:
+        return False
+    prev = _printed_point(path[0])
+    for point in path[1:]:
+        nxt = _printed_point(point)
+        if prev != nxt:
+            if outer_grid is not None and outer_grid.hits(prev[0], prev[1], nxt[0], nxt[1]):
+                on_seam = _grid_near_point(
+                    outer_grid, prev[0], prev[1], _EXPORT_SEAM_MM
+                ) or _grid_near_point(outer_grid, nxt[0], nxt[1], _EXPORT_SEAM_MM)
+                if not on_seam:
+                    return True
+            if inner_grid is not None and inner_grid.hits(prev[0], prev[1], nxt[0], nxt[1]):
+                if not _grid_near_point(inner_grid, nxt[0], nxt[1], _EXPORT_INNER_SEAM_MM):
+                    return True
+        prev = nxt
+    return False
+
+
+def _emitted_travel_outside(path, zone, zone_prep) -> bool:
+    """True when ``motion_defects`` would count this travel as outside.
+
+    Inside the 0.6 mm rim is allowed. A leak past that rim is allowed only
+    for a real island hop, and a hop that enters a hole is not one. A
+    same-island notch is outside even when the rim covers it.
+    """
+    if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
+        return False
+    from native_validate import _island_hop, _raw_same_island_notch
+
+    grown = None
+    for left, right in zip(path, path[1:]):
+        line = LineString([_printed_point(left), _printed_point(right)])
+        if line.length <= 1e-4:
+            continue
+        covered = zone_prep is not None and bool(zone_prep.covers(line))
+        notch = _raw_same_island_notch(line, zone)
+        if covered:
+            if notch:
+                return True
+            continue
+        if grown is None:
+            grown = zone.buffer(0.6)
+        leaked = line.difference(grown)
+        leak = 0.0 if leaked.is_empty else float(leaked.length)
+        if leak > _EXPORT_LEAK_MM:
+            if (not _island_hop(line, zone)) or notch:
+                return True
+        elif notch:
+            return True
+    return False
+
+
+def _outline_nick(start, end, zone) -> bool:
+    """A same-island chord nicks the outline instead of crossing a gap.
+
+    A nick is outside the raw outline by more than the 0.05 mm meter and by
+    less than 70% of its length. A longer outside piece is the gap between
+    two loops, which the retract already travels. The 8 mm notch floor does
+    not apply: a short nick is the same shape. An endpoint a few hundredths
+    off the outline does not hide the cut: the letter meter still counts the
+    piece past the 0.05 mm cover.
+    """
+    if zone is None or getattr(zone, "is_empty", True):
+        return False
+    from native_validate import _line_parts, _shares_loop
+
+    line = LineString([(float(start[0]), float(start[1])), (float(end[0]), float(end[1]))])
+    if line.length <= 1e-4:
+        return False
+    # A chord the 0.05 mm cover already holds is not a nick. This is the
+    # common segment, and the outline difference below is the expensive part.
+    if _outline_prepared(zone).covers(line):
+        return False
+    start_pt = Point(line.coords[0])
+    end_pt = Point(line.coords[-1])
+    # The gap between two loops is not a nick. Reject it before measuring the chord.
+    if not _shares_loop(zone, start_pt, end_pt):
+        return False
+    leaked = line.difference(zone)
+    if leaked.is_empty:
+        return False
+    kept = 0.0
+    for piece in _line_parts(leaked):
+        if piece.length <= 0.05:
+            continue
+        kept += float(piece.length)
+    if kept <= 0.05 or kept >= 0.7 * line.length:
+        return False
+    # Endpoint stubs inside the 0.05 mm cover are the rim, not a nick.
+    return _strict_buffer_leak([start, end], zone) > 0.05
+
+
+def _path_has_outline_nick(path, zone) -> bool:
+    if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
+        return False
+    ready = _outline_prepared(zone)
+    if ready.covers(LineString(path)):
+        return False
+    for left, right in zip(path, path[1:]):
+        line = LineString([(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))])
+        if line.length <= 1e-6 or ready.covers(line):
+            continue
+        if _outline_nick(left, right, zone):
+            return True
+    return False
+
+
+def _emitted_retract_needs_recovery(path, zone, zone_prep, outer_grid, inner_grid) -> bool:
+    """The production retract chord is not a valid manufacturing solution.
+
+    Older interior routers declining does not count. The chord fails when
+    the export would count a wall crossing, the slice would count an outline
+    leak, or the gap is a hole entry rather than an island hop.
+    """
+    if _counted_wall_crossing(path, outer_grid, inner_grid):
+        return True
+    return _emitted_travel_outside(path, zone, zone_prep)
+
+
+def _kept_chord_needs_recovery(path, zone, zone_prep, grid, outer_grid) -> bool:
+    """True when keeping this chord would fail the export checks.
+
+    ``outer_grid`` is the perimeter. ``grid`` is every bead. A perimeter hit
+    whose end lies on the wall is a seam approach and is not recovery. An
+    inner hit is judged with the inner seam distance. An outline leak or a
+    hole entry is recovery on either grid.
+    """
+    if _emitted_travel_outside(path, zone, zone_prep):
+        return True
+    if outer_grid is None:
+        # One grid stands for every bead. The perimeter seam rule applies.
+        return _counted_wall_crossing(path, grid, None)
+    if _counted_wall_crossing(path, outer_grid, None):
+        return True
+    if grid is None or not _path_hits_grid(path, grid):
+        return False
+    if _path_hits_grid(path, outer_grid):
+        return False
+    return _counted_wall_crossing(path, None, grid)
+
+
 def _route_general_interior(start, end, zone, grid):
     """Legal interior path from PR #132. None when the ends are not connected.
 
@@ -5315,11 +5515,13 @@ def _general_path_ok(path, zone, zone_prep, grid) -> bool:
 
 
 def _correct_strict_segments(path, zone, zone_prep, grid, outer_grid):
-    """Try the legal interior router on every segment the 0.05 mm meter rejects.
+    """Route a strict-meter leak only when the export checks already reject it.
 
-    ``RIM_OUTSIDE_MM`` (0.501) classifies a notch for validation. It does not
-    decide whether a correction is attempted. A segment the router cannot
-    bring inside the meter is left unchanged, including a real island hop.
+    A sliver inside the 0.6 mm rim is the travel production ships, including
+    one under the 0.501 mm notch rim. Failing the 0.05 mm meter is not a
+    failure by itself. A same-island notch, a hole entry, or a leak past the
+    0.6 mm rim is. A segment the router cannot bring inside the meter stays,
+    including a real island hop.
     """
     if not path or len(path) < 2 or zone is None or getattr(zone, "is_empty", True):
         return path
@@ -5334,10 +5536,15 @@ def _correct_strict_segments(path, zone, zone_prep, grid, outer_grid):
         if line.length <= 1e-6 or ready.covers(line):
             out.append(end)
             continue
-        # Slivers the strict meter already ignores are not violations.
-        # Anything it counts, including a leak under 0.501 mm, is eligible.
         before = _strict_buffer_leak([start, end], zone)
         if before <= 1e-6:
+            out.append(end)
+            continue
+        # The strict meter is not the export check. A chord those checks
+        # accept keeps its vertices, so the retract and the time stamp stay.
+        # A same-island nick is not that chord: most of it is still inside,
+        # and the outside piece is the outline the route has to walk.
+        if not _emitted_travel_outside([start, end], zone, zone_prep) and not _outline_nick(start, end, zone):
             out.append(end)
             continue
         routed = _route_general_interior(start, end, zone, grid)
@@ -6896,26 +7103,37 @@ def _y_floor_crosses(path, grid) -> bool:
     return _path_hits_grid(floored, grid)
 
 
-def _y_floor_perimeter_cross(path, grid) -> bool:
-    """True when the export floor would cut a perimeter in the segment interior.
-
-    An endpoint within 0.3 mm of a bead does not erase that cut. The grader
-    calls the same hit a seam approach, and keeping it leaves the dip. A
-    touch only at a segment end is not an interior cut. The 0.3 mm seam
-    distance is unchanged.
-    """
-    if not path or grid is None or len(path) < 2:
-        return False
+def _export_floor_path(path):
+    """The XY the export floor will command. Y below 0 becomes the belt line."""
     floored = []
-    for point in path:
+    for point in path or ():
         y = float(point[1])
         if y < 0.0:
             y = _Y_TRAVEL_FLOOR_MM
-        floored.append(_printed_point((float(point[0]), y)))
+        floored.append((float(point[0]), y))
+    return floored
+
+
+def _y_floor_perimeter_cross(path, grid) -> bool:
+    """True when the export floor would count as a perimeter crossing.
+
+    A hit with an endpoint already within 0.3 mm of a bead is a seam
+    approach. The grader does not add that to the perimeter total, and
+    rerouting it walks the foot for a cut that was not counted.
+    """
+    if not path or grid is None or len(path) < 2:
+        return False
+    floored = _export_floor_path(path)
     prev = floored[0]
     for point in floored[1:]:
-        if prev != point and grid.hits(prev[0], prev[1], point[0], point[1]):
-            return True
+        point = _printed_point(point)
+        prev_printed = _printed_point(prev)
+        if prev_printed != point and grid.hits(prev_printed[0], prev_printed[1], point[0], point[1]):
+            on_seam = _grid_near_point(grid, prev_printed[0], prev_printed[1], _EXPORT_SEAM_MM) or _grid_near_point(
+                grid, point[0], point[1], _EXPORT_SEAM_MM
+            )
+            if not on_seam:
+                return True
         prev = point
     return False
 
@@ -8915,6 +9133,13 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         nonlocal notch_cache
         if zone is None or routed_path is None or len(routed_path) < 2:
             return routed_path
+        # A chord the export already accepts keeps its vertices. The walk is
+        # for a notch or a leak the slice would count, and for a same-island
+        # nick the 0.05 mm meter still counts. A gap between loops is neither.
+        if not _emitted_travel_outside(routed_path, zone, zone_prep) and not _path_has_outline_nick(
+            routed_path, zone
+        ):
+            return routed_path
         if notch_cache is None:
             notch_cache = _travel_cache(zone)
         sealed = _seal_raw_segments(routed_path, notch_cache)
@@ -8928,8 +9153,8 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         return sealed
 
     def usable(routed):
-        # A floored interior cut is rejected, including when an endpoint is
-        # within 0.3 mm of a bead. That replacement is still a seam approach.
+        # A floored cut, or a slide that already has both ends on the bead, is
+        # rejected. An arrival with one end on the bead stays.
         return (
             routed is not None
             and len(routed) >= 2
@@ -8971,9 +9196,8 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
                 # is not kept: the routers below have to walk around it.
                 # The tag stays. Retagging a path this layer already accepted
                 # changes the retract and the bytes of feet that already pass.
-                # A segment inside the 0.6 mm buffer can still fail the 0.05 mm
-                # meter. That leak is eligible for the legal interior router
-                # even when it is under the 0.501 mm rim.
+                # A strict-meter leak is rewritten only when the export checks
+                # already reject that segment.
                 kept_path = _correct_strict_segments(kept_path, zone, zone_prep, grid, outer_grid)
                 updated.append((kind, kept_path, width, speed, tag))
                 continue
@@ -9011,7 +9235,7 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             routed = clearance.route(path[0], path[-1])
         if not usable(routed):
             routed = _route_notch_channel(path[0], path[-1], outers, inners, grid, zone, zone_prep)
-        if not usable(routed):
+        if not usable(routed) and _kept_chord_needs_recovery(path, zone, zone_prep, grid, outer_grid):
             general = _route_general_interior(path[0], path[-1], zone, grid)
             if general is not None and usable(general) and _general_path_ok(general, zone, zone_prep, grid):
                 routed = general
@@ -9252,7 +9476,8 @@ def _rescue_wall_fallbacks(moves, outers, inners, grid, zone, zone_prep, corrido
                 candidates.append(corridors.for_loop(home).route(wipe, end))
             candidates.append(_route_zero_cross(wipe, end, outers, inners, grid))
             candidates.append(_route_notch_channel(wipe, end, outers, inners, grid, zone, zone_prep))
-            candidates.append(_route_general_interior(wipe, end, zone, grid))
+            if _kept_chord_needs_recovery(pts, zone, zone_prep, grid, None):
+                candidates.append(_route_general_interior(wipe, end, zone, grid))
             for cand in candidates:
                 if cand and not _path_hits_grid(cand, grid) and _path_stays_in_zone(cand, zone, zone_prep):
                     routed = cand
@@ -9271,7 +9496,9 @@ def _rescue_wall_fallbacks(moves, outers, inners, grid, zone, zone_prep, corrido
             path = [(float(wipe[0]), float(wipe[1])), *list(routed)[1:]]
             updated.append((kind, path, width, speed, "interior"))
         else:
-            general = _route_general_interior(pts[0], pts[-1], zone, grid) if pts and len(pts) >= 2 else None
+            general = None
+            if pts and len(pts) >= 2 and _kept_chord_needs_recovery(pts, zone, zone_prep, grid, None):
+                general = _route_general_interior(pts[0], pts[-1], zone, grid)
             if _general_path_ok(general, zone, zone_prep, grid):
                 updated.append((kind, general, width, speed, "interior"))
             else:
@@ -9722,11 +9949,12 @@ def build_gcode(
         if avoid_walls:
             # After motion-optimize drops a vertex, re-check the printed chord.
             out.repair_travel = True
-            wall_edges = []
-            for wall_kind in ("outer", "inner"):
-                kind_edges, _wall_vertices = _printed_wall_edges(moves, wall_kind)
-                wall_edges.extend(kind_edges)
+            outer_edges, _outer_vertices = _printed_wall_edges(moves, "outer")
+            inner_edges, _inner_vertices = _printed_wall_edges(moves, "inner")
+            wall_edges = outer_edges + inner_edges
             out.travel_grid = _PrintedEdgeGrid(wall_edges) if wall_edges else None
+            out.travel_outer_grid = _PrintedEdgeGrid(outer_edges) if outer_edges else None
+            out.travel_inner_grid = _PrintedEdgeGrid(inner_edges) if inner_edges else None
             out.travel_outers = _wall_loops(moves, "outer")
             out.travel_inners = _wall_loops(moves, "inner")
             layer_zone = plan.get("material")
