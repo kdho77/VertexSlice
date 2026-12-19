@@ -50,6 +50,8 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import polygonize, unary_union
 
+from server.region_partition import partition_modifier_polygons
+
 
 def _active_region_clock(phase_clock):
     """Return the collector only when regional profiling is on.
@@ -754,6 +756,10 @@ def _measure_region(
         if sparse.is_empty:
             continue
         mod_sections = [mod_at(other, height) for other in range(len(regions))]
+        # Disjoint sections come back as the same list. Only a real contact
+        # replaces a polygon, and the baseline still subtracts the original
+        # meshes so the shared area is not scored as outside.
+        owned_sections, _layer_partition = partition_modifier_polygons(mod_sections, regions)
         outside_geom = sparse
         for section in mod_sections:
             if section is None or section.is_empty:
@@ -765,6 +771,7 @@ def _measure_region(
                 height,
                 sparse,
                 mod_sections,
+                owned_sections,
                 outside_geom,
                 layer_segments,
                 _timed(clock, "region_clip_s", _layer_lines, layer_segments),
@@ -794,10 +801,21 @@ def _measure_region(
         vol_out_bond = 0.0
         layers = 0
         full_cover = 0
+        priority_absorbed = 0
         z_vals: list[float] = []
         segment_count = 0
-        for height, sparse, mod_sections, outside_geom, layer_segments, lines, bond in prepared_layers:
-            inside = _timed(clock, "region_polygon_s", _poly_intersection, sparse, mod_sections[index])
+        for height, sparse, mod_sections, owned_sections, outside_geom, layer_segments, lines, bond in prepared_layers:
+            raw_section = mod_sections[index]
+            owned_section = owned_sections[index]
+            if owned_section is raw_section:
+                inside = _timed(clock, "region_polygon_s", _poly_intersection, sparse, raw_section)
+                absorbed_here = False
+            else:
+                raw_inside = _timed(clock, "region_polygon_s", _poly_intersection, sparse, raw_section)
+                inside = _timed(clock, "region_polygon_s", _poly_intersection, sparse, owned_section)
+                absorbed_here = raw_inside.area >= _MIN_REGION_AREA and inside.area < _MIN_REGION_AREA
+            if absorbed_here:
+                priority_absorbed += 1
             inside_ok = inside.area >= _MIN_REGION_AREA
             outside_ok = outside_geom.area >= _MIN_REGION_AREA
             if inside_ok and not outside_ok:
@@ -909,6 +927,7 @@ def _measure_region(
                 "len_out": len_out,
                 "layers": layers,
                 "full_cover": full_cover,
+                "priority_absorbed": priority_absorbed,
                 "z_vals": z_vals,
                 "segments": segment_count,
                 "ratio": ratio,
@@ -971,16 +990,27 @@ def analyze_regions(
         accepted = []
         for region, row in zip(regions, rows):
             requested = _percent(region["density"])
-            measured = None if row["ratio"] is None else global_density_pct * row["ratio"]
-            verified, reason = _verdict(
-                measured,
-                requested,
-                global_density_pct,
-                row["area_in"],
-                row["area_out"],
-                row["len_out"],
-                full_cover=row.get("full_cover", 0),
+            absorbed_only = (
+                int(row.get("priority_absorbed") or 0) > 0
+                and row["area_in"] < _MIN_REGION_AREA
+                and row["layers"] == 0
             )
+            if absorbed_only:
+                # The pad's section was real and a higher-priority modifier
+                # owns all of it. That is the prescription, not a missing pad.
+                measured = None
+                verified, reason = True, "exclusive area assigned to a higher-priority modifier"
+            else:
+                measured = None if row["ratio"] is None else global_density_pct * row["ratio"]
+                verified, reason = _verdict(
+                    measured,
+                    requested,
+                    global_density_pct,
+                    row["area_in"],
+                    row["area_out"],
+                    row["len_out"],
+                    full_cover=row.get("full_cover", 0),
+                )
             overlap = _intersection_volume(region, part_bounds)
             volume = _box_volume(region)
             z_vals = row["z_vals"]

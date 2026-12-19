@@ -293,11 +293,15 @@ _HOP_CACHE: dict = {}
 
 
 def _layer_parts(raw):
-    """Buffered loops for one layer. Cleared at the start of each file check."""
+    """Buffered loops for one layer. Cleared at the start of each file check.
+
+    The key is ``id(raw)``. The polygon is kept in the entry so a freed
+    outline cannot leave its holes under a new polygon that reused the id.
+    """
     key = id(raw)
     cached = _HOP_CACHE.get(key)
-    if cached is not None:
-        return cached
+    if cached is not None and cached[0] is raw:
+        return cached[1], cached[2]
     parts = []
     for poly in _components(raw):
         holes = []
@@ -310,9 +314,9 @@ def _layer_parts(raw):
         cover = poly.buffer(0.55)
         shapely.prepare(cover)
         parts.append((cover, holes))
-    packed = (parts, raw.buffer(0.6))
-    _HOP_CACHE[key] = packed
-    return packed
+    grown = raw.buffer(0.6)
+    _HOP_CACHE[key] = (raw, parts, grown)
+    return parts, grown
 
 
 def _island_hop(seg: LineString, raw) -> bool:
@@ -332,6 +336,13 @@ def _island_hop(seg: LineString, raw) -> bool:
             dest = _holes
     if home is None or dest is None or home is dest:
         return False
+    # A gap between two islands can also cut a hole. The outside-length
+    # shortcut below would call that a hop. A hole entry is not a hop.
+    for _cover, holes in parts:
+        for hole in holes:
+            hit = hole.intersection(seg)
+            if not hit.is_empty and float(getattr(hit, "length", 0.0) or 0.0) > 0.15:
+                return False
     # The gap itself: almost the whole segment is outside both loops. A longer
     # chord that only nicks a letter still fails below, because most of that
     # chord lies inside the outline.
