@@ -13,6 +13,8 @@ on:
       - 'tests/test_apexlight_*.py'
       - 'tests/test_apexcore_native.py'
       - 'tests/test_interior_travel.py'
+      - 'tests/test_general_interior_gate.py'
+      - 'tests/test_engraved_gcode_preservation.py'
       - 'tests/test_production_wall_crossings.py'
       - 'tests/test_final_gcode.py'
       - 'tests/test_y_travel_floor.py'
@@ -34,6 +36,8 @@ on:
       - 'tests/test_apexlight_*.py'
       - 'tests/test_apexcore_native.py'
       - 'tests/test_interior_travel.py'
+      - 'tests/test_general_interior_gate.py'
+      - 'tests/test_engraved_gcode_preservation.py'
       - 'tests/test_production_wall_crossings.py'
       - 'tests/test_final_gcode.py'
       - 'tests/test_y_travel_floor.py'
@@ -65,7 +69,8 @@ jobs:
           python -m pip install -q 'numpy==2.2.6' 'shapely==2.1.2' 'fastapi==0.115.6' 'httpx==0.28.1' 'python-multipart==0.0.20' 'uvicorn==0.32.1'
           python -m unittest tests.test_native_layer_entry_split -v
           python validation/tests/test_belt_gcode_gate_parser.py -v
-          python -m unittest tests.test_interior_travel tests.test_native_unrouted_belt_notch -v
+          python -m unittest tests.test_interior_travel tests.test_native_unrouted_belt_notch tests.test_general_interior_gate -v
+          python -m unittest tests.test_engraved_gcode_preservation.EngravedGcodePreservationTest.test_manifest_covers_every_engraved_configuration -v
           python -m unittest \
             tests.test_native_belt_gap_entry \
             tests.test_native_heel_lift_entry \
