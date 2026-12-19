@@ -186,9 +186,9 @@ class NativeBeltTests(unittest.TestCase):
 M83
 G90
 ;LAYER_CHANGE
-G1 X10 Y0.300 F600
+G1 X10 Y0.090 F600
 G1 Z0.651
-G1 X12 Y0.300 E0.200
+G1 X12 Y0.090 E0.200
 ;LAYER_CHANGE
 G1 Z1.301
 G1 X14 Y0.400 E0.200
@@ -208,6 +208,26 @@ G1 X16 Y0.400 E0.200
         self.assertEqual(FIRST_LAYER_Y_MAX, 2.0)
         self.assertEqual(Y_GANTRY_MIN, -0.05)
         self.assertEqual(MAX_Z_ONLY_MOVES, 0)
+
+    def test_native_first_layer_floating_above_belt_fails(self):
+        # The AFO that printed in mid-air had first-layer Y under 2.0, so the
+        # old max-only R7 passed it. The bead never reached the belt.
+        text = NATIVE_HDR + """
+M83
+G90
+;LAYER_CHANGE
+G1 X10 Y0.698 F600
+G1 Z0.651
+G1 X12 Y0.884 E0.200
+;LAYER_CHANGE
+G1 Z1.301
+G1 X14 Y0.900 E0.200
+"""
+        validator = GcodeValidator("<memory>", text=text)
+        fails, _warns = validator.validate()
+        rules = {rule: (status, message) for status, rule, message in validator.results}
+        self.assertEqual(rules["R7-1ST-Y"][0], "FAIL", rules["R7-1ST-Y"][1])
+        self.assertTrue(fails)
 
     def test_xy_on_belt_advance_fails(self):
         text = NATIVE_HDR + """

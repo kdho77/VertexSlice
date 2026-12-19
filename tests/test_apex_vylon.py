@@ -179,7 +179,9 @@ class ApexVylonProfileTest(unittest.TestCase):
         self.assertEqual(shell_wall_loops("apex_forge", 26), 2)
         import native_orthotic
 
-        self.assertEqual(native_orthotic.VYLON_BELT_DROP_MM, 1.5)
+        self.assertFalse(hasattr(native_orthotic, "VYLON_BELT_DROP_MM"))
+        self.assertFalse(hasattr(native_orthotic, "_drop_vylon_below_belt"))
+        self.assertFalse(hasattr(native_orthotic, "_clip_triangle_above_z"))
         emit = _core_emit("apex_vylon")
         self.assertEqual(emit["temp_c"], 255)
         self.assertEqual(emit["bed_c"], 0)
