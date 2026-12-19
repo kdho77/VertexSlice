@@ -191,6 +191,10 @@ def prepare_belt_3mf(
             for p in applied
         ],
     }
+    side_claims = _foot_side_claims(root_xml, settings_xml)
+    if side_claims:
+        placement["foot_side_claims"] = side_claims
+        placement["foot_side_source"] = "3mf"
 
     new_instances: dict[str, str] = {}
     if place:
@@ -274,6 +278,38 @@ def prepare_belt_3mf(
     placement["preprocessed_stl"] = str(dest)
     placement["placed_main_stl"] = str(stl_path)
     return dest, placement
+
+
+_XML_SIDE_KEY_VALUE = re.compile(
+    r"(?i)<metadata\b[^>]*\bkey\s*=\s*[\"'](?:foot_side|side)[\"'][^>]*\bvalue\s*=\s*[\"']([^\"']*)[\"']"
+)
+_XML_SIDE_VALUE_KEY = re.compile(
+    r"(?i)<metadata\b[^>]*\bvalue\s*=\s*[\"']([^\"']*)[\"'][^>]*\bkey\s*=\s*[\"'](?:foot_side|side)[\"']"
+)
+_XML_SIDE_NAME = re.compile(
+    r"(?i)<metadata\b[^>]*\bname\s*=\s*[\"'](?:foot_side|side)[\"'][^>]*>([^<]*)</metadata>"
+)
+
+
+def _xml_side_claims(xml: str) -> list[str]:
+    if not xml:
+        return []
+    values = []
+    for pattern in (_XML_SIDE_KEY_VALUE, _XML_SIDE_VALUE_KEY, _XML_SIDE_NAME):
+        for match in pattern.finditer(xml):
+            token = match.group(1).strip()
+            if token:
+                values.append(token)
+    return values
+
+
+def _foot_side_claims(root_xml: str, settings_xml: str) -> list[str]:
+    """Explicit foot_side / side metadata. Mesh vertices are not scanned.
+
+    This module is overlaid onto the live server image without the native
+    engine, so the metadata scan stays here.
+    """
+    return _xml_side_claims(root_xml) + _xml_side_claims(settings_xml)
 
 
 def _declares_modifiers(blobs: dict[str, bytes]) -> bool:
