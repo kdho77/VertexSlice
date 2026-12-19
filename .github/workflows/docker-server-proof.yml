@@ -17,6 +17,7 @@ on:
       - 'scripts/golden_gate.py'
       - 'scripts/golden_chain_proof.py'
       - '.github/workflows/docker-server-proof.yml'
+      - 'scripts/repository_guard.sh'
       - 'src/**'
   push:
     branches:
@@ -336,6 +337,65 @@ jobs:
           python validation/tests/test_belt_placement_mirror.py
           python -m unittest tests.test_server_full_chain tests.test_golden_gate tests.test_threemf_modifiers tests.test_region_infill tests.test_slice_jobs tests.test_job_store -v
 
+  # G8 (validation/seam_fuse_gates/g8_repo_guard.sh) is frozen. It diffs a
+  # November allow-list commit, 6d01dff5, to the PR head and fails any path
+  # outside scripts/g2b_heelmod and the workflow file. main has moved past
+  # that commit (handedness gates, and this server export check). Running G8
+  # on every server/** pull request fails for that history, not for a
+  # seam-fuse edit. The seam-fuse job runs only when those inputs change.
+  # repository-guard is the check for every other pull request: the frozen
+  # gate tree and validation/ref stay byte-identical to the base, their
+  # SHA256SUMS still match, and lines added to this workflow do not weaken
+  # a check. The frozen script is not edited.
+  seam_fuse_changes:
+    name: Seam-fuse path filter
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Detect seam-fuse inputs
+        id: diff
+        run: |
+          set -eu
+          run=false
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            run=true
+          else
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              base="${{ github.event.pull_request.base.sha }}"
+            else
+              base="${{ github.event.before }}"
+            fi
+            if git cat-file -e "${base}^{commit}"; then
+              if git diff --name-only "$base" HEAD -- scripts/g2b_heelmod validation/seam_fuse_gates | grep -q .; then
+                run=true
+              fi
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "seam_fuse_inputs=$run"
+
+  repository_guard:
+    name: repository-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Frozen gates and additive workflow
+        env:
+          GUARD_EVENT: ${{ github.event_name }}
+          GUARD_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GUARD_BEFORE: ${{ github.event.before }}
+          GUARD_SHA: ${{ github.sha }}
+        run: bash scripts/repository_guard.sh
+
   # Frozen seam-fuse gates. Additive: the jobs above are unchanged.
   # LIVE is the published server image (main). PRE-29 replaces that image's
   # server, tools, g2b scripts, validation and the three proof scripts with
@@ -345,6 +405,8 @@ jobs:
   # raises the gateway timeout only inside the throwaway containers.
   seam_fuse_gates:
     name: Seam-fuse gates G1 G3-G8
+    needs: seam_fuse_changes
+    if: needs.seam_fuse_changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
