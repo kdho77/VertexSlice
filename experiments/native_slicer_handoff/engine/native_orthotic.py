@@ -9240,6 +9240,33 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             if general is not None and usable(general) and _general_path_ok(general, zone, zone_prep, grid):
                 routed = general
         if not usable(routed):
+            # Existing routers declined. Recover only an unrouted or counted-outside chord.
+            recovery_plan = None
+            if zone is not None:
+                # Reuse the rim this pass already buffered. A bare material
+                # dict rebuilds the layer travel cache on every declined chord.
+                recovery_plan = {"material": zone, "_travel": {"rim06": zone_prep}}
+            if _travel_needs_capfree_recovery(path, tag, recovery_plan or {}):
+                started = time.perf_counter()
+                recovered = _recover_capfree_travel(path, zone, zone_prep, grid, moves)
+                if recovered is not None and usable(recovered):
+                    recovered = _correct_strict_segments(recovered, zone, zone_prep, grid, outer_grid)
+                    recovered = _seal_short_notch(recovered)
+                    if usable(recovered):
+                        home = _assign_wall_loop(recovered[0], outers)
+                        dest = _assign_wall_loop(recovered[-1], outers)
+                        new_tag = "island" if home is not None and dest is not None and home is not dest else "interior"
+                        layer_index = None if not isinstance(layer, dict) else layer.get("index")
+                        _record_interior_recovery(
+                            layer_index,
+                            _recovery_trigger_reason(path, tag, zone),
+                            recovered,
+                            grid,
+                            zone,
+                            started,
+                        )
+                        updated.append((kind, recovered, width, speed, new_tag))
+                        continue
             # No wall-free path. Keep the flags-off travel and retract it.
             updated.append((kind, path, width, speed, _keep_tag(path, tag)))
             continue
@@ -9559,9 +9586,346 @@ def _retract_summary(entries) -> dict:
 
 # ApexCore toolpath. Comfort matches it. Forge and Bounce only change emit settings.
 _CORE_TOOLPATH_MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce")
+# Cap-free interior recovery notes. Slice report only; never written into G-code.
+_INTERIOR_RECOVERY_LOG: list = []
 
 
-def _settle_layer_entry(entry, plan, prev_moves, prev_plan, moves):
+def _recovery_island(zone, point):
+    """Loop that holds ``point`` inside the 0.6 mm rim. None when every loop is farther."""
+    if zone is None or zone.is_empty or point is None:
+        return None
+    pt = Point(float(point[0]), float(point[1]))
+    best = None
+    best_d = _ENTRY_RIM_MM
+    for poly in _components(zone):
+        dist = float(pt.distance(poly))
+        if dist <= _ENTRY_RIM_MM + 1e-9 and (
+            best is None or dist < best_d - 1e-12 or (abs(dist - best_d) <= 1e-12 and poly.area > best.area)
+        ):
+            best = poly
+            best_d = dist
+    return best
+
+
+def _chord_cuts_concavity(path, zone) -> bool:
+    """True when a travel chord crosses a concave bite of any area.
+
+    Letter-sized bays and the larger arch bites are the same shape here.
+    Recovery does not stop at a bay-area cutoff.
+    """
+    if not path or len(path) < 2 or zone is None or zone.is_empty:
+        return False
+    line = LineString([(float(path[0][0]), float(path[0][1])), (float(path[-1][0]), float(path[-1][1]))])
+    if line.length < 0.2:
+        return False
+    for poly in _components(zone):
+        bay = poly.convex_hull.difference(poly)
+        if bay.is_empty:
+            continue
+        hit = line.intersection(bay)
+        if not hit.is_empty and float(getattr(hit, "length", 0.0) or 0.0) > 0.05:
+            return True
+        if hit.geom_type == "Polygon" and hit.area > 0.01:
+            return True
+    return False
+
+
+def _travel_needs_capfree_recovery(path, tag, plan) -> bool:
+    """Recovery runs only after the production travel is unrouted or counted outside."""
+    if tag == "unrouted":
+        return True
+    if not plan:
+        return False
+    # The cached 0.6 mm rim already accepts the travel production ships.
+    # Buffering that outline again on every layer missed the belt-face budget.
+    if not _entry_leaves_outline(path, plan):
+        return False
+    return _entry_counted_outside(path, plan)
+
+
+def _recovery_trigger_reason(path, tag, zone) -> str:
+    if _chord_cuts_concavity(path, zone):
+        return "concavity" if tag != "unrouted" else "unrouted_concavity"
+    if tag == "unrouted":
+        return "unrouted_chord"
+    return "counted_outside"
+
+
+def _path_min_clearance(path, grid, zone=None) -> float:
+    """Smallest nozzle gap from a non-hop segment to a printed wall, else to the outline."""
+    if not path or len(path) < 2:
+        return 0.0
+    from native_validate import _island_hop
+
+    best = float("inf")
+    edges = list(getattr(grid, "edges", None) or [])
+    for left, right in zip(path, path[1:]):
+        line = LineString(
+            [(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))]
+        )
+        if line.length <= 1e-6:
+            continue
+        if zone is not None and _island_hop(line, zone):
+            continue
+        # Door vertices sit on the wall. The corridor clearance is the gap
+        # along the open segment, not the endpoint touch.
+        samples = []
+        for frac in (0.25, 0.5, 0.75):
+            samples.append(
+                (
+                    float(left[0]) + (float(right[0]) - float(left[0])) * frac,
+                    float(left[1]) + (float(right[1]) - float(left[1])) * frac,
+                )
+            )
+        if edges:
+            for px, py in samples:
+                for ex0, ey0, ex1, ey1 in edges:
+                    best = min(best, _point_seg_dist(px, py, ex0, ey0, ex1, ey1))
+        elif zone is not None and not zone.is_empty:
+            for px, py in samples:
+                best = min(best, float(Point(px, py).distance(zone.boundary)))
+    if best == float("inf"):
+        return 0.0
+    return float(best)
+
+
+def _record_interior_recovery(layer_index, reason, path, grid, zone, started) -> None:
+    _INTERIOR_RECOVERY_LOG.append(
+        {
+            "layer": None if layer_index is None else int(layer_index),
+            "reason": str(reason),
+            "detour_mm": round(_length(path), 3),
+            "min_clearance_mm": round(_path_min_clearance(path, grid, zone), 3),
+            "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+        }
+    )
+
+
+def _recovery_same_island(start, end, zone, zone_prep, grid, moves, island):
+    """Walk one loop by outline or legal interior. No bay-area or span cutoff."""
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-6:
+        return [start, end]
+    cleared = _clear_of_printed_walls([start, end], start, end, zone, zone_prep, grid)
+    if cleared is not None:
+        return cleared
+    if island is not None and not island.is_empty:
+        from comb_travel import route_in_polygon
+
+        walked = route_in_polygon(start, end, island)
+        if walked and len(walked) >= 2:
+            cleared = _clear_of_printed_walls(
+                [(float(point[0]), float(point[1])) for point in walked],
+                start,
+                end,
+                zone,
+                zone_prep,
+                grid,
+            )
+            if cleared is not None:
+                return cleared
+    outers = _wall_loops(moves, "outer") if moves is not None else []
+    inners = _wall_loops(moves, "inner") if moves is not None else []
+    outer_edges, _vertices = _printed_wall_edges(moves, "outer") if moves is not None else ([], [])
+    outer_grid = _PrintedEdgeGrid(outer_edges) if outer_edges else None
+    graph = _ClearanceGraph(outers, inners, grid, zone, outer_grid)
+    routed = graph.route(start, end)
+    # ``route`` keeps a straight chord that misses every bead even when that
+    # chord leaves the outline. Recovery then searches the clearance rings.
+    if routed is None or not _path_strictly_in_rim(routed, zone, zone_prep) or _path_hits_grid(routed, grid):
+        routed = graph._search(start, end)
+    if (
+        routed
+        and len(routed) >= 2
+        and not _path_hits_grid(routed, grid)
+        and not _changes_wall_side(routed, grid)
+        and _path_strictly_in_rim(routed, zone, zone_prep)
+    ):
+        routed = [(float(point[0]), float(point[1])) for point in routed]
+        routed[0] = start
+        routed[-1] = end
+        if not _path_hits_grid(routed, grid) and _path_strictly_in_rim(routed, zone, zone_prep):
+            return routed
+    general = _route_general_interior(start, end, zone, grid)
+    if general and _general_path_ok(general, zone, zone_prep, grid):
+        return general
+    if island is not None and not island.is_empty:
+        from comb_travel import route_in_polygon
+
+        for inset in (0.35, 0.55, 0.85, 1.2):
+            shrunk = island.buffer(-inset)
+            if shrunk.is_empty:
+                continue
+            if not shrunk.is_valid:
+                shrunk = shrunk.buffer(0)
+            if shrunk.is_empty or shrunk.geom_type != "Polygon":
+                continue
+            walked = route_in_polygon(start, end, shrunk)
+            if not walked or len(walked) < 2:
+                continue
+            cleared = _clear_of_printed_walls(
+                [(float(point[0]), float(point[1])) for point in walked],
+                start,
+                end,
+                zone,
+                zone_prep,
+                grid,
+            )
+            if cleared is not None:
+                return cleared
+    return None
+
+
+def _recovery_suffix_ok(path, zone, zone_prep, grid) -> bool:
+    """Suffix may island-hop. Every other segment stays in the 0.6 mm rim and off the beads."""
+    if not path or len(path) < 2 or zone is None or zone_prep is None:
+        return False
+    from native_validate import _island_hop
+
+    for point in path:
+        if float(point[1]) < -1e-9:
+            return False
+    for left, right in zip(path, path[1:]):
+        line = LineString(
+            [(float(left[0]), float(left[1])), (float(right[0]), float(right[1]))]
+        )
+        if line.length <= 1e-6:
+            continue
+        if _island_hop(line, zone):
+            continue
+        if not zone_prep.covers(line):
+            return False
+        if _path_hits_grid([left, right], grid) or _changes_wall_side([left, right], grid):
+            return False
+    return _path_stays_in_zone(path, zone, zone_prep)
+
+
+def _recovery_handoff_candidates(start, end, shared, prev_zone):
+    """Shared-rim points, including samples on every previous-layer island."""
+    found = list(_handoff_candidates(start, end, shared))
+    seen = {(round(point[0], 3), round(point[1], 3)) for point in found}
+    if prev_zone is None or shared is None:
+        return found
+    for poly in _components(prev_zone):
+        piece = poly.buffer(0.55).intersection(shared)
+        if piece is None or piece.is_empty:
+            continue
+        geoms = [piece] if piece.geom_type == "Polygon" else [
+            geom for geom in getattr(piece, "geoms", []) if getattr(geom, "geom_type", "") == "Polygon"
+        ]
+        for geom in geoms:
+            samples = [geom.representative_point()]
+            coords = list(geom.exterior.coords)
+            step = max(1, len(coords) // 8)
+            samples.extend(Point(float(coord[0]), float(coord[1])) for coord in coords[::step])
+            for sample in samples:
+                key = (round(float(sample.x), 3), round(float(sample.y), 3))
+                if key in seen:
+                    continue
+                seen.add(key)
+                found.append((float(sample.x), float(sample.y)))
+    return found
+
+
+def _recover_layer_entry(entry, plan, prev_moves, prev_plan, moves):
+    """Split an unrouted layer entry across owning islands. None keeps the failed chord."""
+    if entry is None or prev_plan is None or not entry[1] or len(entry[1]) < 2:
+        return None
+    start = (float(entry[1][0][0]), float(entry[1][0][1]))
+    end = (float(entry[1][-1][0]), float(entry[1][-1][1]))
+    prev_zone, prev_prep = _layer_zone_prep(prev_plan)
+    next_zone, next_prep = _layer_zone_prep(plan)
+    if prev_zone is None or next_zone is None:
+        return None
+    prev_grid = _previous_wall_grid(prev_moves)
+    next_grid = _previous_wall_grid(moves)
+    shared = _shared_entry_rim(prev_zone, next_zone)
+    if shared is None:
+        return None
+    home = _recovery_island(prev_zone, start)
+    if home is None:
+        return None
+    for handoff in _recovery_handoff_candidates(start, end, shared, prev_zone):
+        if float(Point(handoff).distance(prev_zone)) > _ENTRY_RIM_MM + 1e-6:
+            continue
+        if float(Point(handoff).distance(next_zone)) > _ENTRY_RIM_MM + 1e-6:
+            continue
+        held = _recovery_island(prev_zone, handoff)
+        if held is None or not held.equals(home):
+            continue
+        prefix = _recovery_same_island(start, handoff, prev_zone, prev_prep, prev_grid, prev_moves, home)
+        if prefix is None or not _path_strictly_in_rim(prefix, prev_zone, prev_prep):
+            continue
+        next_home = _recovery_island(next_zone, handoff)
+        next_dest = _recovery_island(next_zone, end)
+        if next_home is None or next_dest is None:
+            continue
+        if next_home.equals(next_dest):
+            suffix = _recovery_same_island(
+                prefix[-1], end, next_zone, next_prep, next_grid, moves, next_home
+            )
+            if suffix is None:
+                continue
+        else:
+            door_home, door_dest = _facing_doors(next_home, next_dest)
+            walk_home = _recovery_same_island(
+                prefix[-1], door_home, next_zone, next_prep, next_grid, moves, next_home
+            )
+            walk_dest = _recovery_same_island(
+                door_dest, end, next_zone, next_prep, next_grid, moves, next_dest
+            )
+            if walk_home is None or walk_dest is None:
+                continue
+            hop = LineString([walk_home[-1], walk_dest[0]])
+            from native_validate import _island_hop
+
+            if hop.length > 1e-6 and not _island_hop(hop, next_zone):
+                continue
+            suffix = _dedupe_path(list(walk_home) + list(walk_dest))
+        suffix[0] = prefix[-1]
+        if not _recovery_suffix_ok(suffix, next_zone, next_prep, next_grid):
+            continue
+        if _path_hits_grid(prefix, prev_grid) or _changes_wall_side(prefix, prev_grid):
+            continue
+        return prefix, suffix
+    return None
+
+
+def _recover_capfree_travel(path, zone, zone_prep, grid, moves):
+    """Same-layer walk for an unrouted or counted-outside chord. None fails closed."""
+    if not path or len(path) < 2 or zone is None or zone_prep is None:
+        return None
+    start = (float(path[0][0]), float(path[0][1]))
+    end = (float(path[-1][0]), float(path[-1][1]))
+    home = _recovery_island(zone, start)
+    dest = _recovery_island(zone, end)
+    if home is None or dest is None:
+        return None
+    if home.equals(dest):
+        routed = _recovery_same_island(start, end, zone, zone_prep, grid, moves, home)
+        if routed is None:
+            return None
+        if _path_hits_grid(routed, grid) or not _path_stays_in_zone(routed, zone, zone_prep):
+            return None
+        return routed
+    door_home, door_dest = _facing_doors(home, dest)
+    walk_home = _recovery_same_island(start, door_home, zone, zone_prep, grid, moves, home)
+    walk_dest = _recovery_same_island(door_dest, end, zone, zone_prep, grid, moves, dest)
+    if walk_home is None or walk_dest is None:
+        return None
+    hop = LineString([walk_home[-1], walk_dest[0]])
+    from native_validate import _island_hop
+
+    if hop.length > 1e-6 and not _island_hop(hop, zone):
+        return None
+    routed = _dedupe_path(list(walk_home) + list(walk_dest))
+    if not _recovery_suffix_ok(routed, zone, zone_prep, grid):
+        return None
+    return routed
+
+
+def _settle_layer_entry(entry, plan, prev_moves, prev_plan, moves, layer_index=None):
     """Walk a layer entry the new outline cannot contain.
 
     Returns the entry still emitted on this layer. A whole chord that stays
@@ -9645,6 +10009,24 @@ def _settle_layer_entry(entry, plan, prev_moves, prev_plan, moves):
         if _whole_chord_park_ok(parked, prev_zone, prev_prep, prev_grid):
             prev_moves.append(("travel", parked, None, PROD_TRAVEL, "interior"))
             entry = None
+    # Existing park and split stay in charge of every chord they already accept.
+    # Cap-free recovery runs only when that production entry is still unrouted
+    # or counted outside the travel meter.
+    if entry is not None and _travel_needs_capfree_recovery(entry[1], entry[4], plan):
+        started = time.perf_counter()
+        recovered = _recover_layer_entry(entry, plan, prev_moves, prev_plan, moves)
+        if recovered is not None:
+            prefix, suffix = recovered
+            prev_moves.append(("travel", prefix, None, PROD_TRAVEL, "interior"))
+            next_zone, _next_prep = _layer_zone_prep(plan)
+            next_grid = _previous_wall_grid(moves)
+            reason = _recovery_trigger_reason(entry[1], entry[4], next_zone)
+            joined = list(prefix) + list(suffix[1:])
+            _record_interior_recovery(layer_index, reason, joined, next_grid, next_zone, started)
+            home = _recovery_island(next_zone, suffix[0])
+            dest = _recovery_island(next_zone, suffix[-1])
+            tag = "interior" if home is not None and dest is not None and home.equals(dest) else "island"
+            entry = ("travel", suffix, None, PROD_TRAVEL, tag)
     return entry
 
 
@@ -9666,6 +10048,7 @@ def build_gcode(
     _LOOP_POLY.clear()
     _INTERIOR_CACHE.clear()
     _RAW_COVERS.clear()
+    _INTERIOR_RECOVERY_LOG.clear()
     profile = None
     core_emit = None
     if material == "apex_light":
@@ -9818,7 +10201,9 @@ def build_gcode(
         # case. A heel cup or arch overhang lifts the next seam off that
         # line, and the old belt face is then outside the new 0.6 mm rim.
         if entry is not None and moves_by_layer and prev_plan is not None:
-            entry = _settle_layer_entry(entry, plan, moves_by_layer[-1], prev_plan, moves)
+            entry = _settle_layer_entry(
+                entry, plan, moves_by_layer[-1], prev_plan, moves, layer_index=section["index"]
+            )
         if entry is not None:
             moves = [entry] + moves
         # Finish on this layer's seam. The next belt advance then starts on the
@@ -10027,6 +10412,8 @@ def build_gcode(
     summary = clock.summary()
     if summary is not None:
         report["slice_phases"] = summary
+    if _INTERIOR_RECOVERY_LOG:
+        report["interior_travel_recovery"] = [dict(item) for item in _INTERIOR_RECOVERY_LOG]
     return text, report
 
 
