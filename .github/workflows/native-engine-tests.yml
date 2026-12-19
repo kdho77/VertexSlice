@@ -11,6 +11,22 @@ on:
       - 'experiments/native_slicer_handoff/engine/**'
       - 'tests/test_native_*.py'
       - 'tests/test_apexlight_*.py'
+      - 'tests/test_apexcore_native.py'
+      - 'tests/test_interior_travel.py'
+      - 'tests/test_interior_travel_recovery.py'
+      - 'tests/test_general_interior_gate.py'
+      - 'tests/test_engraved_gcode_preservation.py'
+      - 'tests/test_production_wall_crossings.py'
+      - 'tests/test_final_gcode.py'
+      - 'tests/test_native_final_crossing_recovery.py'
+      - 'tests/test_y_travel_floor.py'
+      - 'tests/test_apex_v1_printer.py'
+      - 'tests/test_apex_v1_belt_index.py'
+      - 'tests/test_slice_phase_profile.py'
+      - 'server/final_gcode.py'
+      - 'server/final_crossing_recovery.py'
+      - 'server/printers.py'
+      - 'server/runtime_fingerprint.py'
       - 'validation/belt_gcode_gate.py'
       - 'validation/tests/test_belt_gcode_gate_parser.py'
       - '.github/workflows/native-engine-tests.yml'
@@ -21,6 +37,22 @@ on:
       - 'experiments/native_slicer_handoff/engine/**'
       - 'tests/test_native_*.py'
       - 'tests/test_apexlight_*.py'
+      - 'tests/test_apexcore_native.py'
+      - 'tests/test_interior_travel.py'
+      - 'tests/test_interior_travel_recovery.py'
+      - 'tests/test_general_interior_gate.py'
+      - 'tests/test_engraved_gcode_preservation.py'
+      - 'tests/test_production_wall_crossings.py'
+      - 'tests/test_final_gcode.py'
+      - 'tests/test_native_final_crossing_recovery.py'
+      - 'tests/test_y_travel_floor.py'
+      - 'tests/test_apex_v1_printer.py'
+      - 'tests/test_apex_v1_belt_index.py'
+      - 'tests/test_slice_phase_profile.py'
+      - 'server/final_gcode.py'
+      - 'server/final_crossing_recovery.py'
+      - 'server/printers.py'
+      - 'server/runtime_fingerprint.py'
       - 'validation/belt_gcode_gate.py'
       - 'validation/tests/test_belt_gcode_gate_parser.py'
       - '.github/workflows/native-engine-tests.yml'
@@ -40,6 +72,25 @@ jobs:
           python-version: "3.12"
       - name: Synthetic layer-entry suite
         run: |
-          python -m pip install -q 'numpy==2.2.6' 'shapely==2.1.2'
+          python -m pip install -q 'numpy==2.2.6' 'shapely==2.1.2' 'fastapi==0.115.6' 'httpx==0.28.1' 'python-multipart==0.0.20' 'uvicorn==0.32.1'
           python -m unittest tests.test_native_layer_entry_split -v
           python validation/tests/test_belt_gcode_gate_parser.py -v
+          python -m unittest tests.test_interior_travel tests.test_interior_travel_recovery tests.test_native_unrouted_belt_notch tests.test_general_interior_gate -v
+          python -m unittest tests.test_engraved_gcode_preservation.EngravedGcodePreservationTest.test_manifest_covers_every_engraved_configuration -v
+          python -m unittest \
+            tests.test_native_belt_gap_entry \
+            tests.test_native_heel_lift_entry \
+            tests.test_apexcore_native.NativeGeometryTest.test_mirrored_name_band_travel_stays_inside \
+            tests.test_apexcore_native.NativeGeometryTest.test_belt_face_same_island_notch_stays_inside \
+            -v
+          python -m unittest tests.test_production_wall_crossings tests.test_native_travel_inside -v
+          python -m unittest \
+            tests.test_final_gcode \
+            tests.test_native_final_crossing_recovery \
+            tests.test_y_travel_floor \
+            tests.test_apex_v1_printer \
+            tests.test_apex_v1_belt_index \
+            tests.test_slice_phase_profile.RuntimeFingerprintTests \
+            tests.test_native_belt_y_floor_entry \
+            tests.test_native_belt_outside_entry \
+            -v

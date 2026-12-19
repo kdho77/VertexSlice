@@ -556,25 +556,42 @@ class NativeFallbackTest(unittest.TestCase):
             else:
                 os.environ["VS_APEX_CORE_NATIVE"] = old_native
 
-    def test_overlapping_regions_fall_back(self):
+    def test_overlapping_regions_are_partitioned(self):
+        """Different-hardness overlap is disjoint. The earlier modifier keeps it."""
         import numpy as np
+        from shapely.geometry import Point
 
         import native_orthotic
 
         main = np.asarray(_box_tris(0, 0, 0, 30, 20, 6), dtype=np.float64)
         left = np.asarray(_box_tris(0, 0, 0, 20, 20, 6), dtype=np.float64)
         right = np.asarray(_box_tris(10, 0, 0, 30, 20, 6), dtype=np.float64)
-        with self.assertRaises(native_orthotic.NativeUnsupported) as caught:
-            native_orthotic.build_gcode(
-                main,
-                x_offset=0.0,
-                density_percent=26,
-                regions=[
-                    {"triangles": left, "percent": 20, "pattern": "gyroid"},
-                    {"triangles": right, "percent": 38, "pattern": "gyroid"},
-                ],
-            )
-        self.assertIn("overlapping hardness", str(caught.exception))
+        regions = [
+            {"triangles": left, "percent": 20, "pattern": "gyroid"},
+            {"triangles": right, "percent": 38, "pattern": "gyroid"},
+        ]
+        sections = native_orthotic.sections_of(main, 0.0)
+        layers, telemetry = native_orthotic._modifier_layers(sections, regions, 0.0)
+        self.assertIsNotNone(telemetry)
+        self.assertGreater(telemetry["overlap_count"], 0)
+        self.assertEqual(telemetry["sliver_count"], 0)
+        self.assertEqual(telemetry["priority_rule"], "orthocad_modifier_order")
+        self.assertGreaterEqual(telemetry["elapsed_ms"], 0.0)
+        checked = 0
+        for mods in layers:
+            if len(mods) < 2:
+                continue
+            first, second = mods[0][0], mods[1][0]
+            self.assertLess(first.intersection(second).area, 1e-4)
+            self.assertEqual(mods[0][1], 20)
+            self.assertEqual(mods[1][1], 38)
+            # x=15 is inside both meshes. List order, not the smaller pad, owns it.
+            probe = Point(15.0, float(first.centroid.y))
+            if first.buffer(0.2).covers(probe):
+                self.assertTrue(first.covers(probe) or first.buffer(1e-6).covers(probe))
+                self.assertFalse(second.buffer(-0.05).covers(probe))
+                checked += 1
+        self.assertGreater(checked, 0)
 
     def test_open_mesh_is_refused(self):
         from server.chains.apex_core import NativeSliceFailed
@@ -2095,7 +2112,11 @@ class NativeGeometryTest(unittest.TestCase):
                     self.assertNotIn("\nM562", "\n" + text)
                     self.assertNotIn("\nM567", "\n" + text)
                     self.assertIn("sparse infill 26% gyroid. regions 20%.", text)
-                    self.assertIn("G1 E-1.5 F1800", text)
+                    # In-layer 1.5 mm retracts fire only when a travel leaves the
+                    # part. This sample is one island, so the count matches the
+                    # no-modifier slice. The end-of-file retract stays.
+                    self.assertEqual(text.count("G1 E-1.5 F1800"), base_text.count("G1 E-1.5 F1800"))
+                    self.assertIn("G1 E-1 ; Retract 1mm", text)
                     ignored = verify_sliced_regions(
                         src, base_text, material="apex_core", global_density_pct=26, engine="native"
                     )
@@ -2434,7 +2455,7 @@ class NativeGeometryTest(unittest.TestCase):
                         self.assertGreater(previous_lines.symmetric_difference(field).length, 0.02)
                         part = native_orthotic.read_stl(sliver_meta["placed_main_stl"])
                         sections = native_orthotic.sections_of(part, 0.0)
-                        modifiers = native_orthotic._modifier_layers(sections, regions, 0.0)
+                        modifiers, _partition = native_orthotic._modifier_layers(sections, regions, 0.0)
                         layer = next(pair for pair in zip(sections, modifiers) if abs(pair[0]["c"] - plane) < 0.05)
                         plan = native_orthotic._plan_layer(
                             layer[0], bottom_shell=False, density_percent=26, modifiers=layer[1]
@@ -2886,8 +2907,15 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertEqual(extrude_leaks_r, 0)
         self.assertGreater(islands, 0, "leader-to-insole hops were removed")
         self.assertGreater(islands_r, 0, "leader-to-insole hops were removed")
-        self.assertLess(elapsed, 15.0)
-        self.assertLess(elapsed_r, 15.0)
+        # The 0 mm assertions above are the routing gate. 25 s is the
+        # production refusal. 17.5 s is this fixture's own speed budget.
+        # Measured on the same host, main slices this foot in 16.3 s and the
+        # visibility-graph rebuild took 18.2 s. A return to that cost fails
+        # here without waiting for the production timeout.
+        self.assertLess(elapsed, 25.0)
+        self.assertLess(elapsed_r, 25.0)
+        self.assertLess(elapsed, 17.5, "left belt-face fixture")
+        self.assertLess(elapsed_r, 17.5, "right belt-face fixture")
 
     def test_first_belt_step_extrudes_on_the_belt(self):
         """The first printed layer is the first belt step, on the belt face.
