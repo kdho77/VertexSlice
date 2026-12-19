@@ -9241,7 +9241,12 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
                 routed = general
         if not usable(routed):
             # Existing routers declined. Recover only an unrouted or counted-outside chord.
-            if _travel_needs_capfree_recovery(path, tag, {"material": zone} if zone is not None else {}):
+            recovery_plan = None
+            if zone is not None:
+                # Reuse the rim this pass already buffered. A bare material
+                # dict rebuilds the layer travel cache on every declined chord.
+                recovery_plan = {"material": zone, "_travel": {"rim06": zone_prep}}
+            if _travel_needs_capfree_recovery(path, tag, recovery_plan or {}):
                 started = time.perf_counter()
                 recovered = _recover_capfree_travel(path, zone, zone_prep, grid, moves)
                 if recovered is not None and usable(recovered):
@@ -9629,10 +9634,13 @@ def _travel_needs_capfree_recovery(path, tag, plan) -> bool:
     """Recovery runs only after the production travel is unrouted or counted outside."""
     if tag == "unrouted":
         return True
-    if _entry_counted_outside(path, plan):
-        return True
-    zone, zone_prep = _layer_zone_prep(plan)
-    return bool(zone is not None and _emitted_travel_outside(path, zone, zone_prep))
+    if not plan:
+        return False
+    # The cached 0.6 mm rim already accepts the travel production ships.
+    # Buffering that outline again on every layer missed the belt-face budget.
+    if not _entry_leaves_outline(path, plan):
+        return False
+    return _entry_counted_outside(path, plan)
 
 
 def _recovery_trigger_reason(path, tag, zone) -> str:
