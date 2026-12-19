@@ -129,6 +129,8 @@ def run_apex_core(
         }
         if isinstance(native_report.get("slice_phases"), dict):
             stats["slice_phases"] = native_report["slice_phases"]
+        if isinstance(native_report.get("region_partition"), dict):
+            stats["region_partition"] = native_report["region_partition"]
         if prep_meta.get("regions_applied") is not None:
             stats["regions_applied"] = prep_meta["regions_applied"]
         if owned:
@@ -363,6 +365,11 @@ def _native_regions(prep_meta: dict, global_percent: int = 26, *, fixed_gyroid: 
             "percent": int(density),
             "pattern": "gyroid",
         }
+        # Only fields the 3MF actually carried. A missing key leaves the
+        # region on OrthoCAD list order and does not change a disjoint slice.
+        for key in ("priority", "prescription_priority", "order", "prescription_order", "modifier_order"):
+            if key in mod and mod[key] is not None and mod[key] != "":
+                entry[key] = mod[key]
         # fixed_gyroid skips the spacing period. The default argument is the
         # live ApexCore path and still reads regional_infill_scale.
         if not fixed_gyroid:
