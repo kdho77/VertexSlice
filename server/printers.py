@@ -51,6 +51,15 @@ def deferred_final_gcode_check():
     finally:
         _DEFER_FINAL_GCODE_CHECK.reset(token)
 
+
+def validate_delivered_gcode(text: str, printer: str | None) -> None:
+    """Run ``validate_final_gcode`` unless the HTTP handler deferred it."""
+    if _DEFER_FINAL_GCODE_CHECK.get():
+        return
+    from server.final_gcode import validate_final_gcode
+
+    validate_final_gcode(text, resolve_printer(printer))
+
 # Apex V1 configured width. Nothing in the repo narrows the usable X range
 # inside 0..270, so the travel check uses that full width. Nominal center is
 # the middle of that width. The slicer still places the part on the Apex V2

@@ -10030,11 +10030,18 @@ def build_gcode(
     return text, report
 
 
-def _export_printer(text: str, printer: str | None, material: str, emit) -> str:
-    """Y travel floor on every printer. Apex V1 also rewrites bookends and X."""
+def _export_printer(text: str, printer: str | None, material: str, emit) -> tuple[str, dict | None]:
+    """Y travel floor on every printer. Apex V1 also rewrites bookends and X.
+
+    Export is inspected after the printer rewrite. A counted wall crossing
+    is recovered only then, and only when ``inspect_final_gcode`` already
+    rejects the file. A passing export keeps the same bytes. Validation
+    still runs unless the HTTP handler deferred it.
+    """
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))
-    from server.printers import UnknownPrinter, export_gcode
+    from server.final_crossing_recovery import recover_final_crossings
+    from server.printers import UnknownPrinter, export_gcode, validate_delivered_gcode
 
     nozzle = TEMP_C
     bed = 0
@@ -10048,9 +10055,12 @@ def _export_printer(text: str, printer: str | None, material: str, emit) -> str:
         nozzle = spec.nozzle_c
         bed = spec.bed_c
     try:
-        return export_gcode(text, printer, nozzle_c=nozzle, material_bed_c=bed)
+        exported = export_gcode(text, printer, nozzle_c=nozzle, material_bed_c=bed, check_final=False)
     except UnknownPrinter as exc:
         raise NativeUnsupported(str(exc)) from exc
+    recovered, diagnostics = recover_final_crossings(exported, printer)
+    validate_delivered_gcode(recovered, printer)
+    return recovered, diagnostics
 
 
 def slice_stl(
@@ -10084,4 +10094,8 @@ def slice_stl(
         phase_profile=phase_profile,
     )
     # Omitted, Apex V2, and Apex V1 all clamp non-extruding Y below 0.
-    return _export_printer(text, printer, material, emit), report
+    exported, recovery = _export_printer(text, printer, material, emit)
+    if recovery is not None:
+        # Slice diagnostics only. Recovery never writes into the G-code.
+        report["final_crossing_recovery"] = recovery
+    return exported, report
