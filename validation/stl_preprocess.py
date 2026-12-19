@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+import sys
 import tempfile
 from pathlib import Path
 
@@ -115,7 +116,21 @@ def prepare_belt_stl(
         "x_center_mm": x_center_mm,
         "model_x_shift_mm": round(x_shift, 3),
     }
+    claims = _source_foot_side_claims(src)
+    if claims:
+        meta["foot_side_claims"] = claims
+        meta["foot_side_source"] = "stl_header"
     return out, meta
+
+
+def _source_foot_side_claims(src: Path) -> list[str]:
+    """Side tokens on the input header. Placement still writes its own header."""
+    engine = Path(__file__).resolve().parents[1] / "experiments" / "native_slicer_handoff" / "engine"
+    if str(engine) not in sys.path:
+        sys.path.insert(0, str(engine))
+    from native_orthotic import foot_side_claims_from_stl
+
+    return foot_side_claims_from_stl(src)
 
 
 def prepare_orthocad_insole_stl(

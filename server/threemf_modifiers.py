@@ -37,6 +37,7 @@ import json
 import math
 import re
 import struct
+import sys
 import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
@@ -191,6 +192,10 @@ def prepare_belt_3mf(
             for p in applied
         ],
     }
+    side_claims = _foot_side_claims(root_xml, settings_xml)
+    if side_claims:
+        placement["foot_side_claims"] = side_claims
+        placement["foot_side_source"] = "3mf"
 
     new_instances: dict[str, str] = {}
     if place:
@@ -274,6 +279,16 @@ def prepare_belt_3mf(
     placement["preprocessed_stl"] = str(dest)
     placement["placed_main_stl"] = str(stl_path)
     return dest, placement
+
+
+def _foot_side_claims(root_xml: str, settings_xml: str) -> list[str]:
+    """Explicit foot_side / side metadata. Mesh vertices are not scanned."""
+    engine = Path(__file__).resolve().parents[1] / "experiments" / "native_slicer_handoff" / "engine"
+    if str(engine) not in sys.path:
+        sys.path.insert(0, str(engine))
+    from native_orthotic import foot_side_claims_from_xml
+
+    return foot_side_claims_from_xml(root_xml) + foot_side_claims_from_xml(settings_xml)
 
 
 def _declares_modifiers(blobs: dict[str, bytes]) -> bool:

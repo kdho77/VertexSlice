@@ -97,6 +97,7 @@ def _run_apex_light_native(
     """
     from server.chains.apex_core import (
         NativeSliceFailed,
+        _authority_for_slice,
         _native_percent,
         _native_regions,
         prepare_belt_stl,
@@ -135,6 +136,7 @@ def _run_apex_light_native(
             density_percent=percent,
             regions=regions,
             material="apex_light",
+            foot_side=_authority_for_slice(overrides, prep_meta),
         )
     except (NativeUnsupported, NativeValidationError, ValueError, OSError) as exc:
         raise NativeSliceFailed(f"native slice failed: {exc}") from exc
@@ -164,6 +166,8 @@ def _run_apex_light_native(
         "x_center_mm": prep_meta.get("x_center_mm"),
         "binary": "",
     }
+    if isinstance(native_report.get("handedness_recovery"), dict):
+        stats["handedness_recovery"] = native_report["handedness_recovery"]
     if isinstance(native_report.get("slice_phases"), dict):
         stats["slice_phases"] = native_report["slice_phases"]
     if prep_meta.get("regions_applied") is not None:

@@ -14,6 +14,7 @@ from __future__ import annotations
 import heapq
 import math
 import os
+import re
 import struct
 import sys
 import time
@@ -149,6 +150,14 @@ class NativeValidationError(RuntimeError):
             if item.get("check") in ("slice_reaches_end", "travel_wall_crossing", "travel_inside")
             and item.get("detail")
         ]
+        # A confirmed side conflict names the two feet. Other handedness
+        # failures keep the historical check-name message.
+        for item in failed:
+            if item.get("check") != "handedness" or not item.get("detail"):
+                continue
+            detail = str(item["detail"])
+            if "conflict=" in detail or "authoritative_foot=invalid" in detail:
+                details.append(detail)
         if details:
             message += ": " + "; ".join(details)
         super().__init__(message)
@@ -5059,7 +5068,220 @@ def _bond_gap(plan):
     return min(gaps)
 
 
-def _validate(sections, plans, moves_by_layer, text: str) -> dict:
+_FOOT_SIDE_VALUE = re.compile(r"(?i)^(left|right)$")
+# Explicit key only. A bare LEFT in a filename or a header sentence is not a side.
+_FOOT_SIDE_KEY = re.compile(
+    r"(?i)(?:^|[\s;,])(?:foot_side|side)\s*[:=]\s*([^\s;,]+)"
+)
+_XML_SIDE_KEY_VALUE = re.compile(
+    r"(?i)<metadata\b[^>]*\bkey\s*=\s*[\"'](?:foot_side|side)[\"'][^>]*\bvalue\s*=\s*[\"']([^\"']*)[\"']"
+)
+_XML_SIDE_VALUE_KEY = re.compile(
+    r"(?i)<metadata\b[^>]*\bvalue\s*=\s*[\"']([^\"']*)[\"'][^>]*\bkey\s*=\s*[\"'](?:foot_side|side)[\"']"
+)
+_XML_SIDE_NAME = re.compile(
+    r"(?i)<metadata\b[^>]*\bname\s*=\s*[\"'](?:foot_side|side)[\"'][^>]*>([^<]*)</metadata>"
+)
+_ANATOMICAL_EVIDENCE = (
+    "heel_end_maxY",
+    "toe_end_maxY",
+    "heel_high_zt",
+    "arch_maxY_xminus",
+    "arch_maxY_xplus",
+    "medial_side",
+    "length_mm",
+    "x_centre",
+)
+
+
+def normalize_foot_side(value) -> str:
+    """LEFT or RIGHT. A blank value is absent; anything else is not a side."""
+    text = str(value).strip()
+    if text == "":
+        raise ValueError("empty foot side")
+    match = _FOOT_SIDE_VALUE.match(text)
+    if match is None:
+        raise ValueError(f"unrecognized foot side {value!r}")
+    return match.group(1).upper()
+
+
+def _side_claim_values(text: str) -> list[str]:
+    return [match.group(1) for match in _FOOT_SIDE_KEY.finditer(text or "")]
+
+
+def foot_side_claims_from_stl(path: Path) -> list[str]:
+    """`foot_side=` / `side=` tokens in the STL header or ASCII solid name.
+
+    The 80-byte header is the only binary region read. Triangle bytes are not
+    a side, and the filename is not a side.
+    """
+    data = Path(path).read_bytes()
+    if not data:
+        return []
+    if data[:5].lower() == b"solid" and b"\n" in data[:200]:
+        line = data.splitlines()[0].decode("utf-8", errors="replace")
+        return _side_claim_values(line)
+    header = data[:80].split(b"\0", 1)[0].decode("latin-1", errors="replace")
+    return _side_claim_values(header)
+
+
+def foot_side_claims_from_xml(xml: str) -> list[str]:
+    """`foot_side` / `side` metadata values. Other 3MF keys are ignored."""
+    if not xml:
+        return []
+    values = []
+    for pattern in (_XML_SIDE_KEY_VALUE, _XML_SIDE_VALUE_KEY, _XML_SIDE_NAME):
+        for match in pattern.finditer(xml):
+            token = match.group(1).strip()
+            if token:
+                values.append(token)
+    return values
+
+
+def authoritative_foot_side(claims: list[tuple[str, str]]) -> dict:
+    """Merge explicit side claims. Disagreeing LEFT and RIGHT is a conflict.
+
+    `claims` is `(source, raw)` pairs. Blank entries are skipped. The returned
+    record is resolved: a later file read must not add a second copy.
+    """
+    parsed = []
+    invalids = []
+    for source, raw in claims:
+        if raw is None or str(raw).strip() == "":
+            continue
+        try:
+            parsed.append((str(source), normalize_foot_side(raw)))
+        except ValueError:
+            invalids.append(f"{source}={raw!r}")
+    sources = []
+    for source, _side in parsed:
+        if source not in sources:
+            sources.append(source)
+    record = {
+        "foot_side": None,
+        "conflict": None,
+        "invalid": None,
+        "sources": sources,
+        "resolved": True,
+    }
+    if invalids:
+        record["invalid"] = "unrecognized foot side " + ", ".join(invalids)
+        return record
+    sides = {side for _source, side in parsed}
+    if len(sides) > 1:
+        shown = ", ".join(f"{source}={side}" for source, side in parsed)
+        record["conflict"] = f"confirmed metadata conflict: {shown}"
+        return record
+    if len(sides) == 1:
+        record["foot_side"] = next(iter(sides))
+    return record
+
+
+def _authority_record(foot_side) -> dict:
+    if isinstance(foot_side, dict) and foot_side.get("resolved"):
+        return foot_side
+    claims = []
+    if isinstance(foot_side, dict):
+        claims.extend(tuple(item) for item in foot_side.get("claims") or [])
+    elif foot_side is not None and str(foot_side).strip() != "":
+        claims.append(("request", str(foot_side)))
+    if not claims:
+        return authoritative_foot_side([])
+    return authoritative_foot_side(claims)
+
+
+def _slice_authority(path: Path, foot_side):
+    """Caller record, else the STL header. A resolved record is already merged."""
+    if isinstance(foot_side, dict) and foot_side.get("resolved"):
+        if foot_side.get("foot_side") or foot_side.get("conflict") or foot_side.get("invalid"):
+            return foot_side
+        return None
+    claims = []
+    if isinstance(foot_side, dict):
+        claims.extend(tuple(item) for item in foot_side.get("claims") or [])
+    elif foot_side is not None and str(foot_side).strip() != "":
+        claims.append(("request", str(foot_side)))
+    for value in foot_side_claims_from_stl(path):
+        claims.append(("stl_header", value))
+    if not claims:
+        return None
+    return authoritative_foot_side(claims)
+
+
+def _handedness_recovery(kind: str, anatomical: dict, authority: dict, resolved_foot) -> dict:
+    record = {
+        "activated": True,
+        "kind": kind,
+        "anatomical_foot": anatomical.get("foot") or "INCONCLUSIVE",
+        "anatomical_reason": anatomical.get("reason"),
+        "authoritative_foot": authority.get("foot_side"),
+        "authoritative_sources": list(authority.get("sources") or []),
+        "resolved_foot": resolved_foot,
+    }
+    evidence = {key: anatomical[key] for key in _ANATOMICAL_EVIDENCE if key in anatomical}
+    if evidence:
+        record["anatomical_evidence"] = evidence
+    return record
+
+
+def resolve_handedness(anatomical: dict, foot_side=None) -> dict:
+    """Class 1 policy. Belt orientation and wall checks are not this function.
+
+    A confident LEFT or RIGHT with no metadata is unchanged. INCONCLUSIVE
+    does not fail. Authoritative metadata may name an inconclusive toolpath.
+    Metadata that names the opposite of a confident classification fails.
+    """
+    authority = _authority_record(foot_side)
+    raw_foot = str((anatomical or {}).get("foot") or "INCONCLUSIVE")
+    confident = raw_foot in ("LEFT", "RIGHT")
+    inconclusive = raw_foot == "INCONCLUSIVE"
+    if authority.get("invalid"):
+        return {
+            "ok": False,
+            "foot": raw_foot,
+            "detail": f"foot={raw_foot} authoritative_foot=invalid",
+            "recovery": None,
+        }
+    if authority.get("conflict"):
+        return {
+            "ok": False,
+            "foot": raw_foot,
+            "detail": f"foot={raw_foot} conflict=confirmed {authority['conflict']}",
+            "recovery": None,
+        }
+    if raw_foot.startswith("ERROR"):
+        return {"ok": False, "foot": raw_foot, "detail": f"foot={raw_foot}", "recovery": None}
+    auth = authority.get("foot_side")
+    if confident and auth is not None and auth != raw_foot:
+        return {
+            "ok": False,
+            "foot": raw_foot,
+            "detail": f"foot={raw_foot} authoritative_foot={auth} conflict=confirmed",
+            "recovery": None,
+        }
+    if confident:
+        return {"ok": True, "foot": raw_foot, "detail": f"foot={raw_foot}", "recovery": None}
+    if inconclusive and auth is not None:
+        return {
+            "ok": True,
+            "foot": auth,
+            "detail": f"foot={auth} recovered=authoritative_metadata anatomical=INCONCLUSIVE",
+            "recovery": _handedness_recovery("authoritative_metadata", anatomical, authority, auth),
+        }
+    if inconclusive:
+        return {
+            "ok": True,
+            "foot": "INCONCLUSIVE",
+            "detail": (
+                "foot=INCONCLUSIVE recovered=inconclusive_allowed"
+                + (f" reason={anatomical.get('reason')}" if anatomical.get("reason") else "")
+            ),
+            "recovery": _handedness_recovery("inconclusive_allowed", anatomical, authority, None),
+        }
+    return {"ok": False, "foot": raw_foot, "detail": f"foot={raw_foot}", "recovery": None}
+
+
+def _validate(sections, plans, moves_by_layer, text: str, *, foot_side=None) -> dict:
     checks = []
 
     def add(name, ok, detail):
@@ -5132,16 +5354,23 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         add("skin_bond", False, "no sparse layer produced an infill-to-wall gap")
     # Handedness from the emitted toolpath, not the file name.
     # The points are the frozen classifier's extrusion list, read from the
-    # same text in memory. classify_points is unchanged.
-    foot = "INCONCLUSIVE"
+    # same text in memory. classify_points is unchanged. INCONCLUSIVE does
+    # not fail this check. A confident side that disagrees with authoritative
+    # metadata still does. Print direction below stays a separate check.
+    anatomical = {"foot": "INCONCLUSIVE", "reason": "classifier unavailable"}
     try:
         sys.path.insert(0, str(REPO / "validation" / "handedness_gates"))
         from hand_classify import classify_points
 
-        foot = classify_points(scan["hand_points"]).get("foot", "INCONCLUSIVE")
+        anatomical = classify_points(scan["hand_points"])
+        if not isinstance(anatomical, dict):
+            anatomical = {"foot": "INCONCLUSIVE", "reason": "classifier returned no record"}
+        anatomical.setdefault("foot", "INCONCLUSIVE")
     except Exception as exc:
-        foot = f"ERROR {exc}"
-    add("handedness", foot in ("LEFT", "RIGHT"), f"foot={foot}")
+        anatomical = {"foot": f"ERROR {exc}", "reason": str(exc)}
+    decision = resolve_handedness(anatomical, foot_side)
+    foot = decision["foot"]
+    add("handedness", decision["ok"], decision["detail"])
     # toe_first puts the thin blade at low machine Z and the tall heel at high Z.
     # Across-belt width is not the test: this forefoot is wider than the heel.
     ys_low, ys_high = [], []
@@ -5194,6 +5423,13 @@ def _validate(sections, plans, moves_by_layer, text: str) -> dict:
         "width_high": None if width_high is None else round(width_high, 2),
         "ok": all(item["ok"] for item in checks if item["check"] != "leader_loops"),
     }
+    # Recovery is recorded only when the other checks passed. A heel-first
+    # part or a wall leak still fails, and that failure is not a recovery.
+    safety_ok = all(
+        item["ok"] for item in checks if item["check"] not in ("leader_loops", "handedness")
+    )
+    if decision["ok"] and decision.get("recovery") and safety_ok:
+        report["handedness_recovery"] = decision["recovery"]
     # A missing engraved leader is reported, not a failed slice: the STL may
     # not contain one. Every other check fails closed.
     if not report["ok"]:
@@ -9660,6 +9896,7 @@ def build_gcode(
     motion_optimize=None,
     emit=None,
     phase_profile: bool | None = None,
+    foot_side=None,
 ) -> tuple[str, dict]:
     _WALL_INDEX.clear()
     _SKIP_INWARD.clear()
@@ -9990,7 +10227,7 @@ def build_gcode(
     clock.end(emit_token)
     validate_token = clock.begin("validate_s")
     try:
-        report = _validate(sections, plans, moves_by_layer, text)
+        report = _validate(sections, plans, moves_by_layer, text, foot_side=foot_side)
     finally:
         clock.end(validate_token)
     report["filament_mm"] = round(out.filament, 2)
@@ -10066,6 +10303,7 @@ def slice_stl(
     emit=None,
     printer: str | None = None,
     phase_profile: bool | None = None,
+    foot_side=None,
 ) -> tuple[str, dict]:
     try:
         triangles = read_stl(Path(path))
@@ -10082,6 +10320,7 @@ def slice_stl(
         motion_optimize=motion_optimize,
         emit=emit,
         phase_profile=phase_profile,
+        foot_side=_slice_authority(Path(path), foot_side),
     )
     # Omitted, Apex V2, and Apex V1 all clamp non-extruding Y below 0.
     return _export_printer(text, printer, material, emit), report
