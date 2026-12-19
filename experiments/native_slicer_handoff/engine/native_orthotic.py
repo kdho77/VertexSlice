@@ -1649,19 +1649,19 @@ def _pin_belt_edge(coords, on_belt: bool):
     return pinned
 
 
-def _belt_bond_material(material, wall_w):
+def _belt_bond_material(material, wall_w, tol=0.02):
     """Relax only flat belt-face insets by the outer-wall pin displacement.
 
     The outer path stays at BELT_Y. Extend the offset construction domain
     below a real belt face, never the emitted material or outer perimeter.
     Side edges, raised islands and engraving cavities keep their own insets.
     """
-    if not _on_belt(material):
+    if not _on_belt(material, tol):
         return material
     strips = []
     for part in _components(material):
         y0 = float(part.bounds[1])
-        if not _on_belt(part):
+        if not _on_belt(part, tol):
             continue
         delta = y0 + wall_w / 2.0 - BELT_Y
         if delta <= 0:
@@ -1700,13 +1700,13 @@ def _trim_centerline(line: LineString, margin: float):
     return [(float(point.x), float(point.y)) for point in kept]
 
 
-def _belt_beads(part):
+def _belt_beads(part, tol=0.02):
     """One centerline at BELT_Y where the half-bead inset erased a belt section.
 
     The chord is the part of the existing section that crosses Y=BELT_Y.
     Nothing is added past the outline CAD supplied.
     """
-    if part is None or part.is_empty or not _on_belt(part):
+    if part is None or part.is_empty or not _on_belt(part, tol):
         return []
     minx, _miny, maxx, maxy = (float(value) for value in part.bounds)
     if maxy < BELT_Y:
@@ -1975,6 +1975,7 @@ def _plan_layer(
     material_profile=None,
     phase_clock=None,
     wall_loops: int = 2,
+    belt_tol: float = 0.02,
 ):
     """Walls, then gyroid at the requested density. A thin section stays walls only.
 
@@ -2014,7 +2015,7 @@ def _plan_layer(
     outer_inset = wall_w / 2.0
     inner_inset = wall_w / 2.0 + (wall_w - OVERLAP)
     outers = _rings(material.buffer(-outer_inset))
-    bond_material = _belt_bond_material(material, wall_w)
+    bond_material = _belt_bond_material(material, wall_w, belt_tol)
     # One wall keeps the outer centerline and does not draw the inner one.
     # Two walls are the rings this function has always built.
     if int(wall_loops) <= 1:
@@ -2081,7 +2082,7 @@ def _plan_layer(
     # The ramp planner pins a belt-facing centerline at BELT_Y. The half-bead
     # inset parks that row at Y=0.5, and a section thinner than one bead
     # (the leader wedge at the first belt step) disappears entirely.
-    touching = _on_belt(material)
+    touching = _on_belt(material, belt_tol)
     outer_mm_s = PROD_OUTER if material_profile is None else material_profile.outer_mm_s
     inner_mm_s = PROD_INNER if material_profile is None else material_profile.inner_mm_s
     walls = []
@@ -2106,7 +2107,7 @@ def _plan_layer(
                 continue
             thin_parts.append(part)
     for part in thin_parts:
-        for bead in _belt_beads(part):
+        for bead in _belt_beads(part, belt_tol):
             walls.append(("outer", bead, wall_w, outer_mm_s))
     if int(wall_loops) > 2 and extra_inner_levels:
         # Fragments print before the full inner walls, so a walls-only layer
@@ -4030,7 +4031,7 @@ def _comb_source_polygons(plan):
     G-code drops that row to Y 0.090. The comb boundary has to use the same
     row, or a travel along the belt is measured against the wrong edge.
     """
-    touching = _on_belt(plan.get("material"))
+    touching = _on_belt(plan.get("material"), float(plan.get("_belt_tol", 0.02)))
     polygons = []
     for poly in plan.get("outers") or []:
         if poly is None or poly.is_empty or poly.geom_type != "Polygon":
@@ -4629,79 +4630,88 @@ def _later_plane_on_belt(mesh, first_index) -> bool:
     return False
 
 
-def _seat_vylon_shell(triangles):
-    """Seat a standing ApexVylon shell so the first belt plane stays within Y 2.0.
+def _vylon_belt_run(triangles):
+    """Longest run of belt planes whose section reaches the belt face.
 
-    OrthoCAD toe-first placement is kept when that first plane already meets
-    the belt inside the R7 band. A tall shell whose first on-belt plane climbs
-    past Y 2.0 is tipped around X to the smallest scan angle that brings that
-    plane back inside the band. Existing insole materials never enter here.
+    The 0.02 mm test is the same one ``_on_belt`` uses. A single grazing
+    plane is not a plantar face. Returns ``(run, contact_planes, first_span)``.
     """
-    def printed_ymax(mesh):
-        # The first kept plane is the one that prints unless a later plane
-        # meets the belt and the leading off-belt run is dropped.
-        sections = sections_of(mesh, 0.0, first_kept=True)
-        if not sections:
-            return None
-        polys = sections[0].get("polys") or []
-        if not polys:
-            return None
-        if not _section_on_belt(sections[0]):
-            if _later_plane_on_belt(mesh, int(sections[0]["index"])):
-                full = sections_of(mesh, 0.0)
-                skip = _leading_off_belt(full)
-                if skip >= len(full) or not full[skip].get("polys"):
-                    return None
-                return max(float(poly.bounds[3]) for poly in full[skip]["polys"])
-        return max(float(poly.bounds[3]) for poly in polys)
-
-    # The cheap plane span is enough to know an unseated shell is still
-    # above the R7 band. A span already inside the band is confirmed on the
-    # plane the slicer actually keeps.
-    cheap = _first_printed_plane_ymax(triangles)
-    if cheap is not None and cheap <= 2.0:
-        current = printed_ymax(triangles)
-        if current is not None and current <= 2.0:
-            return triangles
-    elif cheap is None:
-        current = printed_ymax(triangles)
-        if current is not None and current <= 2.0:
-            return triangles
-    # An 8 degree scan finds the seating window. The 2 degree refine then
-    # picks the same smallest first-plane Y the full scan would keep.
-    coarse = []
-    for degrees in range(8, 360, 8):
-        # The plane span uses Y and Z only. The full X seat is built for
-        # the candidate the slicer then confirms.
-        tipped = _rotate_yz_for_seat(triangles, degrees)
-        ymax = _first_printed_plane_ymax(tipped)
-        if ymax is None or ymax > 2.0:
+    edges = _belt_edges(triangles)
+    belt = triangles[:, :, 1] + triangles[:, :, 2]
+    zmax = float(belt.max())
+    index = 1
+    run = 0
+    best = 0
+    contact = 0
+    first = None
+    started = False
+    while True:
+        plane = plane_z(index)
+        if plane > zmax + 1e-4:
+            break
+        span = _plane_machine_y(edges, plane)
+        index += 1
+        if span is None:
+            if started:
+                break
             continue
-        coarse.append((ymax, degrees))
-    seen = {item[1] for item in coarse}
-    candidates = list(coarse)
-    # Refine only beside the lowest coarse planes. A higher coarse hit
-    # cannot beat a lower one once the 2 degree neighbors are measured.
-    coarse.sort(key=lambda item: (item[0], item[1]))
-    for _ymax, degrees in coarse[:3]:
-        for delta in range(-6, 8, 2):
-            fine = (degrees + delta) % 360
-            if fine == 0 or fine in seen:
-                continue
-            seen.add(fine)
-            tipped = _rotate_yz_for_seat(triangles, fine)
-            ymax = _first_printed_plane_ymax(tipped)
-            if ymax is None or ymax > 2.0:
-                continue
-            candidates.append((ymax, fine))
-    candidates.sort(key=lambda item: (item[0], item[1]))
-    # The edge scan can name a tip plane the slicer drops for area. Confirm
-    # the plane that actually prints before accepting the tip.
-    for _ymax, degrees in candidates:
+        started = True
+        if span[0] <= 0.02:
+            contact += 1
+            run += 1
+            if run > best:
+                best = run
+            if first is None:
+                first = span
+        else:
+            run = 0
+    return best, contact, first
+
+
+def _vylon_plantar_contact(triangles) -> bool:
+    """True when a face already rides the belt across a sustained plane run."""
+    run, _contact, first = _vylon_belt_run(triangles)
+    return first is not None and run >= 8
+
+
+def _seat_vylon_shell(triangles):
+    """Keep a plantar face on the belt, and pin that face during planning.
+
+    OrthoCAD placement already drops the lowest face to Z 0. A shell whose
+    sole meets the belt for a sustained run stays in that placement, even
+    when the first contacting plane rises past Y 2.0: tipping it to chase
+    that band parks the sole above the belt and the print never bonds.
+    A shell that does not yet touch the belt is tipped only onto an angle
+    that creates the same sustained contact. Existing insole materials
+    never enter here.
+    """
+    if _vylon_plantar_contact(triangles):
+        return triangles
+    # A tip is useful only when it lays a face on the belt. Prefer a tip
+    # whose first contacting plane also stays inside Y 2.0, then the
+    # longest contact run. A graze that never reaches Y 0.02 is rejected.
+    ranked = []
+    for degrees in range(8, 360, 8):
+        tipped = _rotate_yz_for_seat(triangles, degrees)
+        low = tipped[:, :, 2] <= (0.02 / SQRT2)
+        if int(np.count_nonzero(low)) < 12:
+            continue
+        run, contact, first = _vylon_belt_run(tipped)
+        if first is None or run < 8:
+            continue
+        ranked.append((0 if first[1] <= 2.0 else 1, -run, first[1], degrees, contact))
+    if not ranked:
+        return triangles
+    ranked.sort()
+    for _band, _run, _ymax, degrees, _contact in ranked:
         tipped = _rotate_x_onto_belt(triangles, degrees)
-        confirmed = printed_ymax(tipped)
-        if confirmed is not None and confirmed <= 2.0:
-            return tipped
+        if _vylon_plantar_contact(tipped):
+            sections = sections_of(tipped, 0.0, first_kept=True)
+            if sections and (
+                _section_on_belt(sections[0])
+                or _later_plane_on_belt(tipped, int(sections[0]["index"]))
+            ):
+                return tipped
     return triangles
 
 
@@ -10370,10 +10380,16 @@ def build_gcode(
                 material_profile=profile,
                 phase_clock=clock,
                 wall_loops=wall_loops,
+                # Two sole planes of this AFO sit 0.021-0.025 mm above the
+                # belt, just outside the 0.02 face test, and would print at
+                # Y 0.53. ApexVylon pins that near-face row. Other materials
+                # keep the 0.02 test.
+                belt_tol=0.03 if material == "apex_vylon" else 0.02,
             )
         )
         if material == "apex_vylon":
             plans[-1]["_vylon"] = True
+            plans[-1]["_belt_tol"] = 0.03
     # ApexLight does not print a leading slice that never meets the belt.
     # The toe cap's first plane can be only the tip of the CAD leader, with
     # its lowest point well above Y 0.090. Emitting it, or drawing a bead

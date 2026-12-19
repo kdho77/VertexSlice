@@ -98,6 +98,35 @@ def _scan_from_placed(tris):
     return [tuple(inv(point) for point in reversed(tri)) for tri in tris]
 
 
+def _layer_min_y(text: str):
+    """Per printed layer, the lowest extrusion Y. Travel moves are ignored."""
+    layers = []
+    current = None
+    y = 0.0
+    for line in text.splitlines():
+        if ";LAYER_CHANGE" in line:
+            if current:
+                layers.append(min(current))
+            current = []
+            continue
+        if current is None:
+            continue
+        body = line.split(";", 1)[0].strip()
+        if not body.startswith(("G0", "G1")):
+            continue
+        e = None
+        for word in body.split():
+            if word.startswith("Y"):
+                y = float(word[1:])
+            elif word.startswith("E"):
+                e = float(word[1:])
+        if e is not None and e > 0:
+            current.append(y)
+    if current:
+        layers.append(min(current))
+    return layers
+
+
 def _first_layer_y(text: str):
     ys = []
     in_layer = False
@@ -175,9 +204,11 @@ class ApexVylonSliceTest(unittest.TestCase):
             emit=_core_emit("apex_vylon"),
             printer="apex_v2",
         )
-        # Symmetric standing shell whose first belt planes sit above Y 0.
+        # Tall symmetric shell. The sole is the low face, and the first
+        # contacting plane rises well past Y 2.0. Seating must keep that
+        # sole on the belt instead of tipping the shell into a floating edge.
         # The walls are the same height on X- and X+, so the arch test is inconclusive.
-        outer = _wedge(110.0, 170.0, 0.0, 90.0, 2.4, 8.0, 18.0)
+        outer = _wedge(110.0, 170.0, 0.0, 90.0, 0.0, 16.0, 36.0)
         raw_shell = work / "shell.stl"
         _write_stl(raw_shell, _scan_from_placed(outer))
         placed_shell, _meta = prepare_orthocad_insole_stl(
@@ -215,11 +246,28 @@ class ApexVylonSliceTest(unittest.TestCase):
         self.assertIsNotNone(y_min)
         self.assertLessEqual(y_max, 2.0)
         self.assertGreaterEqual(y_min, 0.0)
+        self._assert_belt_contact(self.pad_text)
+
+    def _assert_belt_contact(self, text: str):
+        # A bonded belt print rides at Y 0.090. 0.15 mm is the contact band.
+        # A sole that stays above 0.15 mm never reaches the belt.
+        layers = _layer_min_y(text)
+        self.assertTrue(layers)
+        self.assertLessEqual(min(layers), 0.15, f"global min Y {min(layers):.3f}")
+        contact = [value <= 0.15 for value in layers]
+        run = 0
+        best = 0
+        for hit in contact:
+            run = run + 1 if hit else 0
+            best = max(best, run)
+        self.assertGreaterEqual(
+            best,
+            8,
+            f"belt contact run {best} of {sum(contact)} / {len(layers)} layers",
+        )
 
     def test_off_belt_leading_shell_starts_on_the_belt(self):
-        y_min, y_max = _first_layer_y(self.shell_text)
-        self.assertIsNotNone(y_min)
-        self.assertLessEqual(y_max, 2.0, f"first layer Y [{y_min}, {y_max}]")
+        self._assert_belt_contact(self.shell_text)
         crossings = analyze(self.shell_text)["totals"]
         self.assertEqual(crossings["perimeter_crossings"], 0)
         self.assertEqual(crossings["inner_crossings"], 0)
