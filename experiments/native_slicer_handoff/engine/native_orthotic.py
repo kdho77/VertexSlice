@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import nearest_points, unary_union
+from shapely.ops import nearest_points, polygonize, triangulate, unary_union
 from shapely.prepared import prep
 
 from constants import (
@@ -4630,6 +4630,138 @@ def _later_plane_on_belt(mesh, first_index) -> bool:
     return False
 
 
+# Kendon's AFO belt seat: drop the shell through the belt, then clip the
+# buried thickness so the plantar face is the flat cut. ApexVylon only.
+VYLON_BELT_DROP_MM = 1.5
+
+
+def _intersect_z(a, b, z0):
+    dz = float(b[2]) - float(a[2])
+    t = 0.0 if abs(dz) < 1e-15 else (float(z0) - float(a[2])) / dz
+    t = min(1.0, max(0.0, t))
+    return (
+        float(a[0]) + t * (float(b[0]) - float(a[0])),
+        float(a[1]) + t * (float(b[1]) - float(a[1])),
+        float(z0),
+    )
+
+
+def _belt_edge_key(a, b):
+    ka = (round(float(a[0]), 5), round(float(a[1]), 5), round(float(a[2]), 5))
+    kb = (round(float(b[0]), 5), round(float(b[1]), 5), round(float(b[2]), 5))
+    return (ka, kb) if ka <= kb else (kb, ka)
+
+
+def _clip_triangle_above_z(tri, z0=0.0, edge_hits=None):
+    """Keep the part of one triangle at or above ``z0``.
+
+    Returns the kept triangles and the cut edges that lie on the plane.
+    Shared edges reuse one intersection so the cut stays watertight.
+    """
+    verts = [(float(p[0]), float(p[1]), float(p[2])) for p in tri]
+
+    def on_plane(point):
+        return (round(point[0], 6), round(point[1], 6), float(z0))
+
+    def cut_point(a, b):
+        if edge_hits is None:
+            return on_plane(_intersect_z(a, b, z0))
+        key = _belt_edge_key(a, b)
+        got = edge_hits.get(key)
+        if got is None:
+            got = on_plane(_intersect_z(a, b, z0))
+            edge_hits[key] = got
+        return got
+
+    kept = []
+    prev = verts[-1]
+    prev_in = prev[2] >= z0 - 1e-9
+    for cur in verts:
+        cur_in = cur[2] >= z0 - 1e-9
+        if cur_in:
+            if not prev_in:
+                kept.append(cut_point(prev, cur))
+            kept.append(on_plane(cur) if abs(cur[2] - z0) <= 1e-9 else cur)
+        elif prev_in:
+            kept.append(cut_point(prev, cur))
+        prev = cur
+        prev_in = cur_in
+    cleaned = []
+    for point in kept:
+        if cleaned and math.hypot(point[0] - cleaned[-1][0], point[1] - cleaned[-1][1]) <= 1e-9 and abs(point[2] - cleaned[-1][2]) <= 1e-9:
+            continue
+        cleaned.append(point)
+    if len(cleaned) >= 2 and math.hypot(cleaned[0][0] - cleaned[-1][0], cleaned[0][1] - cleaned[-1][1]) <= 1e-9 and abs(cleaned[0][2] - cleaned[-1][2]) <= 1e-9:
+        cleaned.pop()
+    if len(cleaned) < 3:
+        return [], []
+    faces = [(cleaned[0], cleaned[i], cleaned[i + 1]) for i in range(1, len(cleaned) - 1)]
+    cuts = []
+    ring = cleaned + [cleaned[0]]
+    for a, b in zip(ring, ring[1:]):
+        if abs(a[2] - z0) <= 1e-7 and abs(b[2] - z0) <= 1e-7:
+            if math.hypot(a[0] - b[0], a[1] - b[1]) > 1e-6:
+                cuts.append((a, b))
+    return faces, cuts
+
+
+def _cap_belt_cut(cuts):
+    """Close the Z 0 cut with downward-facing triangles."""
+    if not cuts:
+        return []
+    lines = []
+    for a, b in cuts:
+        pa = (round(a[0], 6), round(a[1], 6))
+        pb = (round(b[0], 6), round(b[1], 6))
+        if pa != pb:
+            lines.append(LineString([pa, pb]))
+    if not lines:
+        return []
+    merged = unary_union(lines)
+    faces = []
+    for poly in polygonize(merged):
+        if poly.is_empty or poly.area <= 1e-6:
+            continue
+        for tri in triangulate(poly):
+            if tri.area <= 1e-8:
+                continue
+            if not poly.covers(tri.representative_point()):
+                continue
+            coords = list(tri.exterior.coords)[:3]
+            area2 = (coords[1][0] - coords[0][0]) * (coords[2][1] - coords[0][1]) - (coords[1][1] - coords[0][1]) * (
+                coords[2][0] - coords[0][0]
+            )
+            # Bottom cap faces -Z, which is clockwise in XY.
+            if area2 > 0:
+                coords = [coords[0], coords[2], coords[1]]
+            faces.append(tuple((float(x), float(y), 0.0) for x, y in coords))
+    return faces
+
+
+def _drop_vylon_below_belt(triangles, drop_mm=None):
+    """Sink the seated shell by ``drop_mm`` and clip everything below Z 0.
+
+    The cut is capped, so the plantar belt face is the flat section and the
+    buried thickness is gone. ``drop_mm`` defaults to ``VYLON_BELT_DROP_MM``.
+    """
+    drop = VYLON_BELT_DROP_MM if drop_mm is None else float(drop_mm)
+    mesh = np.array(triangles, dtype=float, copy=True)
+    if drop == 0.0:
+        return mesh
+    mesh[:, :, 2] -= drop
+    faces = []
+    cuts = []
+    edge_hits = {}
+    for tri in mesh:
+        kept, cut = _clip_triangle_above_z(tri, 0.0, edge_hits)
+        faces.extend(kept)
+        cuts.extend(cut)
+    faces.extend(_cap_belt_cut(cuts))
+    if not faces:
+        raise NativeUnsupported("ApexVylon belt drop removed the whole shell")
+    return np.asarray(faces, dtype=float)
+
+
 def _vylon_belt_run(triangles):
     """Longest run of belt planes whose section reaches the belt face.
 
@@ -4682,11 +4814,13 @@ def _seat_vylon_shell(triangles):
     when the first contacting plane rises past Y 2.0: tipping it to chase
     that band parks the sole above the belt and the print never bonds.
     A shell that does not yet touch the belt is tipped only onto an angle
-    that creates the same sustained contact. Existing insole materials
-    never enter here.
+    that creates the same sustained contact. The seated shell is then
+    dropped by ``VYLON_BELT_DROP_MM`` and clipped at Z 0, which leaves a
+    flat plantar face and removes that much bottom thickness. Existing
+    insole materials never enter here.
     """
     if _vylon_plantar_contact(triangles):
-        return triangles
+        return _drop_vylon_below_belt(triangles)
     # A tip is useful only when it lays a face on the belt. Prefer a tip
     # whose first contacting plane also stays inside Y 2.0, then the
     # longest contact run. A graze that never reaches Y 0.02 is rejected.
@@ -4711,8 +4845,8 @@ def _seat_vylon_shell(triangles):
                 _section_on_belt(sections[0])
                 or _later_plane_on_belt(tipped, int(sections[0]["index"]))
             ):
-                return tipped
-    return triangles
+                return _drop_vylon_below_belt(tipped)
+    return _drop_vylon_below_belt(triangles)
 
 
 def _section_on_belt(section) -> bool:

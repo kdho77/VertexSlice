@@ -177,6 +177,9 @@ class ApexVylonProfileTest(unittest.TestCase):
         self.assertEqual(spec.process_overrides, forge.process_overrides)
         self.assertEqual(shell_wall_loops("apex_vylon", 26), 4)
         self.assertEqual(shell_wall_loops("apex_forge", 26), 2)
+        import native_orthotic
+
+        self.assertEqual(native_orthotic.VYLON_BELT_DROP_MM, 1.5)
         emit = _core_emit("apex_vylon")
         self.assertEqual(emit["temp_c"], 255)
         self.assertEqual(emit["bed_c"], 0)
