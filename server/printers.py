@@ -17,8 +17,10 @@ the belt stays cold, check the firmware heater index (``M140 H0`` versus
 """
 from __future__ import annotations
 
+import contextvars
 import re
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -30,6 +32,33 @@ if str(_REPO) not in sys.path:
 from validation.apex_bed_placement import APEX_INSOLE_X_CENTER_MM  # noqa: E402
 
 DEFAULT_PRINTER_ID = "apex_v2"
+
+# Set only around the slice inside an HTTP request. The chain's own export
+# would otherwise check the pre-printer text, and the handler checks the
+# delivered file again. Direct slice_stl and CLI callers leave this unset.
+_DEFER_FINAL_GCODE_CHECK: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "vertexslice_defer_final_gcode_check",
+    default=False,
+)
+
+
+@contextmanager
+def deferred_final_gcode_check():
+    """Skip export validation until the caller checks the delivered file."""
+    token = _DEFER_FINAL_GCODE_CHECK.set(True)
+    try:
+        yield
+    finally:
+        _DEFER_FINAL_GCODE_CHECK.reset(token)
+
+
+def validate_delivered_gcode(text: str, printer: str | None) -> None:
+    """Run ``validate_final_gcode`` unless the HTTP handler deferred it."""
+    if _DEFER_FINAL_GCODE_CHECK.get():
+        return
+    from server.final_gcode import validate_final_gcode
+
+    validate_final_gcode(text, resolve_printer(printer))
 
 # Apex V1 configured width. Nothing in the repo narrows the usable X range
 # inside 0..270, so the travel check uses that full width. Nominal center is
@@ -264,6 +293,7 @@ def export_gcode(
     *,
     nozzle_c: int,
     material_bed_c: int = 0,
+    check_final: bool | None = None,
 ) -> str:
     """Return export text for ``printer``.
 
@@ -271,6 +301,17 @@ def export_gcode(
     satisfies the floor is returned as the same string. Apex V1 also
     rewrites bookends and X before that clamp runs on the whole file,
     including start, end, leaders, and belt-index moves.
+
+    The clamp and the Apex V1 shift are not treated as proof that the
+    route is still legal. The exported text is parsed again, and a
+    crossing, a negative travel, a broken retract pair, a belt reversal,
+    or a move outside that printer's bed raises ``PrinterLimitError``
+    instead of being returned.
+
+    ``check_final=None`` checks unless this task is inside
+    ``deferred_final_gcode_check``, which the HTTP handler sets only
+    while the chain is slicing. The handler then checks the delivered
+    file. A direct ``slice_stl`` or CLI export leaves the flag unset.
     """
     printer_id = resolve_printer(printer)
     if printer_id == DEFAULT_PRINTER_ID:
@@ -278,7 +319,17 @@ def export_gcode(
     else:
         bed = bed_temperature_c(printer_id, material_bed_c)
         text = _adapt_apex_v1(gcode, nozzle_c=int(nozzle_c), bed_c=bed)
-    return apply_y_travel_floor(text)
+    text = apply_y_travel_floor(text)
+    # None follows the HTTP defer flag. True always checks, including a
+    # library or CLI call that happens to run while a request is in flight
+    # on this task. False is the explicit skip.
+    if check_final is None:
+        check_final = not _DEFER_FINAL_GCODE_CHECK.get()
+    if check_final:
+        from server.final_gcode import validate_final_gcode
+
+        validate_final_gcode(text, printer_id)
+    return text
 
 
 def _command_token(line: str) -> str:
