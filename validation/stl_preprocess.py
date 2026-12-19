@@ -2,10 +2,14 @@
 """Belt STL placement: Y mirror (cancel Orca det −1), Z rotation, then translate. Never scale."""
 from __future__ import annotations
 
+import re
 import struct
-import sys
 import tempfile
 from pathlib import Path
+
+# Same explicit key as the native engine. This file is overlaid onto the live
+# server image without that engine, so the header scan stays here.
+_FOOT_SIDE_KEY = re.compile(r"(?i)(?:^|[\s;,])(?:foot_side|side)\s*[:=]\s*([^\s;,]+)")
 
 from apex_bed_placement import APEX_INSOLE_X_CENTER_MM, APEX_PRINTABLE_X_MAX_MM
 from apex_insole_tunables import DEFAULT_PRINT_DIRECTION, orthocad_base_rotation_z_deg, validate_print_direction
@@ -124,13 +128,22 @@ def prepare_belt_stl(
 
 
 def _source_foot_side_claims(src: Path) -> list[str]:
-    """Side tokens on the input header. Placement still writes its own header."""
-    engine = Path(__file__).resolve().parents[1] / "experiments" / "native_slicer_handoff" / "engine"
-    if str(engine) not in sys.path:
-        sys.path.insert(0, str(engine))
-    from native_orthotic import foot_side_claims_from_stl
+    """Side tokens on the input header. Placement still writes its own header.
 
-    return foot_side_claims_from_stl(src)
+    The 80-byte header is the only binary region read. Triangle bytes and the
+    filename are not a side. A missing file has no claim.
+    """
+    try:
+        data = Path(src).read_bytes()
+    except OSError:
+        return []
+    if not data:
+        return []
+    if data[:5].lower() == b"solid" and b"\n" in data[:200]:
+        text = data.splitlines()[0].decode("utf-8", errors="replace")
+    else:
+        text = data[:80].split(b"\0", 1)[0].decode("latin-1", errors="replace")
+    return [match.group(1) for match in _FOOT_SIDE_KEY.finditer(text)]
 
 
 def prepare_orthocad_insole_stl(

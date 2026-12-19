@@ -7,6 +7,7 @@ Recovery is on the slice report. It is not written into the G-code.
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -254,6 +255,56 @@ class HandednessPolicyTests(unittest.TestCase):
             self.assertEqual(tagged_meta["foot_side_claims"], ["LEFT"])
             self.assertEqual(tagged_meta["foot_side_source"], "stl_header")
             self.assertEqual(Path(plain_meta["preprocessed_stl"]).read_bytes(), tagged_path.read_bytes())
+            self.assertEqual(tagged_meta["foot_side_claims"], foot_side_claims_from_stl(tagged))
+
+    def test_placement_reads_the_header_without_the_native_engine(self):
+        """The handedness gate overlays placement files onto an image whose engine is unchanged."""
+        script = r"""
+import sys
+from pathlib import Path
+repo = Path(sys.argv[1])
+sys.path[:0] = [str(repo), str(repo / "validation")]
+assert "native_orthotic" not in sys.modules
+from stl_preprocess import prepare_orthocad_insole_stl
+from server.threemf_modifiers import _foot_side_claims
+stl = Path(sys.argv[2])
+_out, meta = prepare_orthocad_insole_stl(stl)
+assert meta.get("foot_side_claims") == ["LEFT"], meta
+assert meta.get("foot_side_source") == "stl_header"
+claims = _foot_side_claims('<metadata name="side">RIGHT</metadata>', "")
+assert claims == ["RIGHT"], claims
+assert "native_orthotic" not in sys.modules
+print("ok")
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tagged = Path(tmp) / "tagged.stl"
+            box = np.array(
+                [
+                    [[0.0, 0.0, 0.0], [30.0, 0.0, 0.0], [0.0, 80.0, 0.0]],
+                    [[30.0, 0.0, 0.0], [30.0, 80.0, 0.0], [0.0, 80.0, 0.0]],
+                    [[0.0, 0.0, 0.0], [0.0, 80.0, 0.0], [0.0, 0.0, 8.0]],
+                    [[0.0, 80.0, 0.0], [0.0, 80.0, 8.0], [0.0, 0.0, 8.0]],
+                    [[30.0, 0.0, 0.0], [30.0, 0.0, 8.0], [30.0, 80.0, 0.0]],
+                    [[30.0, 80.0, 0.0], [30.0, 0.0, 8.0], [30.0, 80.0, 8.0]],
+                    [[0.0, 0.0, 0.0], [0.0, 0.0, 8.0], [30.0, 0.0, 0.0]],
+                    [[30.0, 0.0, 0.0], [0.0, 0.0, 8.0], [30.0, 0.0, 8.0]],
+                    [[0.0, 80.0, 0.0], [30.0, 80.0, 0.0], [0.0, 80.0, 8.0]],
+                    [[30.0, 80.0, 0.0], [30.0, 80.0, 8.0], [0.0, 80.0, 8.0]],
+                    [[0.0, 0.0, 8.0], [0.0, 80.0, 8.0], [30.0, 0.0, 8.0]],
+                    [[30.0, 0.0, 8.0], [0.0, 80.0, 8.0], [30.0, 80.0, 8.0]],
+                ],
+                dtype=np.float64,
+            )
+            write_binary_stl(tagged, box, "side=LEFT")
+            proc = subprocess.run(
+                [sys.executable, "-c", script, str(REPO), str(tagged)],
+                cwd=str(REPO),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("ok", proc.stdout)
 
     def test_request_and_file_claims_merge_without_a_process_change(self):
         self.assertEqual(_native_percent({"foot_side": "LEFT", "sparse_infill_density": "26%"}), 26)

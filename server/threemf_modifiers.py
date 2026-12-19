@@ -37,7 +37,6 @@ import json
 import math
 import re
 import struct
-import sys
 import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
@@ -281,14 +280,36 @@ def prepare_belt_3mf(
     return dest, placement
 
 
-def _foot_side_claims(root_xml: str, settings_xml: str) -> list[str]:
-    """Explicit foot_side / side metadata. Mesh vertices are not scanned."""
-    engine = Path(__file__).resolve().parents[1] / "experiments" / "native_slicer_handoff" / "engine"
-    if str(engine) not in sys.path:
-        sys.path.insert(0, str(engine))
-    from native_orthotic import foot_side_claims_from_xml
+_XML_SIDE_KEY_VALUE = re.compile(
+    r"(?i)<metadata\b[^>]*\bkey\s*=\s*[\"'](?:foot_side|side)[\"'][^>]*\bvalue\s*=\s*[\"']([^\"']*)[\"']"
+)
+_XML_SIDE_VALUE_KEY = re.compile(
+    r"(?i)<metadata\b[^>]*\bvalue\s*=\s*[\"']([^\"']*)[\"'][^>]*\bkey\s*=\s*[\"'](?:foot_side|side)[\"']"
+)
+_XML_SIDE_NAME = re.compile(
+    r"(?i)<metadata\b[^>]*\bname\s*=\s*[\"'](?:foot_side|side)[\"'][^>]*>([^<]*)</metadata>"
+)
 
-    return foot_side_claims_from_xml(root_xml) + foot_side_claims_from_xml(settings_xml)
+
+def _xml_side_claims(xml: str) -> list[str]:
+    if not xml:
+        return []
+    values = []
+    for pattern in (_XML_SIDE_KEY_VALUE, _XML_SIDE_VALUE_KEY, _XML_SIDE_NAME):
+        for match in pattern.finditer(xml):
+            token = match.group(1).strip()
+            if token:
+                values.append(token)
+    return values
+
+
+def _foot_side_claims(root_xml: str, settings_xml: str) -> list[str]:
+    """Explicit foot_side / side metadata. Mesh vertices are not scanned.
+
+    This module is overlaid onto the live server image without the native
+    engine, so the metadata scan stays here.
+    """
+    return _xml_side_claims(root_xml) + _xml_side_claims(settings_xml)
 
 
 def _declares_modifiers(blobs: dict[str, bytes]) -> bool:
