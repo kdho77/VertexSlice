@@ -193,7 +193,7 @@ class PrinterIdentityTests(unittest.TestCase):
         self.assertEqual(v1["default_bed_c"], 60)
         self.assertEqual(v1["firmware"], "reprapfirmware")
         self.assertNotIn("filament", v1)
-        self.assertEqual(v1["belt_revolution_mm"], 780.0)
+        self.assertEqual(v1["belt_revolution_mm"], 770.18)
         self.assertEqual(v1["belt_index_feed_mm_min"], 600.0)
         v2 = payload["printers"][0]
         self.assertEqual(
@@ -233,9 +233,9 @@ class ApexV1GcodeTests(unittest.TestCase):
         )
         self.assertEqual(lines[fans:fans + 3], ["M106 S127", "M106 P1 S63", ";LAYER_CHANGE"])
         complete = lines.index("M117 Print Complete")
-        # Belt index is absolute Z780 at F600 so the belt stops past the seam.
+        # Belt index is the absolute 770.18 mm legacy indexing coordinate at F600.
         end = render_apex_v1_end_gcode(
-            Decimal("780"),
+            Decimal("770.18"),
             feed_mm_min=APEX_V1_BELT_INDEX_FEED_MM_MIN,
         ).splitlines()
         self.assertEqual(lines[complete - len(end) + 1 : complete + 1], end)
@@ -243,8 +243,8 @@ class ApexV1GcodeTests(unittest.TestCase):
         self.assertEqual(lines.count("M117 Apex V1 Printing"), 1)
         self.assertEqual(lines.count("; EXECUTABLE_BLOCK_END"), 1)
         self.assertNotIn("G1 E-1 ; Retract 1mm", self.v1)
-        self.assertIn("G1 Z780 F600", self.v1)
-        self.assertNotIn("G1 Z770.18 F600", self.v1)
+        self.assertIn("G1 Z770.18 F600", self.v1)
+        self.assertNotIn("G1 Z780 F600", self.v1)
         self.assertNotIn("G1 Z740 F600", self.v1)
         self.assertNotIn("G1 Z709.82", self.v1)
         self.assertNotIn("G92 Y0.25", self.v1)

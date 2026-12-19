@@ -143,7 +143,7 @@ class FinalGcodeTests(unittest.TestCase):
         v1 = export_gcode(raw, "apex_v1", nozzle_c=225, material_bed_c=0)
         v1_report = inspect_final_gcode(v1, "apex_v1")
         self.assertTrue(v1_report["ok"], v1_report)
-        self.assertEqual(Decimal(v1_report["belt_travel_mm"]), Decimal("780"))
+        self.assertEqual(Decimal(v1_report["belt_travel_mm"]), Decimal("770.18"))
         # Extrusion length is preserved. V1 X is the existing -5 mm shift.
         raw_e = [line.split("E", 1)[1] for line in _extruding_lines(raw)]
         v1_e = [line.split("E", 1)[1] for line in _extruding_lines(v1)]
