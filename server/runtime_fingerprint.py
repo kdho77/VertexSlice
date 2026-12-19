@@ -32,6 +32,7 @@ _BEFORE_CHAINS = (
     f"{_ENGINE}/gyroid.py",
     f"{_ENGINE}/constants.py",
     f"{_ENGINE}/extrusion.py",
+    f"{_ENGINE}/vylon.py",
 )
 
 _AFTER_CHAINS = (

@@ -522,7 +522,7 @@ async def slice_endpoint(
     ),
     material: str | None = Form(
         default=None,
-        description="Filament: apex_core (default), apex_comfort, apex_forge, apex_bounce, apex_light",
+        description="Filament: apex_core (default), apex_comfort, apex_forge, apex_bounce, apex_light, apex_vylon",
     ),
     printer: str | None = Form(
         default=None,
@@ -588,7 +588,7 @@ async def slice_job_endpoint(
     ),
     material: str | None = Form(
         default=None,
-        description="Filament: apex_core (default), apex_comfort, apex_forge, apex_bounce, apex_light",
+        description="Filament: apex_core (default), apex_comfort, apex_forge, apex_bounce, apex_light, apex_vylon",
     ),
     printer: str | None = Form(
         default=None,

@@ -37,7 +37,8 @@ class ProductionWallCrossings(unittest.TestCase):
         self.assertTrue(STL.is_file(), f"missing {STL}")
         materials = [row["id"] for row in list_materials()]
         self.assertEqual(
-            materials, ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"]
+            materials,
+            ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon"],
         )
         saved = {key: os.environ.get(key) for key in _NATIVE_CHAIN_FLAGS}
         os.environ.update(_NATIVE_CHAIN_FLAGS)

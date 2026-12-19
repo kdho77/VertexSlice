@@ -106,7 +106,7 @@ INSOLE_SIZES = (
     ("reference", "322.8"),
     ("large", "340"),
 )
-MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light")
+MATERIALS = ("apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon")
 _WORD = re.compile(r"([A-Za-z])([+-]?(?:\d+(?:\.\d*)?|\.\d+))")
 _MOTION = {"G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03"}
 

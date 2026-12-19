@@ -18,7 +18,7 @@ out = Path(sys.argv[2]); out.mkdir(parents=True, exist_ok=True)
 from starlette.datastructures import UploadFile
 from server import app as A
 
-MATERIALS = ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"]
+MATERIALS = ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon"]
 PROFILE = "apex-v2-insole-95a"
 
 
@@ -109,7 +109,12 @@ def compare(new, live_dir):
                 continue
             print(f"INFO {foot} {m} first={r['first_extrusion']!r} temps={r['temps']} walls={r['wall_loops']} toe={r['toe_first']} lowY={r['low_end_max_y']} highY={r['high_end_max_y']} feeds_top={r['feeds_top']} leader_lines={r['leader_comment_lines']} sha={r['sha256'][:12]}", flush=True)
             gate(r["toe_first"] is True, f"{foot} {m} toe-first from toolpath")
-            if m != "apex_light":
+            if m == "apex_vylon":
+                gate(r["first_extrusion_y"] == 0.09, f"{foot} {m} first extrusion Y0.090")
+                gate(str(r["first_extrusion_f"]) in ("600", "600.0"), f"{foot} {m} first extrusion F600")
+                gate("M109 S255" in r["temps"], f"{foot} {m} nozzle 255 ({r['temps']})")
+                gate(not any(t.startswith("M140 S") and not t.endswith("S0") for t in r["temps"]), f"{foot} {m} bed off on V2")
+            elif m != "apex_light":
                 gate(r["first_extrusion_y"] == 0.09, f"{foot} {m} first extrusion Y0.090")
                 gate(str(r["first_extrusion_f"]) in ("600", "600.0"), f"{foot} {m} first extrusion F600")
                 # Soft on the ApexCore family is one outer wall (live image, #118).
