@@ -1411,23 +1411,27 @@ def _infill_wall_gap(infill, walls) -> float | None:
     return min(gaps)
 
 
-def _seal_one_wall_moat(infill, region, walls, design_gap: float):
-    """Trace the one-wall clip when gyroid stops short of it.
+def _seal_one_wall_moat(infill, region, walls, design_gap: float, *, force: bool = False):
+    """Trace the clip when gyroid stops short of the wall it should meet.
 
-    The clip is the old inner-wall centerline, 0.770 mm inside the outer
-    wall. A coarse field on a thin section can sit inside that line and
-    leave the band empty. Tracing the clip puts a full bead on it. A layer
-    that already reaches the design gap is left unchanged, so a field that
-    bonds at 0.230 mm does not gain an extra loop.
+    The clip is one bead-overlap inside that wall. On one wall that line is
+    the old inner centerline, 0.770 mm inside the outer wall. A coarse field
+    on a thin section can sit inside it and leave the band empty. Tracing
+    the clip puts a full bead on it. A layer that already reaches the design
+    gap is left unchanged, so a field that bonds at 0.230 mm does not gain
+    an extra loop. ``force`` is only for a layer whose inner-perimeter
+    overlap is already below 0.15 mm: the all-wall gap must not skip the ring.
     """
     if region is None or region.is_empty:
         return infill
     # A field that already reaches the clip stays as it was. An empty field,
-    # or one that stops short, leaves the old inner-wall band empty.
-    if infill:
+    # or one that stops short, leaves the band empty. The forced path has
+    # already failed the 0.15 mm inner-perimeter check.
+    if infill and not force:
         gap = _infill_wall_gap(infill, walls)
         if gap is not None and gap <= design_gap + 0.05:
             return infill
+    if infill:
         cursor = infill[-1][-1] if infill[-1] else None
     else:
         cursor = None
@@ -2035,6 +2039,19 @@ def _plan_layer(
         inners = []
     else:
         inners = _rings(bond_material.buffer(-inner_inset).intersection(material))
+    # Two walls stay the single inner inset above. A requested third (or
+    # later) loop steps by the same bead pitch. Production asks for 1 or 2,
+    # so this loop does not run on a preset that already ships.
+    clip_inset = inner_inset
+    if int(wall_loops) > 2 and inners:
+        step = wall_w - OVERLAP
+        for depth in range(2, int(wall_loops)):
+            inset = wall_w / 2.0 + depth * step
+            rings = _rings(bond_material.buffer(-inset).intersection(material))
+            if not rings:
+                break
+            inners.extend(rings)
+            clip_inset = inset
     # Largest loop first, so the layer starts and ends on the foot, not the leader.
     outers.sort(key=lambda poly: poly.area, reverse=True)
     inners.sort(key=lambda poly: poly.area, reverse=True)
@@ -2084,12 +2101,16 @@ def _plan_layer(
     # in) and that band is infill instead of an empty ring. The bead overlap
     # is OVERLAP either way.
     region = None
+    bond_note = None
     if int(wall_loops) <= 1 and outers:
         gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
         region = bond_material.buffer(-(outer_inset + gap)).intersection(material)
     elif inners:
         gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
-        region = bond_material.buffer(-(inner_inset + gap)).intersection(material)
+        if int(wall_loops) > 2:
+            region = bond_material.buffer(-(clip_inset + gap)).intersection(material)
+        else:
+            region = bond_material.buffer(-(inner_inset + gap)).intersection(material)
     if region is not None:
         bond_region = region
         if not region.is_empty and region.area > 1.0:
@@ -2164,7 +2185,43 @@ def _plan_layer(
                     infill.extend(gyroid_call(region, section["c"], base_scale, start=gyroid_start))
             if int(wall_loops) <= 1:
                 design_gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
-                infill = _seal_one_wall_moat(infill, region, walls, design_gap)
+                # Same seal as before. A record is kept only when that seal
+                # repairs a layer already under 0.15 mm. A field that already
+                # reaches the clip returns the same list and is not measured.
+                started = time.perf_counter()
+                sealed = _seal_one_wall_moat(infill, region, walls, design_gap)
+                if sealed is not infill:
+                    pre_overlap = _bond_overlap_mm(
+                        {
+                            "sparse": True,
+                            "infill": infill,
+                            "walls": walls,
+                            "wall_w": wall_w,
+                            "gyroid_w": gyroid_w,
+                        }
+                    )
+                    post_overlap = _bond_overlap_mm(
+                        {
+                            "sparse": True,
+                            "infill": sealed,
+                            "walls": walls,
+                            "wall_w": wall_w,
+                            "gyroid_w": gyroid_w,
+                        }
+                    )
+                    if (
+                        pre_overlap is not None
+                        and pre_overlap < BOND_MIN_MM
+                        and post_overlap is not None
+                        and post_overlap >= BOND_MIN_MM
+                    ):
+                        bond_note = {
+                            "wall_count": _closed_wall_count(walls),
+                            "pre_overlap_mm": round(pre_overlap, 3),
+                            "post_overlap_mm": round(post_overlap, 3),
+                            "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+                        }
+                infill = sealed
             sparse = bool(infill)
     plan = {
         "walls": walls,
@@ -2178,6 +2235,8 @@ def _plan_layer(
         "inners": inners,
         "density_percent": density_percent,
     }
+    if bond_note is not None:
+        plan["bond_recovery"] = bond_note
     if timing:
         phase_clock.add("gyroid_s", gyroid_s)
         phase_clock.add("layer_plan_s", max(0.0, time.perf_counter() - t_plan - gyroid_s))
@@ -5057,6 +5116,85 @@ def _bond_gap(plan):
     if not gaps:
         return None
     return min(gaps)
+
+
+def _bond_overlap_mm(plan) -> float | None:
+    """Bead overlap implied by ``_bond_gap``. None when the layer has no sparse bond."""
+    gap = _bond_gap(plan)
+    if gap is None:
+        return None
+    wall_w = float(plan["wall_w"])
+    gyroid_w = plan.get("gyroid_w") or wall_w
+    return (wall_w + float(gyroid_w)) / 2.0 - gap
+
+
+def _closed_wall_count(walls) -> int:
+    """Closed perimeters on the layer, excluding the open belt bead."""
+    count = 0
+    for _feature, pts, _w, _s in walls:
+        if not pts or _is_belt_bead(pts):
+            continue
+        if len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 0.05:
+            count += 1
+    return count
+
+
+def _recover_sparse_wall_bond(plan, layer_index: int) -> dict | None:
+    """Trace the infill clip when this sparse layer is under the 0.15 mm bond.
+
+    A layer that already measures at or above ``BOND_MIN_MM`` is returned
+    untouched, including the infill list object. The ring is the clip the
+    planner already computed, so the bead sits at the locked 0.230 mm overlap.
+    Walls and the gyroid chains, including their flow multipliers, stay.
+    The dict is diagnostics only. It is not written into G-code.
+    """
+    if not plan.get("sparse") or not plan.get("infill") or not plan.get("walls"):
+        return None
+    pre = _bond_overlap_mm(plan)
+    if pre is None or pre >= BOND_MIN_MM:
+        return None
+    started = time.perf_counter()
+    wall_w = float(plan["wall_w"])
+    gyroid_w = float(plan.get("gyroid_w") or wall_w)
+    design_gap = (gyroid_w + wall_w) / 2.0 - OVERLAP
+    original = plan["infill"]
+    sealed = _seal_one_wall_moat(
+        original, plan.get("bond_region"), plan["walls"], design_gap, force=True
+    )
+    if sealed is original:
+        return None
+    plan["infill"] = sealed
+    post = _bond_overlap_mm(plan)
+    if post is None or post < BOND_MIN_MM:
+        plan["infill"] = original
+        return None
+    return {
+        "layer_index": int(layer_index),
+        "wall_count": _closed_wall_count(plan["walls"]),
+        "pre_overlap_mm": round(pre, 3),
+        "post_overlap_mm": round(post, 3),
+        "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+    }
+
+
+def _apply_bond_recovery(plans) -> list:
+    """Repair sparse layers that miss the wall. Passing layers are not edited.
+
+    A one-wall seal that already repaired a short layer contributes the note
+    stored on the plan. Every other short layer is repaired here. The notes
+    never enter the G-code text.
+    """
+    records = []
+    for index, plan in enumerate(plans):
+        staged = plan.pop("bond_recovery", None)
+        if staged is not None:
+            staged["layer_index"] = int(index)
+            records.append(staged)
+            continue
+        record = _recover_sparse_wall_bond(plan, int(index))
+        if record is not None:
+            records.append(record)
+    return records
 
 
 def _validate(sections, plans, moves_by_layer, text: str) -> dict:
@@ -9660,6 +9798,7 @@ def build_gcode(
     motion_optimize=None,
     emit=None,
     phase_profile: bool | None = None,
+    shell_loops: int | None = None,
 ) -> tuple[str, dict]:
     _WALL_INDEX.clear()
     _SKIP_INWARD.clear()
@@ -9679,7 +9818,10 @@ def build_gcode(
         sys.path.insert(0, str(REPO))
     from validation.apex_insole_densities import shell_wall_loops
 
-    wall_loops = shell_wall_loops(material, int(density_percent))
+    if shell_loops is None:
+        wall_loops = shell_wall_loops(material, int(density_percent))
+    else:
+        wall_loops = max(1, int(shell_loops))
     scale_for_percent(int(density_percent))
     clock = PhaseClock(phase_profile)
     section_token = clock.begin("mesh_section_s")
@@ -9725,6 +9867,9 @@ def build_gcode(
             plans = plans[skip:]
             shells = shells[skip:]
             modifiers = modifiers[skip:]
+    # Only layers that already miss the 0.15 mm bond gain a clip ring.
+    # A layer that passes is not rewritten, so a safe file stays byte-identical.
+    bond_recovery = _apply_bond_recovery(plans)
     moves_by_layer = []
     prev = None
     prev_plan = None
@@ -9998,6 +10143,8 @@ def build_gcode(
         report["filament_g"] = round(grams, 2)
     report["density_percent"] = int(density_percent)
     report["wall_loops"] = int(wall_loops)
+    if bond_recovery:
+        report["bond_recovery"] = bond_recovery
     report["material"] = material
     report["regions"] = [
         {"percent": int(region["percent"]), "pattern": (region.get("pattern") or "gyroid")}
@@ -10066,6 +10213,7 @@ def slice_stl(
     emit=None,
     printer: str | None = None,
     phase_profile: bool | None = None,
+    shell_loops: int | None = None,
 ) -> tuple[str, dict]:
     try:
         triangles = read_stl(Path(path))
@@ -10082,6 +10230,7 @@ def slice_stl(
         motion_optimize=motion_optimize,
         emit=emit,
         phase_profile=phase_profile,
+        shell_loops=shell_loops,
     )
     # Omitted, Apex V2, and Apex V1 all clamp non-extruding Y below 0.
     return _export_printer(text, printer, material, emit), report
