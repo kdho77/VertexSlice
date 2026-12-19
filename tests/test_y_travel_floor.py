@@ -28,20 +28,21 @@ from tests.test_apex_v1_printer import synthetic_v2  # noqa: E402
 
 
 def _with_bookend_travels(text: str) -> str:
-    """Put negative travels where the model window does not look: header and end."""
+    """Put negative travels where the model window does not look: header and end.
+
+    The end block switches to G91 before the bare belt index. These travels
+    stay in front of that switch, so X140 is a coordinate and not +140 mm.
+    """
     text = text.replace(
         "; EXECUTABLE_BLOCK_START\n",
         "G1 X30.000 Y-0.500 F1000 ; header travel\n; EXECUTABLE_BLOCK_START\n",
         1,
     )
     text = text.replace(
-        "G1 Z740 F300\n",
-        "G1 X140.000 Y-0.220 Z740.000 F300 ; belt index\nG1 Z740 F300\n",
-        1,
-    )
-    text = text.replace(
-        "G28 Y ; Home Y\n",
-        "G1 X50.000 Y-0.080 F9000 ; end travel\nG28 Y ; Home Y\n",
+        "G90\nG91\n",
+        "G1 X140.000 Y-0.220 Z740.000 F300 ; belt index\n"
+        "G1 X50.000 Y-0.080 F9000 ; end travel\n"
+        "G90\nG91\n",
         1,
     )
     return text
