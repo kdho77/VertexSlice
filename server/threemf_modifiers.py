@@ -240,15 +240,18 @@ def prepare_belt_3mf(
         for part in applied:
             tris = _world_triangles([part], root_objs, geoms, instances)
             moved = [tuple(_apply(rigid, *v) for v in tri) for tri in tris]
-            placed_mods.append(
-                {
-                    "id": part["id"],
-                    "density": part["density"],
-                    "pattern": part.get("pattern") or "gyroid",
-                    "triangles": moved,
-                    **_bounds(moved),
-                }
-            )
+            placed = {
+                "id": part["id"],
+                "density": part["density"],
+                "pattern": part.get("pattern") or "gyroid",
+                "triangles": moved,
+                **_bounds(moved),
+            }
+            if "priority" in part:
+                placed["priority"] = part["priority"]
+            if "order" in part:
+                placed["order"] = part["order"]
+            placed_mods.append(placed)
         placement["placed_modifiers"] = placed_mods
         stl_tris = placed_main
     else:
@@ -506,18 +509,41 @@ def _parse_settings(xml: str) -> tuple[list[dict], list[str]]:
             density_raw = meta.get(_DENSITY_KEY, "")
             density = _parse_percent(density_raw) if density_raw else None
             pattern = (meta.get(_PATTERN_KEY) or "").strip().lower()
-            parts.append(
-                {
-                    "object_id": oid,
-                    "id": part_el.get("id") or "",
-                    "is_modifier": subtype == "modifier_part",
-                    "subtype": subtype,
-                    "density": density,
-                    "density_raw": density_raw,
-                    "pattern": pattern,
-                }
-            )
+            part = {
+                "object_id": oid,
+                "id": part_el.get("id") or "",
+                "is_modifier": subtype == "modifier_part",
+                "subtype": subtype,
+                "density": density,
+                "density_raw": density_raw,
+                "pattern": pattern,
+            }
+            # OrthoCAD may name which pad wins a shared area. Absent on the
+            # files that already slice, so those placement dicts stay as they were.
+            priority = _optional_meta_number(meta, ("priority", "prescription_priority"))
+            order = _optional_meta_number(meta, ("order", "prescription_order", "modifier_order"))
+            if priority is not None:
+                part["priority"] = priority
+            if order is not None:
+                part["order"] = order
+            parts.append(part)
     return parts, object_ids
+
+
+def _optional_meta_number(meta: dict, keys: tuple[str, ...]) -> float | None:
+    """First numeric metadata value among ``keys``. Unknown text is ignored."""
+    for key in keys:
+        raw = meta.get(key)
+        if raw is None:
+            continue
+        text = str(raw).strip()
+        if not text:
+            continue
+        try:
+            return float(text)
+        except ValueError:
+            continue
+    return None
 
 
 def _parse_percent(value: str) -> int | None:
