@@ -207,17 +207,22 @@ class FinalGcodeTests(unittest.TestCase):
         self.assertIn("negative_travel_y", str(caught.exception))
         self.assertNotIn("Y0.090", str(caught.exception))
 
-    def test_native_export_rejects_the_clamped_crossing(self):
+    def test_native_export_recovers_the_clamped_crossing_when_a_door_exists(self):
         engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
         sys.path.insert(0, str(engine))
         from native_orthotic import _export_printer
 
-        with self.assertRaises(PrinterLimitError) as caught:
-            _export_printer(_crossing_gcode(), "apex_v2", "apex_core", None)
-        self.assertIn("perimeter_crossings", str(caught.exception))
-        with self.assertRaises(PrinterLimitError) as v1_caught:
-            _export_printer(_crossing_gcode(), "apex_v1", "apex_core", None)
-        self.assertIn("perimeter_crossings", str(v1_caught.exception))
+        # export_gcode still rejects the unrecovered clamp. Native export
+        # re-routes that counted crossing when a printed wall vertex clears it.
+        for printer in ("apex_v2", "apex_v1"):
+            with self.subTest(printer=printer):
+                text, recovery = _export_printer(_crossing_gcode(), printer, "apex_core", None)
+                report = inspect_final_gcode(text, printer)
+                self.assertTrue(report["ok"], report)
+                self.assertEqual(report["perimeter_crossings"], 0)
+                self.assertIsNotNone(recovery)
+                self.assertTrue(recovery["activated"])
+                self.assertNotIn("final_crossing_recovery", text)
 
     def _legal(self) -> str:
         return (
@@ -287,7 +292,7 @@ class FinalGcodeTests(unittest.TestCase):
             from native_orthotic import _export_printer
 
             # The chain export. Under the HTTP defer flag this must not check.
-            text = _export_printer(legal, None, "apex_core", None)
+            text, _recovery = _export_printer(legal, None, "apex_core", None)
             path = Path(kwargs["work_dir"]) / "out.gcode"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
