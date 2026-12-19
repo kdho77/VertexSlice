@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -164,6 +165,26 @@ async def _read_upload(model: UploadFile) -> bytes:
     return b"".join(chunks)
 
 
+def _form_foot_side(foot_side: str | None, side: str | None) -> str | None:
+    """Normalize an optional request side. Blank is absent. A bad token is a 400."""
+    claims = []
+    if foot_side is not None and str(foot_side).strip() != "":
+        claims.append(("request", str(foot_side)))
+    if side is not None and str(side).strip() != "":
+        claims.append(("request", str(side)))
+    if not claims:
+        return None
+    engine = Path(__file__).resolve().parents[1] / "experiments" / "native_slicer_handoff" / "engine"
+    if str(engine) not in sys.path:
+        sys.path.insert(0, str(engine))
+    from native_orthotic import authoritative_foot_side
+
+    record = authoritative_foot_side(claims)
+    if record.get("invalid") or record.get("conflict"):
+        raise ValueError(record.get("invalid") or record.get("conflict"))
+    return record.get("foot_side")
+
+
 async def _validated_slice(
     profile_id: str,
     model: UploadFile,
@@ -173,6 +194,8 @@ async def _validated_slice(
     belt_insole_place: bool,
     material: str | None,
     printer: str | None,
+    foot_side: str | None = None,
+    side: str | None = None,
 ) -> PreparedSlice:
     """Same 4xx checks as POST /v1/slice, before a slice is queued."""
     try:
@@ -200,6 +223,12 @@ async def _validated_slice(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if "wall_loops" not in overrides and material_spec.default_wall_loops is not None:
         overrides["wall_loops"] = material_spec.default_wall_loops
+    try:
+        requested_side = _form_foot_side(foot_side, side)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if requested_side:
+        overrides["foot_side"] = requested_side
 
     suffix = Path(model.filename or "model.stl").suffix or ".stl"
     return PreparedSlice(
@@ -499,6 +528,14 @@ async def slice_endpoint(
         default=None,
         description="Printer: apex_v2 (default) or apex_v1. Omitted requests use apex_v2.",
     ),
+    foot_side: str | None = Form(
+        default=None,
+        description="Optional authoritative foot side (LEFT or RIGHT). Omitted leaves the toolpath classifier unchanged.",
+    ),
+    side: str | None = Form(
+        default=None,
+        description="Optional alias of foot_side. A disagreement with foot_side is rejected.",
+    ),
     _: None = Depends(require_api_key),
 ):
     prepared = await _validated_slice(
@@ -510,6 +547,8 @@ async def slice_endpoint(
         belt_insole_place,
         material,
         printer,
+        foot_side,
+        side,
     )
     item = slice_queue.submit_sync(prepared)
     outcome = await _await_slice(item, request)
@@ -555,6 +594,14 @@ async def slice_job_endpoint(
         default=None,
         description="Printer: apex_v2 (default) or apex_v1. Omitted requests use apex_v2.",
     ),
+    foot_side: str | None = Form(
+        default=None,
+        description="Optional authoritative foot side (LEFT or RIGHT). Omitted leaves the toolpath classifier unchanged.",
+    ),
+    side: str | None = Form(
+        default=None,
+        description="Optional alias of foot_side. A disagreement with foot_side is rejected.",
+    ),
     _: None = Depends(require_api_key),
 ):
     # Same multipart fields and the same 4xx as POST /v1/slice. Keep the two signatures together.
@@ -567,6 +614,8 @@ async def slice_job_endpoint(
         belt_insole_place,
         material,
         printer,
+        foot_side,
+        side,
     )
     job_id, position = slice_queue.enqueue(prepared, uuid.uuid4().hex)
     return JSONResponse({"job_id": job_id, "status": "queued", "position": position}, status_code=202)

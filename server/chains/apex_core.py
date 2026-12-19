@@ -127,6 +127,8 @@ def run_apex_core(
             "x_center_mm": prep_meta.get("x_center_mm"),
             "binary": "",
         }
+        if isinstance(native_report.get("handedness_recovery"), dict):
+            stats["handedness_recovery"] = native_report["handedness_recovery"]
         if isinstance(native_report.get("slice_phases"), dict):
             stats["slice_phases"] = native_report["slice_phases"]
         if prep_meta.get("regions_applied") is not None:
@@ -309,14 +311,41 @@ def _slice_native(
         regions=regions,
         material=material,
         emit=_core_emit(material),
+        foot_side=_authority_for_slice(process_overrides, prep_meta),
     )
+
+
+def _authority_for_slice(process_overrides: dict | None, prep_meta: dict | None):
+    """Request and file side claims. None when the caller did not send either.
+
+    The placed STL header is the placement note, not a second copy of the
+    source claim, so this record is resolved before slice_stl reads that file.
+    """
+    engine = REPO / "experiments" / "native_slicer_handoff" / "engine"
+    if str(engine) not in sys.path:
+        sys.path.insert(0, str(engine))
+    from native_orthotic import authoritative_foot_side
+
+    claims = []
+    overrides = process_overrides or {}
+    for key in ("foot_side", "side"):
+        raw = overrides.get(key)
+        if raw is not None and str(raw).strip() != "":
+            claims.append(("request", str(raw)))
+    source = str((prep_meta or {}).get("foot_side_source") or "file")
+    for raw in (prep_meta or {}).get("foot_side_claims") or []:
+        if str(raw).strip() != "":
+            claims.append((source, str(raw)))
+    if not claims:
+        return None
+    return authoritative_foot_side(claims)
 
 
 def _native_percent(process_overrides: dict | None) -> int:
     from native_orthotic import DENSITY_SCALE, NativeUnsupported
 
     overrides = process_overrides or {}
-    extra = set(overrides) - {"sparse_infill_density", "wall_loops", "print_direction"}
+    extra = set(overrides) - {"sparse_infill_density", "wall_loops", "print_direction", "foot_side", "side"}
     if extra:
         raise NativeUnsupported("unsupported process settings " + ", ".join(sorted(extra)))
     walls = overrides.get("wall_loops")
