@@ -1605,7 +1605,10 @@ def _order_chains(chains, start):
 
 
 def _split_density(region, modifiers):
-    """Cut the infill region into (geometry, percent, scale) pieces. Modifiers must not overlap.
+    """Cut the infill region into (geometry, percent, scale) pieces.
+
+    Different-hardness overlaps are removed before this runs. Same-hardness
+    overlap still follows this list, earlier modifier first.
 
     Each disconnected overlap is judged on its own area. ``_gyroid_in`` does
     not fill a region below 1.0 mm², so a fragment in [0.5, 1.0) mm² used to
@@ -6934,9 +6937,15 @@ def _end_point(moves):
 
 
 def _modifier_layers(sections, regions, x_offset: float):
-    """Per main layer, the modifier polygons and their densities. Overlap refuses."""
+    """Per main layer, the modifier polygons and their densities.
+
+    Disjoint sections, and sections of the same hardness, are the list this
+    function has always built. Different-hardness contacts are partitioned
+    in place. The return is ``(layers, telemetry)``. Telemetry is None when
+    no layer needed a partition, and is never written into G-code.
+    """
     if not regions:
-        return [[] for _ in sections]
+        return [[] for _ in sections], None
     prepared = []
     for region in regions:
         pattern = (region.get("pattern") or "gyroid").strip().lower()
@@ -6959,11 +6968,20 @@ def _modifier_layers(sections, regions, x_offset: float):
             mod_sections = sections_of(tris, x_offset, physical_endpoint=False)
         except ValueError as exc:
             raise NativeUnsupported(f"hardness region does not meet a slice plane: {exc}") from exc
-        prepared.append((mod_sections, percent, scale))
+        prepared.append((mod_sections, percent, scale, region))
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from server.region_partition import partition_modifier_polygons
+
     by_c = []
+    overlap_count = 0
+    sliver_count = 0
+    elapsed_ms = 0.0
+    rules = []
     for section in sections:
         mods = []
-        for mod_sections, percent, scale in prepared:
+        metas = []
+        for mod_sections, percent, scale, region in prepared:
             match = next((item for item in mod_sections if abs(item["c"] - section["c"]) < 1e-6), None)
             if match is None:
                 continue
@@ -6973,17 +6991,43 @@ def _modifier_layers(sections, regions, x_offset: float):
                 )
             shape = unary_union(match["polys"])
             mods.append((shape, percent, scale))
-        for i, (poly_a, pct_a, _scale_a) in enumerate(mods):
-            for poly_b, pct_b, _scale_b in mods[i + 1 :]:
-                if pct_a == pct_b:
-                    continue
-                shared = poly_a.intersection(poly_b)
-                if not shared.is_empty and shared.area > 1.0:
-                    raise NativeUnsupported(
-                        f"overlapping hardness regions {pct_a}% and {pct_b}% at Z {section['c']:.3f}"
-                    )
-        by_c.append(mods)
-    return by_c
+            metas.append(region)
+        shapes = [shape for shape, _percent, _scale in mods]
+        updated, stats = partition_modifier_polygons(shapes, metas)
+        if stats is None:
+            by_c.append(mods)
+            continue
+        overlap_count += int(stats["overlap_count"])
+        sliver_count += int(stats["sliver_count"])
+        elapsed_ms += float(stats["elapsed_ms"])
+        rules.append(stats["priority_rule"])
+        # A touch is counted and leaves the section polygons in place, so the
+        # layer list handed to the planner is the one built above.
+        unchanged = all(shape is old for shape, (old, _percent, _scale) in zip(updated, mods))
+        if unchanged:
+            by_c.append(mods)
+            continue
+        by_c.append(
+            [
+                (old, percent, scale) if shape is old else (shape, percent, scale)
+                for shape, (old, percent, scale) in zip(updated, mods)
+            ]
+        )
+    if not rules:
+        return by_c, None
+    if "prescription_priority" in rules:
+        rule = "prescription_priority"
+    elif "prescription_order" in rules:
+        rule = "prescription_order"
+    else:
+        rule = "orthocad_modifier_order"
+    telemetry = {
+        "overlap_count": overlap_count,
+        "sliver_count": sliver_count,
+        "priority_rule": rule,
+        "elapsed_ms": round(elapsed_ms, 3),
+    }
+    return by_c, telemetry
 
 
 def _apply_wall_simplify(moves, tol_mm: float, filament_flow: float):
@@ -9932,7 +9976,7 @@ def build_gcode(
             raise NativeUnsupported(
                 f"non-manifold or unreadable mesh: {open_worst:.1f} mm open slice chain"
             )
-        modifiers = _modifier_layers(sections, regions or [], x_offset)
+        modifiers, region_partition = _modifier_layers(sections, regions or [], x_offset)
     finally:
         clock.end(section_token)
     count = len(sections)
@@ -10245,6 +10289,9 @@ def build_gcode(
         {"percent": int(region["percent"]), "pattern": (region.get("pattern") or "gyroid")}
         for region in (regions or [])
     ]
+    # Slice diagnostics only. The G-code text is already sealed above.
+    if region_partition:
+        report["region_partition"] = region_partition
     report["max_loops"] = max(section["loops"] for section in sections)
     report["layers_with_holes"] = sum(
         1 for section in sections if any(len(poly.interiors) for poly in section["polys"])

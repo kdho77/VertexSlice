@@ -170,6 +170,8 @@ def _run_apex_light_native(
         stats["handedness_recovery"] = native_report["handedness_recovery"]
     if isinstance(native_report.get("slice_phases"), dict):
         stats["slice_phases"] = native_report["slice_phases"]
+    if isinstance(native_report.get("region_partition"), dict):
+        stats["region_partition"] = native_report["region_partition"]
     if prep_meta.get("regions_applied") is not None:
         stats["regions_applied"] = prep_meta["regions_applied"]
     if owned:

@@ -93,7 +93,7 @@ Production stays on that Orca chain until a physical print of this path is accep
 
 ### Open
 
-- Two modifiers of different density that overlap on a layer are still rejected (`overlapping hardness regions`). There is no precedence rule for which density wins the shared area. Same-density overlap is allowed.
+- Different-hardness modifiers that overlap, nest, touch, or meet in a sliver are partitioned into disjoint polygons before infill. The shared area goes to an explicit prescription `priority` (higher wins) or `order` (lower wins) when the modifier carries one, and otherwise to the earlier OrthoCAD modifier. A smaller pad does not win by area. Same-density overlap is unchanged. Disjoint modifiers skip the partition. The G-code text does not record it; `region_partition` on the native report does.
 - A modifier that covers the sparse interior on a layer is still refused: there is no same-layer baseline. Two full-width elements do that. The two-element check uses two partial pads that do not overlap (raw X 110–122 at 38%, X 128–140 at 20%, both Y −50–50, Z 2.4–6.8) inside a 26% part. Measured on the sample with the volume check: left 36.32% (38) and 21.98% (20), right 36.96% (38) and 21.22% (20).
 - Real order meshes, a hardware print, and the live Railway image were not run. Live image `b4003699` stays the rollback target.
 
