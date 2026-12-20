@@ -181,7 +181,7 @@ class PrinterIdentityTests(unittest.TestCase):
         materials = [row["id"] for row in payload["materials"]]
         self.assertEqual(
             materials,
-            ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light"],
+            ["apex_core", "apex_comfort", "apex_forge", "apex_bounce", "apex_light", "apex_vylon"],
         )
         v2 = payload["printers"][0]
         self.assertEqual(v2["y_travel_floor_mm"], 0.090)
