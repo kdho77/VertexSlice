@@ -108,6 +108,18 @@ _MATERIALS: dict[str, MaterialSpec] = {
         default_wall_loops=APEX_LIGHT_WALL_LOOPS,
         target_first_layer_y_mm=APEX_LIGHT_TARGET_FIRST_LAYER_Y_MM,
     ),
+    # ApexForge speeds, gyroid, and shells. Four walls and 255 C.
+    # Bed 0 keeps Apex V2 cold; Apex V1 still applies its 60 C machine default.
+    "apex_vylon": MaterialSpec(
+        material_id="apex_vylon",
+        display_name="ApexVylon",
+        filament=PROFILES / "filament" / "ApexVylon.json",
+        nozzle_c=255,
+        bed_c=0,
+        process_overrides=dict(APEX_CORE_PROCESS_OVERRIDES),
+        filament_overrides=dict(APEX_CORE_FILAMENT_OVERRIDES),
+        default_wall_loops=4,
+    ),
 }
 
 

@@ -29,6 +29,10 @@ from pathlib import Path
 
 Z_CONSTANCY_TOL = 0.01       # mm — max Z spread within a layer
 FIRST_LAYER_Y_MAX = 2.0      # mm — Y_mach must be close to belt surface
+# Native belt pin is Y 0.090. A first layer whose lowest extrusion stays
+# above this band never reaches the belt, even when its max Y is under 2.0.
+# The floating AFO sat at Y 0.698 and passed the old max-only check.
+FIRST_LAYER_Y_CONTACT = 0.15
 Z_STEP_EXPECTED = 0.283      # mm — 0.2mm / cos(45°)
 Z_STEP_TOL = 0.05            # mm — tolerance on Z step
 MAX_Z_ONLY_MOVES = 0         # Z-only moves = belt moves without nozzle = crash
@@ -123,6 +127,7 @@ class GcodeValidator:
         self.travel_with_z = 0
         self.travel_no_z = 0
         self.first_layer_y = []
+        self.first_layer_extrusion_y = []
         self.first_model_layer_line = None
         self.y_hops = 0
         self.retract_count = 0
@@ -273,6 +278,8 @@ class GcodeValidator:
 
                 if self.current_model_layer == 1 and new_y is not None:
                     self.first_layer_y.append(new_y)
+                    if is_model_extrude:
+                        self.first_layer_extrusion_y.append(new_y)
 
                 if has_y and not is_extrude and new_y is not None and prev_y_known is not None:
                     if new_y > prev_y_known + 0.1:
@@ -461,6 +468,19 @@ class GcodeValidator:
             self.fail("R7-1ST-Y",
                       f"First layer has negative Y ({y_min:.3f}mm) — "
                       f"nozzle below belt surface!")
+        elif self.slicer == "vertexslice":
+            # Travel can dip while the bead stays in the air. Score the
+            # extrusion that actually has to bond to the belt.
+            extrude_y = self.first_layer_extrusion_y or self.first_layer_y
+            contact = min(extrude_y)
+            if contact > FIRST_LAYER_Y_CONTACT:
+                self.fail(
+                    "R7-1ST-Y",
+                    f"First layer extrusion Y min {contact:.3f}mm > {FIRST_LAYER_Y_CONTACT}mm. "
+                    f"Range [{y_min:.3f}, {y_max:.3f}]mm never reaches the belt.",
+                )
+            else:
+                self.ok("R7-1ST-Y", f"First layer Y range [{y_min:.3f}, {y_max:.3f}]mm")
         else:
             self.ok("R7-1ST-Y", f"First layer Y range [{y_min:.3f}, {y_max:.3f}]mm")
 
@@ -588,7 +608,7 @@ class GcodeValidator:
         """
         if self.slicer == "vertexslice":
             self.parse()
-            self.check_first_layer_y()       # R7, FIRST_LAYER_Y_MAX unchanged
+            self.check_first_layer_y()       # R7, max 2.0 plus native belt contact
             self.check_zmach()               # R11, Y_GANTRY_MIN unchanged
             self.check_native_belt_advances()
             fails = [r for r in self.results if r[0] == "FAIL"]

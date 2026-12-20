@@ -27,6 +27,8 @@ SOFT_OR_SOFTER_MAX_PERCENT = KENDON_INFILL_DENSITY_PRESETS["Soft"]
 
 # ApexLight is not in this set. Any other id stays two walls at every hardness.
 ONE_WALL_MATERIALS = frozenset({"apex_core", "apex_comfort", "apex_forge", "apex_bounce"})
+# ApexForge plus two walls. Thin sections still drop loops they cannot fit.
+VYLON_WALL_LOOPS = 4
 
 
 def shell_wall_loops(material: str | None, density_percent: int) -> int:
@@ -34,10 +36,12 @@ def shell_wall_loops(material: str | None, density_percent: int) -> int:
 
     The shell hardness is the base infill percent. A regional pad does not
     change the count. Medium, Hard, and Extra Hard stay at 2. ApexLight stays
-    at 2 at every hardness.
+    at 2 at every hardness. ApexVylon is ApexForge with two extra walls.
     """
     key = "" if material is None else str(material).strip().lower()
     percent = int(density_percent)
+    if key == "apex_vylon":
+        return VYLON_WALL_LOOPS
     if key in ONE_WALL_MATERIALS and percent <= SOFT_OR_SOFTER_MAX_PERCENT:
         return 1
     return 2

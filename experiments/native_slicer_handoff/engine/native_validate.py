@@ -12,6 +12,7 @@ ramp. That conflict is reported. It is not clearance and not a print authorizati
 """
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -103,55 +104,21 @@ _WS = " \t\r\n\v\f"
 def _words(code: str) -> dict:
     """XYZEF words. Same floats as splitting on whitespace and calling float."""
     out = {}
-    n = len(code)
-    i = 0
-    while i < n:
-        while i < n and code[i] in _WS:
-            i += 1
-        if i >= n:
-            break
-        j = i + 1
-        while j < n and code[j] not in _WS:
-            j += 1
-        c = code[i]
-        if c in "XYZEF" and j > i + 1:
+    for token in code.split():
+        if len(token) > 1 and token[0] in "XYZEF":
             try:
-                out[c] = float(code[i + 1 : j])
+                out[token[0]] = float(token[1:])
             except ValueError:
                 pass
-        i = j
     return out
+
+
+_AXIS_NUMBERS = re.compile(r"([XYZEF])(-?\d*\.?\d+)")
 
 
 def _axis_numbers(code: str):
     """Pairs from the frozen handedness regex `([XYZEF])(-?\\d*\\.?\\d+)`."""
-    i = 0
-    n = len(code)
-    while i < n:
-        c = code[i]
-        if c not in "XYZEF":
-            i += 1
-            continue
-        j = i + 1
-        if j < n and code[j] == "-":
-            j += 1
-        k = j
-        digits = 0
-        while k < n and code[k].isdigit():
-            k += 1
-            digits += 1
-        if k < n and code[k] == ".":
-            nxt = k + 1
-            if nxt < n and code[nxt].isdigit():
-                k = nxt
-                while k < n and code[k].isdigit():
-                    k += 1
-                    digits += 1
-        if digits == 0:
-            i += 1
-            continue
-        yield c, code[i + 1 : k]
-        i = k
+    return _AXIS_NUMBERS.findall(code)
 
 
 def _fast_words(code: str):

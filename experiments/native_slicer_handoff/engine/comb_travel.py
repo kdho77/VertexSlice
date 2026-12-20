@@ -152,6 +152,12 @@ def _join(start, arc, end):
 
 # tools/belt_pp/pp_d.py:293. A heel travel stays this far inside the outer-wall centerline.
 HEEL_INSET_MM = 0.5
+_HEEL_RING_CACHE: dict = {}
+
+
+def clear_heel_ring_cache() -> None:
+    """Drop cached heel rings. A new slice must not reuse another mesh's ids."""
+    _HEEL_RING_CACHE.clear()
 
 
 def _heel_ring(outer: Polygon, target: float = HEEL_INSET_MM, step: float = 0.35):
@@ -161,12 +167,18 @@ def _heel_ring(outer: Polygon, target: float = HEEL_INSET_MM, step: float = 0.35
     A tip thinner than 1 mm (pp_d.py:310) cannot hold 0.5 mm, so the point sits
     at the center of that section instead of jumping across it.
     """
+    cache_key = (id(outer), float(target), float(step))
+    cached = _HEEL_RING_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     ring = outer.exterior
     length = float(ring.length)
     if length < 1e-6:
+        _HEEL_RING_CACHE[cache_key] = []
         return []
     count = max(12, int(length / step))
     points = []
+    ready = prep(outer)
     for index in range(count):
         dist = length * index / count
         before = ring.interpolate((dist - 0.25) % length)
@@ -179,36 +191,38 @@ def _heel_ring(outer: Polygon, target: float = HEEL_INSET_MM, step: float = 0.35
             continue
         nx, ny = -ty / norm, tx / norm
         probe = Point(place.x + nx * 0.04, place.y + ny * 0.04)
-        if not outer.covers(probe):
+        if not ready.covers(probe):
             nx, ny = -nx, -ny
         lo, hi = 0.0, 6.0
-        if outer.covers(Point(place.x + nx * hi, place.y + ny * hi)):
+        if ready.covers(Point(place.x + nx * hi, place.y + ny * hi)):
             width = hi
         else:
             for _ in range(14):
                 mid = 0.5 * (lo + hi)
-                if outer.covers(Point(place.x + nx * mid, place.y + ny * mid)):
+                if ready.covers(Point(place.x + nx * mid, place.y + ny * mid)):
                     lo = mid
                 else:
                     hi = mid
             width = lo
         inset = min(target, max(0.0, width * 0.5 - 0.02))
-        landed = _pull_inside(place.x, place.y, nx, ny, inset, outer)
+        landed = _pull_inside(place.x, place.y, nx, ny, inset, outer, ready)
         if not points or _dist(landed, points[-1]) > 0.04:
             points.append(landed)
+    _HEEL_RING_CACHE[cache_key] = points
     return points
 
 
-def _pull_inside(px, py, nx, ny, inset, outer: Polygon):
+def _pull_inside(px, py, nx, ny, inset, outer: Polygon, ready=None):
     """The offset point. A curved tip can overshoot, so that point is pulled back inside."""
     if inset <= 1e-6:
         return (px, py)
-    if outer.covers(Point(px + nx * inset, py + ny * inset)):
+    covers = outer.covers if ready is None else ready.covers
+    if covers(Point(px + nx * inset, py + ny * inset)):
         return (px + nx * inset, py + ny * inset)
     lo, hi = 0.0, inset
     for _ in range(10):
         mid = 0.5 * (lo + hi)
-        if outer.covers(Point(px + nx * mid, py + ny * mid)):
+        if covers(Point(px + nx * mid, py + ny * mid)):
             lo = mid
         else:
             hi = mid
