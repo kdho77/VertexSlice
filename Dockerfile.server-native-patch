@@ -1,12 +1,15 @@
 # Thin patch on the LIVE Railway image published from PR #148 (Dec 19, 2026).
 # FROM digest sha256:724d0093a3e276fa47a85aa25ee6d83af8c28b966c7e00906c2e31dbc0e5bdcb
 # is production vertexslice-server (623d88f6 runtime on live belt index 770.18).
-# This layer copies only main 66d94c6b (PR #149) native_orthotic.py concave-arch travel.
+# This layer copies main 66d94c6b (PR #149) native_orthotic.py plus comb_travel.py
+# (clear_heel_ring_cache from #147; absent on the PR #148 digest).
 # Rollback: redeploy ghcr.io/kdho77/vertexslice-server@sha256:724d0093a3e276fa47a85aa25ee6d83af8c28b966c7e00906c2e31dbc0e5bdcb
 FROM ghcr.io/kdho77/vertexslice-server@sha256:724d0093a3e276fa47a85aa25ee6d83af8c28b966c7e00906c2e31dbc0e5bdcb
+COPY ["experiments/native_slicer_handoff/engine/comb_travel.py", "/app/experiments/native_slicer_handoff/engine/comb_travel.py"]
 COPY ["experiments/native_slicer_handoff/engine/native_orthotic.py", "/app/experiments/native_slicer_handoff/engine/native_orthotic.py"]
-# Fail the build unless the copied engine is exactly main 66d94c6b's blob.
+# Fail the build unless the copied engine files match main 66d94c6b.
 RUN printf "%s\n" \
+  "5be498a55153cbb1965dea8340f0df7f2996facd1b009425b8c378e1e60773bb  /app/experiments/native_slicer_handoff/engine/comb_travel.py" \
   "34a3f703e78a0a439b6640cd12dbef9f7fe5f816002049b89eeba6ae11562c07  /app/experiments/native_slicer_handoff/engine/native_orthotic.py" \
  | sha256sum -c -
 # Fail the build if the patched runtime cannot import or the live profiles are missing.
@@ -15,4 +18,4 @@ assert (root / 'filament' / 'ApexComfort.json').is_file(); \
 assert (root / 'filament' / 'ApexBounce.json').is_file(); \
 assert Path('/app/resources/profiles/IdeaFormer.json').is_file(); \
 assert (root / 'machine' / 'Vertex Apex V2.json').is_file()"
-RUN cd /app && /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner, region_infill; from server.chains import apex_core, apex_light"
+RUN cd /app && PYTHONDONTWRITEBYTECODE=1 /app/venv/bin/python -c "import sys; sys.path.insert(0, '/app/experiments/native_slicer_handoff/engine'); sys.path.insert(0, '/app/validation'); from comb_travel import clear_heel_ring_cache; import native_orthotic, native_validate, gyroid, toolpath_opt; from server import app, jobs, slice_process_runner, region_infill; from server.chains import apex_core, apex_light; clear_heel_ring_cache()"
