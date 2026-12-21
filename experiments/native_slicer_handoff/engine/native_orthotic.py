@@ -4364,6 +4364,30 @@ class _Out:
                     ):
                         seq = _pin_travel_ends(list(general), self.travel_grid)
                         kind = "interior"
+                    else:
+                        # The outline search missed a concave arch. Walk the
+                        # eroded interior and leave the cavity at a wall vertex
+                        # instead of printing the crossing chord.
+                        eroded = _route_eroded_interior(
+                            seq[0],
+                            seq[-1],
+                            self.travel_outers,
+                            self.travel_inners,
+                            self.travel_grid,
+                        )
+                        eroded = _pin_travel_ends(eroded, self.travel_grid) if eroded else None
+                        if _eroded_replacement_ok(
+                            eroded,
+                            seq[0],
+                            seq[-1],
+                            self.travel_zone,
+                            self.travel_zone_prep,
+                            self.travel_grid,
+                            self.travel_outer_grid,
+                            self.travel_inner_grid,
+                        ):
+                            seq = eroded
+                            kind = "interior"
         decision = seq if replaced else pts
         if kind == "fallback" and self.retract_mm > 0:
             # The chord still meets a wall. Retract, same pair as an open-air hop.
@@ -10834,6 +10858,250 @@ def _enforce_vylon_crossings(moves, zone=None):
     return updated
 
 
+_ERODED_INSET_MM = 0.28
+_DOOR_STEP_MM = 0.40
+_DOOR_CANDIDATES = 6
+_ERODED_SEARCHES = 24
+
+
+def _loop_holds_point(loop, point, tol=0.15) -> bool:
+    """True when ``point`` is inside the loop or sitting on its bead."""
+    if loop is None or loop.is_empty:
+        return False
+    pt = Point(float(point[0]), float(point[1]))
+    if loop.covers(pt):
+        return True
+    return float(pt.distance(loop.boundary)) <= tol
+
+
+def _eroded_loop(loop, inset, point=None):
+    """The loop inset off its own bead. The part that holds ``point`` wins."""
+    body = loop.buffer(-float(inset), join_style=2, mitre_limit=2.0)
+    if body is None or body.is_empty:
+        return None
+    if not body.is_valid:
+        body = body.buffer(0)
+    if body.is_empty:
+        return None
+    if body.geom_type == "MultiPolygon":
+        parts = [part for part in body.geoms if part.geom_type == "Polygon" and part.area > 0.5]
+        if not parts:
+            return None
+        if point is not None:
+            pt = Point(float(point[0]), float(point[1]))
+            body = min(parts, key=lambda part: float(pt.distance(part)))
+        else:
+            body = max(parts, key=lambda part: part.area)
+    if body.geom_type != "Polygon" or body.area <= 0.5:
+        return None
+    return body
+
+
+def _inward_wall_step(loop, vertex, dist):
+    """A point ``dist`` inside ``loop`` at ``vertex``, off the bead.
+
+    The step is the averaged inward normal of the two edges that meet there.
+    The vertex returned is the ring vertex, so the caller can stop on it.
+    """
+    coords = _ring_vertices(loop)
+    if len(coords) < 3:
+        return None
+    idx = min(
+        range(len(coords)),
+        key=lambda i: math.hypot(coords[i][0] - vertex[0], coords[i][1] - vertex[1]),
+    )
+    if math.hypot(coords[idx][0] - vertex[0], coords[idx][1] - vertex[1]) > 1e-4:
+        return None
+    on_ring = coords[idx]
+    prev = coords[(idx - 1) % len(coords)]
+    nxt = coords[(idx + 1) % len(coords)]
+
+    def left(a, b):
+        tx, ty = b[0] - a[0], b[1] - a[1]
+        norm = math.hypot(tx, ty)
+        if norm < 1e-9:
+            return 0.0, 0.0
+        return -ty / norm, tx / norm
+
+    n1 = left(prev, on_ring)
+    n2 = left(on_ring, nxt)
+    nx, ny = n1[0] + n2[0], n1[1] + n2[1]
+    norm = math.hypot(nx, ny)
+    if norm < 1e-9:
+        nx, ny = n2
+        norm = math.hypot(nx, ny)
+    if norm < 1e-9:
+        return None
+    nx, ny = nx / norm, ny / norm
+    point = (on_ring[0] + nx * dist, on_ring[1] + ny * dist)
+    if not loop.covers(Point(point)):
+        point = (on_ring[0] - nx * dist, on_ring[1] - ny * dist)
+        if not loop.covers(Point(point)):
+            return None
+    return on_ring, point
+
+
+def _nearest_vertices(loop, point, limit):
+    verts = _ring_vertices(loop)
+    verts.sort(key=lambda vert: (vert[0] - point[0]) ** 2 + (vert[1] - point[1]) ** 2)
+    return verts[:limit]
+
+
+def _visibility_inside(start, end, poly, grid, cache):
+    """Visibility path inside ``poly``. Connectors that cross a bead are refused."""
+    from interior_travel import route_legal_interior
+
+    def snap(point):
+        pt = Point(float(point[0]), float(point[1]))
+        if poly.covers(pt):
+            return (float(point[0]), float(point[1]))
+        if float(pt.distance(poly)) > 0.80:
+            return None
+        _near, hit = nearest_points(pt, poly)
+        return (float(hit.x), float(hit.y))
+
+    left = snap(start)
+    right = snap(end)
+    if left is None or right is None:
+        return None
+    if _path_hits_grid([start, left], grid) or _path_hits_grid([right, end], grid):
+        return None
+    result = route_legal_interior(left, right, poly, grid, cache=cache)
+    if result.status not in ("direct", "routed") or not result.path or len(result.path) < 2:
+        return None
+    path = _dedupe_path([start, left, *result.path, right, end])
+    if _path_hits_grid(path, grid):
+        return None
+    return path
+
+
+def _route_eroded_interior(start, end, outers, inners, grid):
+    """Walk the eroded interior, and leave a cavity only through a wall vertex.
+
+    The straight chord is what final gcode counts as a perimeter or inner
+    crossing. This path is the fallback when the inset, clearance graph, and
+    legal-interior search on the full outline all decline. The trunk is the
+    visibility graph of the wall loop eroded off its bead. An endpoint in the
+    arch cavity is reached by a segment that ends on a wall vertex, then the
+    vertex, so the bead is touched only at that endpoint. None leaves the
+    caller's chord in place.
+    """
+    if grid is None or not getattr(grid, "edges", None):
+        return None
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    if math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-4:
+        return None
+    voids = {id(loop) for loop in _void_loops(outers, inners)}
+    solids = [
+        loop
+        for loop in list(inners or []) + list(outers or [])
+        if loop is not None and not loop.is_empty and id(loop) not in voids
+    ]
+    if not solids:
+        return None
+
+    def holding(point):
+        found = [loop for loop in solids if _loop_holds_point(loop, point)]
+        found.sort(key=lambda loop: loop.area)
+        return found
+
+    start_rings = holding(start)
+    end_rings = holding(end)
+    cache = {}
+
+    def finish(path):
+        if not path or len(path) < 2:
+            return None
+        path = _dedupe_path(path)
+        if len(path) < 2:
+            return None
+        path[0] = start
+        path[-1] = end
+        if _path_hits_grid(path, grid):
+            return None
+        if any(float(point[1]) < -1e-9 for point in path):
+            return None
+        return path
+
+    shared = None
+    if start_rings and end_rings:
+        start_ids = {id(loop) for loop in start_rings}
+        for loop in end_rings:
+            if id(loop) in start_ids:
+                shared = loop
+                break
+    if shared is not None:
+        body = _eroded_loop(shared, _ERODED_INSET_MM, start)
+        if body is not None:
+            found = finish(_visibility_inside(start, end, body, grid, cache))
+            if found is not None:
+                return found
+
+    if start_rings and not end_rings:
+        inside, outside, flip = start, end, False
+        rings = start_rings
+    elif end_rings and not start_rings:
+        inside, outside, flip = end, start, True
+        rings = end_rings
+    else:
+        return None
+    body = _eroded_loop(rings[0], _ERODED_INSET_MM, inside)
+    if body is None:
+        return None
+    budget = [_ERODED_SEARCHES]
+
+    def chain(index, target):
+        loop = rings[index]
+        for vertex in _nearest_vertices(loop, target, _DOOR_CANDIDATES):
+            if _path_hits_grid([vertex, target], grid):
+                continue
+            if index == 0:
+                if budget[0] <= 0:
+                    return None
+                stepped = _inward_wall_step(loop, vertex, _DOOR_STEP_MM)
+                if stepped is None:
+                    continue
+                on_ring, anchor = stepped
+                if _path_hits_grid([on_ring, anchor], grid):
+                    continue
+                budget[0] -= 1
+                trunk = _visibility_inside(inside, anchor, body, grid, cache)
+                if trunk is None:
+                    continue
+                return trunk + [on_ring]
+            deeper = chain(index - 1, vertex)
+            if deeper is not None:
+                return deeper + [vertex]
+        return None
+
+    walked = chain(len(rings) - 1, outside)
+    if walked is None:
+        return None
+    path = walked + [outside]
+    if flip:
+        path = list(reversed(path))
+    return finish(path)
+
+
+def _eroded_replacement_ok(path, start, end, zone, zone_prep, grid, outer_grid, inner_grid) -> bool:
+    """A cavity door may leave the outline. A chord with both ends inside may not."""
+    if path is None or len(path) < 2:
+        return False
+    if _path_hits_grid(path, grid) or _y_floor_perimeter_cross(path, outer_grid):
+        return False
+    beads = inner_grid if inner_grid is not None else grid
+    if _counted_wall_crossing(path, outer_grid, beads):
+        return False
+    if zone is None or zone_prep is None:
+        return True
+    start_in = bool(zone_prep.covers(Point(float(start[0]), float(start[1]))))
+    end_in = bool(zone_prep.covers(Point(float(end[0]), float(end[1]))))
+    if start_in and end_in:
+        return _path_stays_in_zone(path, zone, zone_prep)
+    return True
+
+
 def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
     """Replace a travel that would cross a printed wall, on every material.
 
@@ -11001,6 +11269,14 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             general = _route_general_interior(path[0], path[-1], zone, grid)
             if general is not None and usable(general) and _general_path_ok(general, zone, zone_prep, grid):
                 routed = general
+        if not usable(routed) and _kept_chord_needs_recovery(path, zone, zone_prep, grid, outer_grid):
+            # Straight-line fallback is the perimeter/inner crossing the export
+            # rejects. The eroded interior is the walk that stays off both beads.
+            eroded = _route_eroded_interior(path[0], path[-1], outers, inners, grid)
+            eroded = _pin_travel_ends(eroded, grid) if eroded else None
+            if _eroded_replacement_ok(eroded, path[0], path[-1], zone, zone_prep, grid, outer_grid, grid):
+                updated.append((kind, eroded, width, speed, "interior"))
+                continue
         if not usable(routed):
             # Existing routers declined. Recover only an unrouted or counted-outside chord.
             if _travel_needs_capfree_recovery(path, tag, {"material": zone} if zone is not None else {}):
