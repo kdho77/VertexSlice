@@ -7,6 +7,8 @@ on:
     branches:
       - cursor/docker-native-engine-1204
       - cursor/native-soft-zone-1204
+      # main 66d94c6b (PR #149) native_orthotic.py on PR #148 live digest 724d0093.
+      - cursor/create-a-do-not-merge-thin-ghcr-deploy-branch-off-main-66d94c6b-layering-experiments-native-slicer-230d
     paths:
       - 'Dockerfile.server-native-patch'
       - 'scripts/native_smoke.py'
