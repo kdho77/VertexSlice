@@ -4387,7 +4387,9 @@ class _Out:
                             self.travel_inner_grid,
                         ):
                             seq = eroded
-                            kind = "interior"
+                            kind = _eroded_travel_tag(
+                                seq, kind, self.travel_zone, self.travel_zone_prep
+                            )
         decision = seq if replaced else pts
         if kind == "fallback" and self.retract_mm > 0:
             # The chord still meets a wall. Retract, same pair as an open-air hop.
@@ -11102,6 +11104,20 @@ def _eroded_replacement_ok(path, start, end, zone, zone_prep, grid, outer_grid, 
     return True
 
 
+def _eroded_travel_tag(path, tag, zone, zone_prep):
+    """A walk that still leaves the outline keeps the outside tag.
+
+    Tagging that path interior made the unrouted count drop to zero while
+    the chord was still outside the layer. A path that stays in the outline
+    is an interior comb.
+    """
+    if zone is not None and zone_prep is not None and not _path_stays_in_zone(path, zone, zone_prep):
+        return "unrouted" if tag == "unrouted" else "fallback"
+    if tag in ("unrouted", "fallback", "notch"):
+        return "interior"
+    return tag
+
+
 def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
     """Replace a travel that would cross a printed wall, on every material.
 
@@ -11275,7 +11291,7 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             eroded = _route_eroded_interior(path[0], path[-1], outers, inners, grid)
             eroded = _pin_travel_ends(eroded, grid) if eroded else None
             if _eroded_replacement_ok(eroded, path[0], path[-1], zone, zone_prep, grid, outer_grid, grid):
-                updated.append((kind, eroded, width, speed, "interior"))
+                updated.append((kind, eroded, width, speed, _eroded_travel_tag(eroded, tag, zone, zone_prep)))
                 continue
         if not usable(routed):
             # Existing routers declined. Recover only an unrouted or counted-outside chord.

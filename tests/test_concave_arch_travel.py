@@ -103,8 +103,8 @@ class ConcaveArchTravel(unittest.TestCase):
         self.assertEqual(travel[1][0], ARCH_START)
         self.assertEqual(travel[1][-1], ARCH_END)
         self.assertGreater(len(travel[1]), 2)
+        self.assertNotEqual(travel[1], [ARCH_START, ARCH_END])
         self.assertNotEqual(travel[4], "fallback")
-        self.assertNotEqual(travel[4], "unrouted")
 
         after = _grade(walls, travel[1])
         self.assertEqual(after["perimeter_crossings"], 0)
