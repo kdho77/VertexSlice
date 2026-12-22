@@ -232,6 +232,90 @@ class HybridGyroidIdentityTest(unittest.TestCase):
         measured_extra = _median_sparse_e_per_mm(extra)
         self.assertAlmostEqual(measured_extra, expected_extra, places=3)
 
+    def test_hybrid_hard_and_extra_hard_keep_start_y_f600_and_zero_wall_crossings(self):
+        from server.final_gcode import inspect_final_gcode
+
+        for percent in (32, 38):
+            self.env.production_fixed()
+            fixed = self._slice(percent)
+            self.env.hybrid()
+            import native_orthotic
+
+            hybrid, report = native_orthotic.slice_stl(self.placed, density_percent=percent)
+            self.assertTrue(report["ok"], report)
+            self.assertEqual(report.get("outside_segments", 0), 0, report)
+            fixed_start = _print_start_invariants(fixed)
+            hybrid_start = _print_start_invariants(hybrid)
+            self.assertEqual(
+                hybrid_start,
+                fixed_start,
+                f"{percent}% hybrid start block changed vs production fixed: "
+                f"{hybrid_start} != {fixed_start}",
+            )
+            self.assertEqual(hybrid_start["first_move_feed"], 600.0, hybrid_start)
+            self.assertEqual(hybrid_start["belt_start_y"], 0.090, hybrid_start)
+            self.assertTrue(hybrid_start["print_start"], hybrid_start)
+            inspection = inspect_final_gcode(hybrid, "apex_v2")
+            self.assertEqual(
+                inspection["perimeter_crossings"],
+                0,
+                f"{percent}% hybrid perimeter crossings: {inspection}",
+            )
+            self.assertEqual(
+                inspection["inner_crossings"],
+                0,
+                f"{percent}% hybrid inner/wall crossings: {inspection}",
+            )
+            self.assertTrue(inspection["ok"], inspection)
+            print(
+                f"START {percent}% first_move={hybrid_start['first_move']} "
+                f"F{hybrid_start['first_move_feed']:.0f} "
+                f"belt_start_y={hybrid_start['belt_start_y']:.3f} "
+                f"perimeter_crossings={inspection['perimeter_crossings']} "
+                f"inner_crossings={inspection['inner_crossings']}",
+                flush=True,
+            )
+
+
+def _gcode_words(raw: str) -> dict:
+    words = {}
+    for part in raw.split(";", 1)[0].split()[1:]:
+        if part[:1] in "XYZEF":
+            try:
+                words[part[:1]] = float(part[1:])
+            except ValueError:
+                pass
+    return words
+
+
+def _print_start_invariants(text: str) -> dict:
+    """First extrusion feed and the belt-row start Y used by production ApexCore."""
+    first_move = None
+    first_feed = None
+    belt_start_y = None
+    for raw in text.splitlines():
+        if not raw.startswith("G1 "):
+            continue
+        words = _gcode_words(raw)
+        extrude = words.get("E")
+        if first_move is None and extrude is not None and extrude > 0:
+            first_move = raw
+            first_feed = words.get("F")
+        if belt_start_y is None and "Y" in words and abs(words["Y"] - 0.090) < 1e-9:
+            belt_start_y = words["Y"]
+        if first_move is not None and belt_start_y is not None:
+            break
+    if first_move is None or first_feed is None:
+        raise AssertionError("no first extrusion with a feed")
+    if belt_start_y is None:
+        raise AssertionError("belt start Y 0.090 is missing")
+    return {
+        "print_start": "PRINT_START" in text,
+        "first_move": first_move,
+        "first_move_feed": first_feed,
+        "belt_start_y": belt_start_y,
+    }
+
 
 def _median_sparse_e_per_mm(text: str) -> float:
     ratios = []

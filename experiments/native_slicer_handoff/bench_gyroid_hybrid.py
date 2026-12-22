@@ -111,6 +111,27 @@ def _place_sample(work: Path) -> Path:
     return dest
 
 
+def _gcode_name(mode: str, percent: int) -> str:
+    hardness = {32: "hard_32", 38: "extra_hard_38"}[percent]
+    return f"{hardness}_{mode}.gcode"
+
+
+def write_printable_gcode(dest_dir: Path, placed: Path, mode: str, percent: int) -> Path:
+    """Write the live native slice, including the current PRINT_START leader block."""
+    import native_orthotic
+
+    _apply_mode(mode)
+    text, report = native_orthotic.slice_stl(placed, density_percent=percent)
+    if not report.get("ok"):
+        raise RuntimeError(f"{mode} {percent}% validation failed: {report}")
+    if "PRINT_START" not in text:
+        raise RuntimeError(f"{mode} {percent}% G-code is missing the live PRINT_START block")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    path = dest_dir / _gcode_name(mode, percent)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def run_one(placed: Path, mode: str, percent: int) -> dict:
     import native_orthotic
     from constants import FILAMENT_AREA
@@ -173,22 +194,38 @@ def format_table(rows: list[dict]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="print JSON instead of the markdown table")
+    parser.add_argument(
+        "--write-gcode-dir",
+        type=Path,
+        help="write printable Hard/Extra Hard fixed vs hybrid G-codes, including the live PRINT_START block",
+    )
     args = parser.parse_args(argv)
     if not SAMPLE.is_file():
         raise SystemExit(f"missing public insole fixture: {SAMPLE}")
     rows = []
+    written = []
     with tempfile.TemporaryDirectory() as td:
         placed = _place_sample(Path(td))
         for percent in PERCENTS:
             for mode in MODES:
                 print(f"SLICE {mode} {percent}%", flush=True)
                 rows.append(run_one(placed, mode, percent))
+        if args.write_gcode_dir is not None:
+            for percent in PERCENTS:
+                for mode in ("fixed", "hybrid"):
+                    print(f"WRITE {mode} {percent}%", flush=True)
+                    written.append(str(write_printable_gcode(args.write_gcode_dir, placed, mode, percent)))
     if args.json:
         print(json.dumps({"fixture": str(SAMPLE.relative_to(REPO)), "rows": rows}, indent=2))
     else:
         print(format_table(rows))
         print()
         print(json.dumps(rows, indent=2))
+    if written:
+        print()
+        print("wrote printable G-code:")
+        for path in written:
+            print(path)
     return 0
 
 
