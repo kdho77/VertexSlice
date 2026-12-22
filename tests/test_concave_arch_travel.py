@@ -27,11 +27,22 @@ LOW_Y_END = (157.540, 5.670)
 
 
 def _low_y_shell():
-    """Wide foot plus a belt-edge arch about 4 mm thick around the chord."""
+    """Wide foot plus a belt-edge arch about 4 mm thick around the chord.
+
+    The spine stops short of the far endpoint so that end sits just outside
+    the arch, as a cavity exit does. The straight chord still crosses the
+    outer wall and an inner wall. The section is synthetic.
+    """
     from shapely.geometry import LineString, box
     from shapely.ops import unary_union
 
-    spine = LineString([(150.0, 18.0), (160.0, 12.0), LOW_Y_START, (168.2, 6.2)])
+    # 55% of the way from the inside start toward the outside end. The end
+    # stays within the cavity-exit margin and outside the shell.
+    tip = (
+        LOW_Y_START[0] + 0.55 * (LOW_Y_END[0] - LOW_Y_START[0]),
+        LOW_Y_START[1] + 0.55 * (LOW_Y_END[1] - LOW_Y_START[1]),
+    )
+    spine = LineString([(150.0, 18.0), (160.0, 12.0), LOW_Y_START, tip])
     arch = spine.buffer(2.05, cap_style=1, join_style=1)
     shell = unary_union([box(140.0, 14.0, 190.0, 42.0), arch]).buffer(0)
     return shell

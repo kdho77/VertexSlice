@@ -11270,8 +11270,24 @@ def _route_eroded_interior(start, end, outers, inners, grid):
     return finish(path)
 
 
+# A cavity door ends just outside the outline. A start more than 3 mm past
+# the outline has no in-zone route, and the kept chord stays unrouted.
+_OUTLINE_EXIT_MM = 3.0
+
+
+def _endpoint_past_outline(point, zone) -> bool:
+    """True when ``point`` sits more than 3 mm outside the layer outline."""
+    if zone is None or zone.is_empty:
+        return False
+    return float(Point(float(point[0]), float(point[1])).distance(zone)) > _OUTLINE_EXIT_MM
+
+
 def _eroded_replacement_ok(path, start, end, zone, zone_prep, grid, outer_grid, inner_grid) -> bool:
-    """A cavity door may leave the outline. A chord with both ends inside may not."""
+    """A cavity door may leave the outline. A chord with both ends inside may not.
+
+    An endpoint more than 3 mm past the outline is not a cavity door. Accepting
+    that walk retags an unrouted outside chord as interior.
+    """
     if path is None or len(path) < 2:
         return False
     if _path_hits_grid(path, grid) or _y_floor_perimeter_cross(path, outer_grid):
@@ -11281,6 +11297,8 @@ def _eroded_replacement_ok(path, start, end, zone, zone_prep, grid, outer_grid, 
         return False
     if zone is None or zone_prep is None:
         return True
+    if _endpoint_past_outline(start, zone) or _endpoint_past_outline(end, zone):
+        return False
     start_in = bool(zone_prep.covers(Point(float(start[0]), float(start[1]))))
     end_in = bool(zone_prep.covers(Point(float(end[0]), float(end[1]))))
     if start_in and end_in:
