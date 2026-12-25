@@ -7829,6 +7829,10 @@ _COLLINEAR_TOL_MM = 1e-4
 # Footprint pad. A rim stub and a %.3f rounding stay "inside". A real gap
 # between islands is wider than this, and a different owner retracts anyway.
 _FOOTPRINT_PAD_MM = 0.30
+# ApexCore and ApexLight turn the printed-edge hit dict on for the slice.
+# ApexVylon already sets the same dict on its own pass. Other materials keep
+# the uncached test. The boolean answer is the same either way.
+_PRINTED_HIT_CACHE = False
 
 
 class _PrintedEdgeGrid:
@@ -7840,7 +7844,7 @@ class _PrintedEdgeGrid:
         self.cells = {}
         self._stamp = 0
         self._seen = [0] * len(edges)
-        self._vylon_hits = None
+        self._vylon_hits = {} if _PRINTED_HIT_CACHE else None
         for index, (x0, y0, x1, y1) in enumerate(edges):
             for key in self._touched(x0, y0, x1, y1, 0):
                 self.cells.setdefault(key, []).append(index)
@@ -7858,9 +7862,10 @@ class _PrintedEdgeGrid:
         return keys
 
     def hits(self, x0, y0, x1, y1) -> bool:
-        # ApexVylon repeats the same printed hop while it searches a door.
-        # The cache is set only on that pass. Every other material keeps
-        # the uncached test, and the answer is the same either way.
+        # ApexVylon, ApexCore, and ApexLight repeat the same printed hop
+        # while they search a door. The cache is set on those passes.
+        # Every other material keeps the uncached test, and the answer is
+        # the same either way.
         cache = self._vylon_hits
         key = None
         if cache is not None:
@@ -12076,6 +12081,7 @@ def build_gcode(
     foot_side=None,
     shell_loops: int | None = None,
 ) -> tuple[str, dict]:
+    global _PRINTED_HIT_CACHE
     _WALL_INDEX.clear()
     _SKIP_INWARD.clear()
     _LOOP_POLY.clear()
@@ -12086,6 +12092,7 @@ def build_gcode(
     _INTERIOR_CACHE.clear()
     _RAW_COVERS.clear()
     _INTERIOR_RECOVERY_LOG.clear()
+    _PRINTED_HIT_CACHE = material in ("apex_core", "apex_light")
     from comb_travel import clear_heel_ring_cache
 
     clear_heel_ring_cache()
