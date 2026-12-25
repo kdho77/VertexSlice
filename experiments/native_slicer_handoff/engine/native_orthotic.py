@@ -76,8 +76,10 @@ NARROW_SPAN_MM = 5.0
 # The first and last SEAM_SLOW_MM of that loop run at F<=SEAM_SLOW_F unless
 # the feed was already slower. A loop shorter than 20 mm is slow the whole
 # way. After the joint, a dry wipe of WIPE_MM at this fraction of the wall
-# feed, then an inward step. Inner walls close the same way, without the
-# slow ends. Nothing is left unextruded before the joint.
+# feed, then an inward step. A 1-wall outer loop that starts on the belt
+# extrudes that wipe at the wall E/mm and F<=SEAM_SLOW_F. The inward step
+# stays dry. Inner walls close the same way, without the slow ends.
+# Nothing is left unextruded before the joint.
 SEAM_SLOW_MM = 10.0
 SEAM_SLOW_F = 1200
 WIPE_MM = 0.70
@@ -4208,6 +4210,8 @@ class _Out:
         self.selective_retract = False
         self.layer_plan = None
         self.motion_optimize = False
+        # build_gcode sets this only when wall_loops == 1. Off keeps the dry wipe.
+        self.wet_belt_seam = False
         self.comb_zones = None
         # Inset of the inner wall when this layer has one. Short travels
         # may skip a retract only while they stay in here. None means this
@@ -4483,10 +4487,13 @@ class _Out:
         # Closed outer and overhang loops extrude to their own start. The
         # first and last 10 mm run at F<=1200 when that stretch is faster.
         # A feed already at or below 1200 stays, and a loop shorter than
-        # 20 mm is slow the whole way. After the joint, a 0.70 mm dry wipe
-        # at 60% of the wall feed and a 0.50 mm inward step are E=0. Inner
-        # walls close and wipe the same way, at their own feed. Open beads
-        # extrude the whole path. Nothing stops short of the seam.
+        # 20 mm is slow the whole way. After the joint, a 0.70 mm wipe at
+        # 60% of the wall feed and a 0.50 mm inward step are E=0. A 1-wall
+        # outer loop that starts on the belt extrudes that 0.70 mm wipe at
+        # the wall E/mm and F<=1200. The inward step stays dry. Hole seams
+        # and off-belt seams keep the dry wipe. Inner walls close and wipe
+        # the same way, at their own feed. Open beads extrude the whole
+        # path. Nothing stops short of the seam.
         closed = feature in _BUTT_FEATURES and _wall_is_closed(pts)
         slow_seam = feature in _SLOW_SEAM_FEATURES and closed
         wipe_after = closed and _wall_departure(pts) is not None
@@ -4613,8 +4620,32 @@ class _Out:
         if wipe_after:
             # Follow the perimeter. A chord to the 0.70 mm point cuts a
             # rounded corner and the travel then sits outside the centerline.
+            # Only a 1-wall outer loop that starts on the belt extrudes the
+            # along-wall wipe. The inward step, hole seams, and off-belt
+            # seams stay on the dry wipe.
+            wet_along = (
+                self.wet_belt_seam
+                and feature == "Outer wall"
+                and not isinstance(pts, _HoleRing)
+                and _point_on_belt(pts[0])
+            )
+            wet_speed = wipe_speed
+            wet_mult = 1.0
+            if wet_along:
+                if feed(wet_speed) > SEAM_SLOW_F:
+                    wet_speed = SEAM_SLOW_F / 60.0
+                if flow:
+                    wet_mult = float(flow[0])
+                wall_scale = self.wall_flow.get(feature)
+                if wall_scale is not None:
+                    wet_mult *= wall_scale
             for px, py in _wipe_chain(pts, WIPE_MM):
-                emit_wipe(px, py)
+                if not wet_along:
+                    emit_wipe(px, py)
+                    continue
+                if x0 is not None and abs(px - x0) < 5e-4 and abs(py - y0) < 5e-4:
+                    continue
+                emit_extrude(px, py, math.hypot(px - x0, py - y0), wet_mult, wet_speed)
             # A trapped letter keeps the nozzle on the wipe. The inward step
             # would make the following route cross the stroke.
             if id(pts) not in _SKIP_INWARD:
@@ -12324,6 +12355,8 @@ def build_gcode(
         prev_plan = plan
     emit_token = clock.begin("emit_s")
     out = _Out()
+    # True only for a single outer wall. Two-wall shells keep the dry wipe.
+    out.wet_belt_seam = int(wall_loops) == 1
     if profile is not None:
         out.retract_mm = profile.retract_mm
         out.filament_flow = profile.filament_flow
