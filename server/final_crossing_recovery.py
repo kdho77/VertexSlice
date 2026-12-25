@@ -44,14 +44,17 @@ _MAX_WAYPOINTS = 6
 _MAX_CROSSED_EDGES = 8
 
 
-def recover_final_crossings(gcode: str, printer: str | None) -> tuple[str, dict[str, Any] | None]:
+def recover_final_crossings(
+    gcode: str, printer: str | None, report: dict[str, Any] | None = None
+) -> tuple[str, dict[str, Any] | None]:
     """Re-route counted crossings. Unchanged text when inspection already passes.
 
     Returns ``(text, diagnostics)``. ``diagnostics`` is None when recovery did
     not activate. The G-code never receives a comment or a telemetry line.
+    ``report`` is the inspection of ``gcode`` when the caller already ran it.
     """
     printer_id = resolve_printer(printer)
-    before = inspect_final_gcode(gcode, printer_id)
+    before = report if report is not None else inspect_final_gcode(gcode, printer_id)
     if before["perimeter_crossings"] == 0 and before["inner_crossings"] == 0:
         return gcode, None
 

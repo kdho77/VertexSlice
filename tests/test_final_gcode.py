@@ -256,9 +256,9 @@ class FinalGcodeTests(unittest.TestCase):
         calls: list[str] = []
         real = validate_final_gcode
 
-        def spy(text, printer):
+        def spy(text, printer, report=None):
             calls.append(printer)
-            return real(text, printer)
+            return real(text, printer, report=report)
 
         with mock.patch("server.final_gcode.validate_final_gcode", spy), mock.patch.object(
             native_orthotic, "read_stl", return_value=object()
@@ -282,9 +282,9 @@ class FinalGcodeTests(unittest.TestCase):
         calls: list[tuple[str, str]] = []
         real = validate_final_gcode
 
-        def spy(text, printer):
+        def spy(text, printer, report=None):
             calls.append((printer, text))
-            return real(text, printer)
+            return real(text, printer, report=report)
 
         def fake(dest, profile, **kwargs):
             engine = REPO / "experiments" / "native_slicer_handoff" / "engine"

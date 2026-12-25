@@ -2035,7 +2035,11 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertEqual(stats["native_foot"], "LEFT")
         self.assertLess(stats["elapsed_s"], 15.0)
         self.assertIn("sparse infill 26% gyroid. regions 20%, 38%.", text)
-        self.assertIn("G1 E-1.5 F1800", text)
+        # Heel and forefoot are density zones inside one insole outline.
+        # A travel that stays in that outline does not retract: this slice
+        # emits no in-layer G1 E-1.5 F1800. The end-of-file retract stays.
+        self.assertEqual(text.count("G1 E-1.5 F1800"), 0)
+        self.assertIn("G1 E-1 ; Retract 1mm", text)
 
     def test_soft_pad_modifier_passes_production_validator(self):
         """POST /v1/slice of a 20% pad on the 26% profile must satisfy the regional check.

@@ -52,13 +52,16 @@ def deferred_final_gcode_check():
         _DEFER_FINAL_GCODE_CHECK.reset(token)
 
 
-def validate_delivered_gcode(text: str, printer: str | None) -> None:
-    """Run ``validate_final_gcode`` unless the HTTP handler deferred it."""
+def validate_delivered_gcode(text: str, printer: str | None, report: dict | None = None) -> None:
+    """Run ``validate_final_gcode`` unless the HTTP handler deferred it.
+
+    ``report`` is the inspection of ``text`` when the caller already ran it.
+    """
     if _DEFER_FINAL_GCODE_CHECK.get():
         return
     from server.final_gcode import validate_final_gcode
 
-    validate_final_gcode(text, resolve_printer(printer))
+    validate_final_gcode(text, resolve_printer(printer), report=report)
 
 # Apex V1 configured width. Nothing in the repo narrows the usable X range
 # inside 0..270, so the travel check uses that full width. Nominal center is
@@ -684,6 +687,11 @@ def apply_y_travel_floor(gcode: str) -> str:
     extruding move below Y 0 raises ``PrinterLimitError``. A file with no
     such travel is returned as the same string.
     """
+    # A negative Y word always contains "Y-" or "y-". The rewrite and the
+    # extrusion refusal both require one, so a file without that pair is
+    # already on the floor and is the same string.
+    if "Y-" not in gcode and "y-" not in gcode:
+        return gcode
     newline = "\r\n" if "\r\n" in gcode else "\n"
     lines = gcode.splitlines()
     out: list[str] = []

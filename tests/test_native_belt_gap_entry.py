@@ -189,13 +189,30 @@ class BeltGapEntryTest(unittest.TestCase):
     """Composed production path: place, then ApexLight with the live flags."""
 
     def test_belt_gap_entry_stays_inside(self):
+        from check_travel_wall_crossings import PRODUCTION_FLAGS, apply_production_flags
+
+        # CI runs this test in the same process as the belt-face fixture.
+        # Leaving the live flags set turns fixed gyroid on, which keeps that
+        # later slice on the one-core loop. That fixture then missed its
+        # 17.5 s budget on a slow runner.
+        saved_flags = {key: os.environ.get(key) for key in PRODUCTION_FLAGS}
+        apply_production_flags()
+        try:
+            self._belt_gap_entry_stays_inside()
+        finally:
+            for key, value in saved_flags.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+    def _belt_gap_entry_stays_inside(self):
         import time
 
         import native_orthotic
-        from check_travel_wall_crossings import analyze, apply_production_flags
+        from check_travel_wall_crossings import analyze
         from stl_preprocess import prepare_orthocad_insole_stl
 
-        apply_production_flags()
         self.assertEqual(os.environ.get("VERTEXSLICE_RETRACT_OPTIMIZE"), "1")
         tris = _notch_insole_tris()
         with tempfile.TemporaryDirectory() as tmp:

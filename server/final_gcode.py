@@ -450,14 +450,17 @@ def _reason(report: dict) -> str:
     )
 
 
-def validate_final_gcode(gcode: str, printer: str) -> dict:
+def validate_final_gcode(gcode: str, printer: str, report: dict | None = None) -> dict:
     """Raise ``PrinterLimitError`` when the exported text is not safe to run.
 
     A passing file is returned only as this report. The G-code string is
     left untouched, so a route that still satisfies the invariants keeps
-    the bytes export already produced.
+    the bytes export already produced. ``report`` is the inspection of this
+    same text, when the caller already has it. The decision is the one a
+    fresh inspection would make.
     """
-    report = inspect_final_gcode(gcode, printer)
+    if report is None:
+        report = inspect_final_gcode(gcode, printer)
     _trace_validation(report, printer)
     if report["ok"]:
         return report

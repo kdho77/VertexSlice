@@ -121,6 +121,27 @@ def _axis_numbers(code: str):
     return _AXIS_NUMBERS.findall(code)
 
 
+def _fast_words(code: str):
+    """Space-separated XYZEF words.
+
+    Same floats as ``_words`` when every such token is a plain decimal.
+    An exponent or a glued pair (``X1Y2``) returns None so the caller uses
+    the character walk. Those forms are not what this engine emits.
+    """
+    out = {}
+    for token in code.split():
+        if not token or token[0] not in "XYZEF" or len(token) < 2:
+            continue
+        body = token[1:]
+        if "e" in body or "E" in body:
+            return None
+        try:
+            out[token[0]] = float(body)
+        except ValueError:
+            return None
+    return out
+
+
 def _scan_gcode(text: str, *, hand: bool = True) -> dict:
     """One walk of the text for motion, belt start, extrusion bounds, and handedness.
 
@@ -153,15 +174,27 @@ def _scan_gcode(text: str, *, hand: bool = True) -> dict:
             current_z = round(float(line.split(":", 1)[1]), 3)
             current_ys = []
         code_raw = line.split(";", 1)[0]
-        if code_raw.startswith("G1") and "E" in code_raw and ("X" in code_raw or "Y" in code_raw):
-            for word in code_raw.split():
-                if word.startswith("E"):
-                    value = float(word[1:])
-                    # E=0 is the post-close dry wipe on a wall. A negative E on an XY
-                    # move is still a retract that should have been its own line.
-                    if value < 0 or value > 20:
-                        bad_e += 1
-        if hand and (line.startswith("G1") or line.startswith("G0")):
+        code = code_raw.strip()
+        is_move = code.startswith("G0") or code.startswith("G1")
+        fast = _fast_words(code) if is_move else None
+        words = _words(code) if is_move and fast is None else fast
+        if code.startswith("G1") and words is not None and "E" in words and ("X" in words or "Y" in words):
+            value = words["E"]
+            # E=0 is the post-close dry wipe on a wall. A negative E on an XY
+            # move is still a retract that should have been its own line.
+            if value < 0 or value > 20:
+                bad_e += 1
+        if hand and fast is not None:
+            ev = fast.get("E")
+            if "X" in fast:
+                hx = fast["X"]
+            if "Y" in fast:
+                hy = fast["Y"]
+            if "Z" in fast:
+                hz = fast["Z"]
+            if ev is not None and ev > 0:
+                hand_points.append((hx, hy, hz))
+        elif hand and (line.startswith("G1") or line.startswith("G0")):
             ev = None
             for key, token in _axis_numbers(code_raw):
                 value = float(token)
@@ -175,9 +208,6 @@ def _scan_gcode(text: str, *, hand: bool = True) -> dict:
                     ev = value
             if ev is not None and ev > 0:
                 hand_points.append((hx, hy, hz))
-        code = code_raw.strip()
-        is_move = code.startswith("G0") or code.startswith("G1")
-        words = _words(code) if is_move else None
         if words is not None and current_z is not None and "E" in words and "Y" in words:
             current_ys.append(words["Y"])
         if not seen_layer or words is None:
