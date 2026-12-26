@@ -31,6 +31,7 @@ from constants import (
     FILAMENT_AREA,
     FLOW_ABS_MAX,
     GYROID_K,
+    GYROID_PERIOD,
     H,
     LAYER_STEP,
     OVERLAP,
@@ -182,16 +183,91 @@ def _piece_scale(percent: int, scale) -> float:
     return float(scale)
 
 
+# Opt-in Hard / Extra Hard hybrid. Production stays on the fixed 26% gyroid.
+# VERTEXSLICE_GYROID_MODE=hybrid is the only switch that selects these numbers.
+HYBRID_PITCH_MM = {
+    32: 8.00,
+    38: 7.20,
+}
+HYBRID_BEAD_MM = {
+    32: 1.10,
+    38: 1.16,
+}
+_GYROID_MODES = ("fixed", "spacing", "hybrid")
+
+
+def _legacy_fixed_gyroid_flag() -> bool:
+    for name in ("VERTEXSLICE_APEXCORE_FIXED_GYROID", "VERTEXSLICE_FIXED_GYROID"):
+        if os.environ.get(name, "").strip() == "1":
+            return True
+    return False
+
+
+def gyroid_mode() -> str:
+    """Gyroid hardness path. Unset keeps the existing production switches.
+
+    ``VERTEXSLICE_GYROID_MODE`` may be ``fixed``, ``spacing``, or ``hybrid``.
+    Unset, production still follows ``VERTEXSLICE_APEXCORE_FIXED_GYROID`` /
+    ``VERTEXSLICE_FIXED_GYROID``: set to 1 is the current fixed-pitch path.
+    Hybrid is opt-in and never the default.
+    """
+    raw = os.environ.get("VERTEXSLICE_GYROID_MODE")
+    if raw is not None and raw.strip() != "":
+        mode = raw.strip().lower()
+        if mode not in _GYROID_MODES:
+            allowed = ", ".join(_GYROID_MODES)
+            raise NativeUnsupported(f"unsupported VERTEXSLICE_GYROID_MODE {raw.strip()!r} ({allowed})")
+        return mode
+    return "fixed" if _legacy_fixed_gyroid_flag() else "spacing"
+
+
+def hybrid_gyroid_spec(percent: int) -> dict | None:
+    """Hard / Extra Hard hybrid pitch and bead. None outside that opt-in path."""
+    if gyroid_mode() != "hybrid":
+        return None
+    key = int(percent)
+    if key not in HYBRID_PITCH_MM:
+        return None
+    pitch = float(HYBRID_PITCH_MM[key])
+    bead = float(HYBRID_BEAD_MM[key])
+    return {
+        "percent": key,
+        "pitch_mm": pitch,
+        "bead_mm": bead,
+        "scale": pitch / float(GYROID_PERIOD),
+        "bead_area_mm2": bead_area(bead),
+        "open_cell_gap_mm": pitch - bead,
+    }
+
+
+def gyroid_pitch_mm(percent: int) -> float:
+    """Centerline period in millimetres for the active gyroid mode."""
+    spec = hybrid_gyroid_spec(percent)
+    if spec is not None:
+        return float(spec["pitch_mm"])
+    if gyroid_mode() == "spacing":
+        return float(GYROID_PERIOD) * scale_for_percent(percent)
+    return float(GYROID_PERIOD) * float(GYROID_DENSITY_SCALE)
+
+
+def sparse_bead_width_mm(percent: int) -> float:
+    """Sparse gyroid bead width. Hybrid Hard / Extra Hard only leave 1.00 mm."""
+    spec = hybrid_gyroid_spec(percent)
+    if spec is None:
+        return float(SPARSE_WALL_W)
+    return float(spec["bead_mm"])
+
+
 def fixed_gyroid_enabled() -> bool:
     """One 26% gyroid, hardness by extrusion. Default off, so presets stay put.
 
     Production sets ``VERTEXSLICE_APEXCORE_FIXED_GYROID``. The shorter
     ``VERTEXSLICE_FIXED_GYROID`` name is the same switch.
+    ``VERTEXSLICE_GYROID_MODE=fixed`` or ``hybrid`` also selects this field
+    for Extra Soft, Soft, and Medium. Hybrid Hard and Extra Hard then leave
+    the 26% period; see ``hybrid_gyroid_spec``.
     """
-    for name in ("VERTEXSLICE_APEXCORE_FIXED_GYROID", "VERTEXSLICE_FIXED_GYROID"):
-        if os.environ.get(name, "").strip() == "1":
-            return True
-    return False
+    return gyroid_mode() in ("fixed", "hybrid")
 
 
 def apexlight_zero_cross_enabled() -> bool:
@@ -361,10 +437,15 @@ def flow_multiplier(percent: int, region_percent: int | None = None) -> float | 
     ``flow_multiplier(20)`` and ``flow_multiplier(26, 20)`` are both 20/26.
     The second argument is the element. The base percent does not enter the
     ratio: base and element are each preset/26.
+    Hybrid Hard and Extra Hard deposit the hybrid bead at multiplier 1, so
+    the returned figure is that bead area over the 1.00 mm reference bead.
     """
     if not fixed_gyroid_enabled():
         return None
     target = percent if region_percent is None else region_percent
+    spec = hybrid_gyroid_spec(target)
+    if spec is not None and region_percent is None:
+        return float(spec["bead_area_mm2"]) / bead_area(SPARSE_WALL_W)
     return hardness_multiplier(target)
 
 
@@ -2045,6 +2126,11 @@ def _plan_layer(
     material = unary_union(polys)
     wall_w = SPARSE_WALL_W
     gyroid_w = SPARSE_WALL_W
+    hybrid = None
+    if material_profile is None and not spacing_only:
+        hybrid = hybrid_gyroid_spec(density_percent)
+        if hybrid is not None:
+            gyroid_w = float(hybrid["bead_mm"])
     # Outer centerline is half a bead inside the STL surface. The next wall
     # steps by one bead minus the locked overlap. Gyroid is clipped so it
     # enters that wall by OVERLAP, which is the rectangle planner's bond.
@@ -2207,6 +2293,11 @@ def _plan_layer(
         if not region.is_empty and region.area > 1.0:
             if bottom_shell:
                 infill = _concentric(region, wall_w)
+            elif hybrid is not None:
+                # Opt-in Hard / Extra Hard: named pitch and bead, multiplier 1.
+                # Extra Soft, Soft, and Medium never enter this branch.
+                field = gyroid_call(region, section["c"], float(hybrid["scale"]), start=gyroid_start)
+                infill.extend(field)
             elif (fixed_gyroid_enabled() if material_profile is None else material_profile.fixed_gyroid) and not spacing_only:
                 # Every preset uses the 26% centerlines. ApexCore hardness is
                 # preset/26 on the 1.00 mm bead. ApexLight's scale deposits the
