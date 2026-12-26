@@ -10980,6 +10980,178 @@ def _visibility_inside(start, end, poly, grid, cache):
     return path
 
 
+def _inset_parts(loop, depth):
+    """Polygon pieces of ``loop`` inset by ``depth``. Narrow slivers stay."""
+    if loop is None or loop.is_empty:
+        return []
+    body = loop.buffer(-float(depth), join_style=2, mitre_limit=2.0)
+    if body is None or body.is_empty:
+        return []
+    if not body.is_valid:
+        body = body.buffer(0)
+    if body.is_empty:
+        return []
+    return [part for part in _polygon_parts([body]) if part.area > 0.02]
+
+
+def _part_reaches(part, point, limit) -> bool:
+    pt = Point(float(point[0]), float(point[1]))
+    if part.covers(pt):
+        return True
+    return float(pt.distance(part)) <= float(limit)
+
+
+def _inset_holding_point(loop, point):
+    """Deepest inset that still contains ``point``.
+
+    ``_eroded_loop`` keeps one piece of a 0.28 mm erosion. A low-Y arch
+    thinner than that inset disappears, and the piece that remains is the
+    far side of the foot. A shallower inset is the interior the nozzle is
+    actually in.
+    """
+    covered_body = None
+    near_body = None
+    for depth in (_ERODED_INSET_MM, 0.16, 0.10, 0.06, 0.03):
+        parts = _inset_parts(loop, depth)
+        if not parts:
+            continue
+        covered = [part for part in parts if _part_reaches(part, point, 0.0)]
+        if covered:
+            # The first depth that contains the point is the deepest one.
+            covered_body = max(covered, key=lambda part: part.area)
+            break
+        near = [part for part in parts if _part_reaches(part, point, float(depth) + 0.02)]
+        if near and near_body is None:
+            near_body = max(near, key=lambda part: part.area)
+    return covered_body if covered_body is not None else near_body
+
+
+def _inset_holding_both(loop, start, end):
+    """Deepest inset whose one piece reaches both ends. None when it splits."""
+    for depth in (_ERODED_INSET_MM, 0.16, 0.10, 0.06, 0.03):
+        limit = float(depth) + 0.02
+        both = [
+            part
+            for part in _inset_parts(loop, depth)
+            if _part_reaches(part, start, limit) and _part_reaches(part, end, limit)
+        ]
+        if both:
+            return max(both, key=lambda part: part.area)
+    return None
+
+
+def _walk_valid_interior(start, end, poly, grid, cache):
+    """Inside ``poly``. The boundary walk is used when the chord leaves it."""
+    from comb_travel import route_in_polygon
+
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    raw = route_in_polygon(start, end, poly)
+    if raw and len(raw) >= 2:
+        path = _dedupe_path([(float(point[0]), float(point[1])) for point in raw])
+        if len(path) >= 2:
+            path[0] = start
+            path[-1] = end
+            if not _path_hits_grid(path, grid):
+                return path
+    return _visibility_inside(start, end, poly, grid, cache)
+
+
+def _walk_inner_ring(start, end, loop, grid):
+    """Medial ring of ``loop`` when every inset has pinched off.
+
+    The ring sits inside the wall, on the centre of a section that cannot
+    hold a fixed inset. A connector that meets a bead is refused.
+    """
+    from comb_travel import heel_route
+
+    start = (float(start[0]), float(start[1]))
+    end = (float(end[0]), float(end[1]))
+    raw = heel_route(start, end, loop)
+    if not raw or len(raw) < 2:
+        return None
+    path = _dedupe_path([(float(point[0]), float(point[1])) for point in raw])
+    if len(path) < 2:
+        return None
+    path[0] = start
+    path[-1] = end
+    if _path_hits_grid(path, grid):
+        return None
+    return path
+
+
+def _route_split_interior(start, end, loop, grid, cache):
+    """Join two ends the 0.28 mm erosion put in different pieces.
+
+    The piece that still reaches both is the valid interior. When the neck
+    is thinner than every inset, the walk follows the inner wall ring.
+    """
+    body = _inset_holding_both(loop, start, end)
+    if body is not None:
+        walked = _walk_valid_interior(start, end, body, grid, cache)
+        if walked is not None:
+            return walked
+    return _walk_inner_ring(start, end, loop, grid)
+
+
+def _route_narrow_exit(inside, outside, rings, grid, cache):
+    """Leave a narrow arch through wall vertices, walking the interior that remains.
+
+    ``_DOOR_STEP_MM`` does not fit when the inner ring at the exit is thinner
+    than 0.40 mm, and the 0.28 mm body does not contain the nozzle. Shorter
+    steps land inside the wall. The trunk is that valid interior, or the
+    inner ring when the inset is gone.
+    """
+    if not rings:
+        return None
+    body = _inset_holding_point(rings[0], inside)
+    budget = [_ERODED_SEARCHES]
+    steps = (_DOOR_STEP_MM, 0.20, 0.10, 0.05, 0.02)
+
+    def chain(index, target):
+        loop = rings[index]
+        for vertex in _nearest_vertices(loop, target, _DOOR_CANDIDATES):
+            if _path_hits_grid([vertex, target], grid):
+                continue
+            if index == 0:
+                if budget[0] <= 0:
+                    return None
+                trunk = None
+                on_ring = None
+                for dist in steps:
+                    stepped = _inward_wall_step(loop, vertex, dist)
+                    if stepped is None:
+                        continue
+                    ring_pt, anchor = stepped
+                    if _path_hits_grid([ring_pt, anchor], grid):
+                        continue
+                    if budget[0] <= 0:
+                        return None
+                    budget[0] -= 1
+                    walked = None
+                    if body is not None:
+                        walked = _walk_valid_interior(inside, anchor, body, grid, cache)
+                    if walked is None:
+                        walked = _walk_inner_ring(inside, anchor, loop, grid)
+                    if walked is None:
+                        continue
+                    trunk = walked
+                    on_ring = ring_pt
+                    break
+                if trunk is None:
+                    continue
+                return list(trunk) + [on_ring]
+            deeper = chain(index - 1, vertex)
+            if deeper is not None:
+                return deeper + [vertex]
+        return None
+
+    walked = chain(len(rings) - 1, outside)
+    if walked is None:
+        return None
+    return list(walked) + [outside]
+
+
 def _route_eroded_interior(start, end, outers, inners, grid):
     """Walk the eroded interior, and leave a cavity only through a wall vertex.
 
@@ -10988,8 +11160,10 @@ def _route_eroded_interior(start, end, outers, inners, grid):
     legal-interior search on the full outline all decline. The trunk is the
     visibility graph of the wall loop eroded off its bead. An endpoint in the
     arch cavity is reached by a segment that ends on a wall vertex, then the
-    vertex, so the bead is touched only at that endpoint. None leaves the
-    caller's chord in place.
+    vertex, so the bead is touched only at that endpoint. A low-Y arch whose
+    0.28 mm erosion disconnects, or whose exit is narrower than the 0.40 mm
+    door step, walks the inset that still holds the nozzle or the inner wall
+    ring. None leaves the caller's chord in place.
     """
     if grid is None or not getattr(grid, "edges", None):
         return None
@@ -11050,10 +11224,17 @@ def _route_eroded_interior(start, end, outers, inners, grid):
         inside, outside, flip = end, start, True
         rings = end_rings
     else:
-        return None
+        # Both ends sit in one wall, but the 0.28 mm piece does not join them.
+        # A straight chord across that pinch is the perimeter crossing.
+        if shared is None:
+            return None
+        return finish(_route_split_interior(start, end, shared, grid, cache))
     body = _eroded_loop(rings[0], _ERODED_INSET_MM, inside)
     if body is None:
-        return None
+        path = _route_narrow_exit(inside, outside, rings, grid, cache)
+        if path is not None and flip:
+            path = list(reversed(path))
+        return finish(path)
     budget = [_ERODED_SEARCHES]
 
     def chain(index, target):
@@ -11082,15 +11263,36 @@ def _route_eroded_interior(start, end, outers, inners, grid):
 
     walked = chain(len(rings) - 1, outside)
     if walked is None:
-        return None
+        # The 0.28 mm body missed the nozzle, or the 0.40 mm step did not
+        # land inside a narrow exit. Walk the interior that still fits.
+        path = _route_narrow_exit(inside, outside, rings, grid, cache)
+        if path is not None and flip:
+            path = list(reversed(path))
+        return finish(path)
     path = walked + [outside]
     if flip:
         path = list(reversed(path))
     return finish(path)
 
 
+# A cavity door ends just outside the outline. A start more than 3 mm past
+# the outline has no in-zone route, and the kept chord stays unrouted.
+_OUTLINE_EXIT_MM = 3.0
+
+
+def _endpoint_past_outline(point, zone) -> bool:
+    """True when ``point`` sits more than 3 mm outside the layer outline."""
+    if zone is None or zone.is_empty:
+        return False
+    return float(Point(float(point[0]), float(point[1])).distance(zone)) > _OUTLINE_EXIT_MM
+
+
 def _eroded_replacement_ok(path, start, end, zone, zone_prep, grid, outer_grid, inner_grid) -> bool:
-    """A cavity door may leave the outline. A chord with both ends inside may not."""
+    """A cavity door may leave the outline. A chord with both ends inside may not.
+
+    An endpoint more than 3 mm past the outline is not a cavity door. Accepting
+    that walk retags an unrouted outside chord as interior.
+    """
     if path is None or len(path) < 2:
         return False
     if _path_hits_grid(path, grid) or _y_floor_perimeter_cross(path, outer_grid):
@@ -11100,6 +11302,8 @@ def _eroded_replacement_ok(path, start, end, zone, zone_prep, grid, outer_grid, 
         return False
     if zone is None or zone_prep is None:
         return True
+    if _endpoint_past_outline(start, zone) or _endpoint_past_outline(end, zone):
+        return False
     start_in = bool(zone_prep.covers(Point(float(start[0]), float(start[1]))))
     end_in = bool(zone_prep.covers(Point(float(end[0]), float(end[1]))))
     if start_in and end_in:
