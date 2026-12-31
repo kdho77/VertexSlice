@@ -298,7 +298,7 @@ def export_gcode(
 ) -> str:
     """Return export text for ``printer``.
 
-    Native Core and Forge use the same wall speeds on both printers.
+    Native Core and Forge share faster wall speeds and +5 C nozzle offsets.
     Every printer clamps non-extruding Y below 0. Apex V1 also
     rewrites bookends and X before that clamp runs on the whole file,
     including start, end, leaders, and belt-index moves.
