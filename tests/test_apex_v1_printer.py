@@ -240,32 +240,32 @@ class ApexV1GcodeTests(unittest.TestCase):
         base = export_gcode(source, "apex_v1", nozzle_c=225, check_final=False)
         fast = export_gcode(source, "apex_v1", nozzle_c=225, native_material="apex_core", check_final=False)
         parts = fast.split(";LAYER_CHANGE")
-        self.assertEqual(parts[:6], base.split(";LAYER_CHANGE")[:6])
+        base_parts = base.split(";LAYER_CHANGE")
+        self.assertEqual(parts[1:6], base_parts[1:6])
         self.assertIn("E27.520 F4200", parts[6])
         self.assertIn("E27.520 F4800", parts[6])
         self.assertIn("E20.640 F3000", parts[7])
         self.assertIn("E20.640 F3600", parts[7])
-        self.assertEqual(parts[8:], base.split(";LAYER_CHANGE")[8:])
-        changes = [(x, y) for x, y in zip(base.splitlines(), fast.splitlines(), strict=True) if x != y]
-        self.assertEqual(len(changes), 4)
-        for before, after in changes:
-            self.assertEqual(before.rsplit(" F", 1)[0], after.rsplit(" F", 1)[0])
+        self.assertEqual(parts[8:], base_parts[8:])
+        self.assertIn("M104 S230", fast)
+        self.assertIn("M109 S230", fast)
+        from tests.approved_wall_feeds import assert_only_approved_wall_delta
+
+        assert_only_approved_wall_delta(self, fast, base, "v1 synthetic core")
         for printer in ("apex_v1", "apex_v2", None):
-            stock = export_gcode(source, printer, nozzle_c=225, check_final=False)
             for material in ("apex_light", "apex_comfort", "apex_bounce"):
+                stock = export_gcode(source, printer, nozzle_c=225, check_final=False)
                 self.assertEqual(
                     export_gcode(source, printer, nozzle_c=225, native_material=material, check_final=False),
                     stock,
                 )
             for material in ("apex_core", "apex_forge"):
+                nozzle = 245 if material == "apex_forge" else 225
+                stock = export_gcode(source, printer, nozzle_c=nozzle, check_final=False)
                 accelerated = export_gcode(
-                    source, printer, nozzle_c=225, native_material=material, check_final=False
+                    source, printer, nozzle_c=nozzle, native_material=material, check_final=False
                 )
-                diff = [(x, y) for x, y in zip(stock.splitlines(), accelerated.splitlines(), strict=True) if x != y]
-                self.assertEqual([(x.split()[-1], y.split()[-1]) for x, y in diff],
-                                 [("F2100", "F4200"), ("F2520", "F4800"), ("F2100", "F3000"), ("F2520", "F3600")])
-                for x, y in diff:
-                    self.assertEqual(x.rsplit(" F", 1)[0], y.rsplit(" F", 1)[0])
+                assert_only_approved_wall_delta(self, accelerated, stock, f"{printer} {material}")
 
     def test_native_export_then_server_export_applies_wall_feeds_once(self):
         layer = ";LAYER_CHANGE\n;TYPE:Inner wall\nG1 X40 Y1 F12720\nG1 X200 Y1 E27 F2520\nG1 X40 Y1 E27 F2520\n"
@@ -647,7 +647,9 @@ class EngineEntrypointTests(unittest.TestCase):
             exported, _report = native.slice_stl(Path("synthetic.stl"), printer="apex_v1", material="apex_bounce")
             with self.assertRaises(native.NativeUnsupported):
                 native.slice_stl(Path("synthetic.stl"), printer="nope")
-        clamped = export_gcode(payload, "apex_v2", nozzle_c=225, material_bed_c=0)
+        clamped = export_gcode(
+            payload, "apex_v2", nozzle_c=225, material_bed_c=0, native_material="apex_core", check_final=False
+        )
         self.assertEqual(plain, clamped)
         self.assertEqual(named, clamped)
         self.assertEqual(motion_summary(plain)["negative_y_travels"], 0)

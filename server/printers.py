@@ -315,13 +315,15 @@ def export_gcode(
     file. A direct ``slice_stl`` or CLI export leaves the flag unset.
     """
     printer_id = resolve_printer(printer)
-    if native_material in ("apex_core", "apex_forge"):
-        gcode = _apply_wall_speeds(gcode)
+    export_nozzle_c = int(nozzle_c)
+    if native_material in _NATIVE_CORE_FORGE_MATERIALS:
+        gcode = _apply_native_core_forge_export(gcode, native_material)
+        export_nozzle_c = _accelerated_nozzle_c(nozzle_c, native_material)
     if printer_id == DEFAULT_PRINTER_ID:
         text = gcode
     else:
         bed = bed_temperature_c(printer_id, material_bed_c)
-        text = _adapt_apex_v1(gcode, nozzle_c=int(nozzle_c), bed_c=bed)
+        text = _adapt_apex_v1(gcode, nozzle_c=export_nozzle_c, bed_c=bed)
     text = apply_y_travel_floor(text)
     # None follows the HTTP defer flag. True always checks, including a
     # library or CLI call that happens to run while a request is in flight
@@ -749,6 +751,45 @@ _WALL_FEEDS = {
 
 
 _WALL_SPEED_NOTE = "Wall speeds up to 70/80 mm/s."
+_NATIVE_CORE_FORGE_MATERIALS = frozenset({"apex_core", "apex_forge"})
+_NATIVE_NOZZLE_BUMP_C = 5
+_STOCK_NOZZLE_C = {"apex_core": 225, "apex_forge": 245}
+
+
+def _accelerated_nozzle_c(nozzle_c: int, native_material: str | None) -> int:
+    if native_material in _NATIVE_CORE_FORGE_MATERIALS:
+        return int(nozzle_c) + _NATIVE_NOZZLE_BUMP_C
+    return int(nozzle_c)
+
+
+def _apply_native_core_forge_export(gcode: str, native_material: str) -> str:
+    """Wall-speed promotion and matching +5 C nozzle offsets ship together."""
+    gcode = _apply_wall_speeds(gcode)
+    return _bump_nozzle_temperatures(gcode, native_material)
+
+
+def _bump_nozzle_temperatures(gcode: str, native_material: str) -> str:
+    stock = _STOCK_NOZZLE_C.get(native_material)
+    if stock is None:
+        return gcode
+    target = stock + _NATIVE_NOZZLE_BUMP_C
+    newline = "\r\n" if "\r\n" in gcode else "\n"
+    lines: list[str] = []
+    for line in gcode.splitlines():
+        token = _command_token(line)
+        if token in ("M104", "M109"):
+            words = _words(line)
+            if "S" in words and int(words["S"]) == stock:
+                suffix = ""
+                if ";" in line:
+                    suffix = ";" + line.split(";", 1)[1]
+                lines.append(f"{token} S{target}{suffix}")
+                continue
+        lines.append(line)
+    text = newline.join(lines)
+    if gcode.endswith("\n") or gcode.endswith("\r\n"):
+        text += newline
+    return text
 
 
 def _apply_wall_speeds(gcode: str) -> str:

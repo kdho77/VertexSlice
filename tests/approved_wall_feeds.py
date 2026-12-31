@@ -8,6 +8,8 @@ from __future__ import annotations
 
 _HEADER_BEFORE = "No post-slice rewrite."
 _HEADER_AFTER = "Wall speeds up to 70/80 mm/s."
+# Stock nozzle from OrthoCAD; export adds +5 C with native wall-speed acceleration.
+_NOZZLE_ACCEL = {225: 230, 245: 250}
 # Stock feed -> feeds the layer may be promoted to. Outer 35 mm/s, inner 42 mm/s.
 _APPROVED = {
     "Outer wall": {2100: (3000, 4200)},
@@ -73,6 +75,23 @@ def _header_swap(new: str, old: str) -> bool:
     return _HEADER_BEFORE in old and new == old.replace(_HEADER_BEFORE, _HEADER_AFTER, 1)
 
 
+def _nozzle_temp_swap(new: str, old: str) -> bool:
+    for stock, hot in _NOZZLE_ACCEL.items():
+        for cmd in ("M104", "M109"):
+            if new.strip() == f"{cmd} S{hot}" and old.strip() == f"{cmd} S{stock}":
+                return True
+            old_head, sep, old_tail = old.partition(";")
+            new_head, sep2, new_tail = new.partition(";")
+            if (
+                new_head.strip() == f"{cmd} S{hot}"
+                and old_head.strip() == f"{cmd} S{stock}"
+                and (sep == sep2)
+                and old_tail == new_tail
+            ):
+                return True
+    return False
+
+
 def _feed_delta_error(new: str, old: str, feature: str) -> str | None:
     """None when ``new`` is the approved wall-feed rewrite of ``old``."""
     new_words, new_comment = _motion_words(new)
@@ -125,10 +144,11 @@ def _feed_delta_error(new: str, old: str, feature: str) -> str | None:
 
 
 def assert_only_approved_wall_delta(test, sped: str, baseline: str, label: str) -> int:
-    """Fail unless ``sped`` matches ``baseline`` except approved wall feeds and the header note.
+    """Fail unless ``sped`` matches ``baseline`` except approved acceleration deltas.
 
-    Layers 1–5, every X/Y/Z/E word, starting Y, and the shutdown tail stay identical.
-    Returns the number of approved feed rewrites.
+    Allowed: wall feeds after layer 5, one header note, and M104/M109 +5 C (225→230,
+    245→250). Layers 1–5, every X/Y/Z/E word, starting Y, and the shutdown tail stay
+    identical. Returns the number of approved feed rewrites.
     """
     sped_lines = sped.splitlines()
     base_lines = baseline.splitlines()
@@ -172,6 +192,8 @@ def assert_only_approved_wall_delta(test, sped: str, baseline: str, label: str) 
             if header_hits > 1:
                 test.fail(f"{label} header note repeated at line {index}")
             continue
+        if _nozzle_temp_swap(new, old):
+            continue
         if layer <= 5:
             test.fail(
                 f"{label} first 5 layers changed at line {index} layer {layer}\n sped: {new}\n base: {old}"
@@ -191,15 +213,23 @@ def assert_only_approved_wall_delta(test, sped: str, baseline: str, label: str) 
 
 
 def revert_approved_wall_feeds(text: str) -> str:
-    """Restore stock wall feeds and the header sentence. Other bytes stay put.
+    """Restore stock wall feeds, nozzle temps, and the header sentence.
 
-    Files that never received the speedup are returned unchanged, so a hash of
-    the result is still the pre-speedup file when the only edits were approved.
+    Files that never received the speedup are returned unchanged when there are
+    no accelerated nozzle values to restore.
     """
-    if _HEADER_AFTER not in text[:512]:
-        return text
     newline = "\r\n" if "\r\n" in text else "\n"
-    lines = text.splitlines()
+    restored = text
+    temp_hits = False
+    for stock, hot in _NOZZLE_ACCEL.items():
+        for cmd in ("M104", "M109"):
+            needle = f"{cmd} S{hot}"
+            if needle in restored:
+                temp_hits = True
+                restored = restored.replace(needle, f"{cmd} S{stock}")
+    if _HEADER_AFTER not in text[:512]:
+        return restored if temp_hits else text
+    lines = restored.splitlines()
     feature = ""
     layer = 0
     changed = False
@@ -228,11 +258,11 @@ def revert_approved_wall_feeds(text: str) -> str:
         head, sep, comment = line.partition(";")
         lines[index] = head.rstrip().rsplit(" F", 1)[0] + f" F{stock}" + (sep + comment if sep else "")
         changed = True
-    if not changed:
-        return text
     restored = newline.join(lines).replace(_HEADER_AFTER, _HEADER_BEFORE, 1)
     if text.endswith("\n") or text.endswith("\r\n"):
         restored += newline
+    if not changed and not temp_hits:
+        return text
     return restored
 
 

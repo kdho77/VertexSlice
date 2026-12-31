@@ -1915,7 +1915,7 @@ class NativeGeometryTest(unittest.TestCase):
         self.assertEqual(report["outside_segments"], 0)
         self.assertGreater(report["layers"], 10)
         self.assertIn("G1 E-1.5 F1800", text)
-        self.assertIn("M109 S225", text)
+        self.assertIn("M109 S230", text)
         self.assertIn("sparse infill 26% gyroid", text)
         self.assertTrue(report["ok"])
 

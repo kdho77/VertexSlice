@@ -330,7 +330,7 @@ class TravelInsideTest(unittest.TestCase):
 
             assert_only_approved_wall_delta(self, core, self.slices[(foot, "apex_comfort")]["text"], f"{foot} comfort")
             self.assertEqual(_extrusion_sha(self.slices[(foot, "apex_forge")]["text"]), _extrusion_sha(core))
-            self.assertIn("M109 S245", self.slices[(foot, "apex_forge")]["text"])
+            self.assertIn("M109 S250", self.slices[(foot, "apex_forge")]["text"])
             self.assertIn("M109 S220", self.slices[(foot, "apex_bounce")]["text"])
             self.assertIn("M190 S70", self.slices[(foot, "apex_bounce")]["text"])
 
