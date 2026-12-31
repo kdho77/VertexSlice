@@ -12541,7 +12541,14 @@ def _export_printer(text: str, printer: str | None, material: str, emit) -> tupl
         nozzle = spec.nozzle_c
         bed = spec.bed_c
     try:
-        exported = export_gcode(text, printer, nozzle_c=nozzle, material_bed_c=bed, check_final=False)
+        exported = export_gcode(
+            text,
+            printer,
+            nozzle_c=nozzle,
+            material_bed_c=bed,
+            native_material=material,
+            check_final=False,
+        )
     except UnknownPrinter as exc:
         raise NativeUnsupported(str(exc)) from exc
     recovered, diagnostics = recover_final_crossings(exported, printer)

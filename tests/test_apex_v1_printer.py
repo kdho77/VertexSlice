@@ -448,12 +448,12 @@ class ApiPrinterTests(unittest.TestCase):
         self.queue.wait_idle(3)
         self.queue.reset_for_tests()
 
-    def _fake(self, payload: str):
+    def _fake(self, payload: str, *, native: bool = False):
         def fake(dest, profile, **kwargs):
             path = Path(kwargs["work_dir"]) / "out.gcode"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(payload, encoding="utf-8")
-            return path, {"elapsed_s": 0.01, "peak_rss_kb": 1, "chain": "test"}
+            return path, {"elapsed_s": 0.01, "peak_rss_kb": 1, "chain": "test", "native": str(int(native))}
 
         return fake
 
