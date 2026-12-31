@@ -478,7 +478,10 @@ class ApiPrinterTests(unittest.TestCase):
                 (False, "apex_forge", 0),
                 (True, "apex_light", 0),
             ):
-                with mock.patch("server.app.slice_stl", self._fake(payload, native=native)):
+                with (
+                    mock.patch("server.app.slice_stl", self._fake(payload, native=native)),
+                    mock.patch("server.final_gcode.validate_final_gcode"),
+                ):
                     response = client.post(
                         "/v1/slice",
                         data={"profile_id": PROFILE, "printer": printer, "material": material},
