@@ -266,7 +266,10 @@ class FinalGcodeTests(unittest.TestCase):
             text, report = native_orthotic.slice_stl(Path("unused.stl"))
             self.assertEqual(report["layers"], 1)
             self.assertEqual(calls, ["apex_v2"])
-            self.assertIs(text, legal)
+            # Default material is apex_core: native export applies wall feeds and +5 C.
+            self.assertIn("M104 S230", text)
+            self.assertIn("M109 S230", text)
+            self.assertTrue(inspect_final_gcode(text, "apex_v2")["ok"])
             exported = _for_printer(legal, "apex_v1")
         self.assertEqual(calls, ["apex_v2", "apex_v1"])
         self.assertNotEqual(exported, legal)

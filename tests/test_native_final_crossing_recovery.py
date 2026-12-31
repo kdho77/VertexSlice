@@ -32,7 +32,7 @@ from tests.golden_gcode_suite import apply_production_flags  # noqa: E402
 from tests.test_apex_v1_printer import synthetic_v2  # noqa: E402
 
 PHASE1 = REPO / "experiments" / "native_slicer_handoff" / "phase1" / "ApexCore_Single_Insole.stl"
-SAFE_SHA = "f0ec930b96634b54f67213255f19d90a5175d07119368594bd69e479d7d6602c"
+SAFE_SHA = "c1bf49d81878e9f04a09a5129da41c083a9de383ab1ad72d50b548887f9520c1"
 
 # Printed inner wall from the mirrored ApexCore_Single_Insole first layer,
 # and the travel the native planner kept.

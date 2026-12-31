@@ -6439,6 +6439,13 @@ def _point_near_zone(point, zone, pad=0.6) -> bool:
     return float(Point(float(point[0]), float(point[1])).distance(zone)) <= pad
 
 
+def _unrouted_endpoint_outside_rim(path, zone) -> bool:
+    """True when a chord endpoint is too far outside the outline to promote."""
+    if zone is None or zone.is_empty or not path or len(path) < 2:
+        return False
+    return not _point_near_zone(path[0], zone) or not _point_near_zone(path[-1], zone)
+
+
 def _entry_counted_outside(path, plan) -> bool:
     """True when ``motion_defects`` would count this entry as outside.
 
@@ -11242,6 +11249,9 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
                 continue
             repaired = _repair_outline_travel(kept_path, zone, zone_prep, grid)
             if repaired is not None:
+                if tag == "unrouted" and _unrouted_endpoint_outside_rim(path, zone):
+                    updated.append((kind, path, width, speed, "unrouted"))
+                    continue
                 repaired_tag = "interior" if tag in ("fallback", "unrouted") else tag
                 updated.append((kind, repaired, width, speed, repaired_tag))
                 continue
@@ -11280,6 +11290,9 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
             eroded = _route_eroded_interior(path[0], path[-1], outers, inners, grid)
             eroded = _pin_travel_ends(eroded, grid) if eroded else None
             if _eroded_replacement_ok(eroded, path[0], path[-1], zone, zone_prep, grid, outer_grid, grid):
+                if tag == "unrouted" and _unrouted_endpoint_outside_rim(path, zone):
+                    updated.append((kind, path, width, speed, "unrouted"))
+                    continue
                 updated.append((kind, eroded, width, speed, "interior"))
                 continue
         if not usable(routed):
@@ -11293,6 +11306,9 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
                     if usable(recovered):
                         home = _assign_wall_loop(recovered[0], outers)
                         dest = _assign_wall_loop(recovered[-1], outers)
+                        if tag == "unrouted" and _unrouted_endpoint_outside_rim(path, zone):
+                            updated.append((kind, path, width, speed, "unrouted"))
+                            continue
                         new_tag = "island" if home is not None and dest is not None and home is not dest else "interior"
                         layer_index = None if not isinstance(layer, dict) else layer.get("index")
                         _record_interior_recovery(
@@ -11324,6 +11340,10 @@ def _enforce_apexlight_zero_cross(moves, layer=None, zone=None):
         dest = _assign_wall_loop(routed[-1], outers)
         new_tag = "island" if home is not None and dest is not None and home is not dest else tag
         # A replacement that stays in the outline is no longer an unrouted leak.
+        # A chord that starts far outside the rim cannot be hidden as interior.
+        if new_tag == "unrouted" and _unrouted_endpoint_outside_rim(path, zone):
+            updated.append((kind, path, width, speed, "unrouted"))
+            continue
         if new_tag == "unrouted":
             new_tag = "interior"
         updated.append((kind, routed, width, speed, new_tag))
@@ -12541,7 +12561,14 @@ def _export_printer(text: str, printer: str | None, material: str, emit) -> tupl
         nozzle = spec.nozzle_c
         bed = spec.bed_c
     try:
-        exported = export_gcode(text, printer, nozzle_c=nozzle, material_bed_c=bed, check_final=False)
+        exported = export_gcode(
+            text,
+            printer,
+            nozzle_c=nozzle,
+            material_bed_c=bed,
+            native_material=material,
+            check_final=False,
+        )
     except UnknownPrinter as exc:
         raise NativeUnsupported(str(exc)) from exc
     recovered, diagnostics = recover_final_crossings(exported, printer)
