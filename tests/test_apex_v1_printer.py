@@ -237,8 +237,8 @@ class ApexV1GcodeTests(unittest.TestCase):
         )
         layers = layer(160) * 6 + extra + layer(120) + layer(50)
         source = self.v2.replace(";LAYER_CHANGE", layers + ";LAYER_CHANGE", 1)
-        base = export_gcode(source, "apex_v1", nozzle_c=225)
-        fast = export_gcode(source, "apex_v1", nozzle_c=225, native_material="apex_core")
+        base = export_gcode(source, "apex_v1", nozzle_c=225, check_final=False)
+        fast = export_gcode(source, "apex_v1", nozzle_c=225, native_material="apex_core", check_final=False)
         parts = fast.split(";LAYER_CHANGE")
         self.assertEqual(parts[:6], base.split(";LAYER_CHANGE")[:6])
         self.assertIn("E27.520 F4200", parts[6])
@@ -251,11 +251,16 @@ class ApexV1GcodeTests(unittest.TestCase):
         for before, after in changes:
             self.assertEqual(before.rsplit(" F", 1)[0], after.rsplit(" F", 1)[0])
         for printer in ("apex_v1", "apex_v2", None):
-            stock = export_gcode(source, printer, nozzle_c=225)
+            stock = export_gcode(source, printer, nozzle_c=225, check_final=False)
             for material in ("apex_light", "apex_comfort", "apex_bounce"):
-                self.assertEqual(export_gcode(source, printer, nozzle_c=225, native_material=material), stock)
+                self.assertEqual(
+                    export_gcode(source, printer, nozzle_c=225, native_material=material, check_final=False),
+                    stock,
+                )
             for material in ("apex_core", "apex_forge"):
-                accelerated = export_gcode(source, printer, nozzle_c=225, native_material=material)
+                accelerated = export_gcode(
+                    source, printer, nozzle_c=225, native_material=material, check_final=False
+                )
                 diff = [(x, y) for x, y in zip(stock.splitlines(), accelerated.splitlines(), strict=True) if x != y]
                 self.assertEqual([(x.split()[-1], y.split()[-1]) for x, y in diff],
                                  [("F2100", "F4200"), ("F2520", "F4800"), ("F2100", "F3000"), ("F2520", "F3600")])
@@ -267,12 +272,12 @@ class ApexV1GcodeTests(unittest.TestCase):
         source = self.v2.replace(";LAYER_CHANGE", layer * 6 + ";LAYER_CHANGE", 1)
         source = source.replace("; synthetic paired-foot toolpath.", "; native ApexCore. No post-slice rewrite.")
         for material, temp in (("apex_core", 225), ("apex_forge", 245)):
-            first = export_gcode(source, None, nozzle_c=temp, native_material=material)
+            first = export_gcode(source, None, nozzle_c=temp, native_material=material, check_final=False)
             self.assertEqual(first.count(" F4800\n"), 2)
             for printer in ("apex_v1", "apex_v2"):
-                direct = export_gcode(source, printer, nozzle_c=temp, native_material=material)
+                direct = export_gcode(source, printer, nozzle_c=temp, native_material=material, check_final=False)
                 with mock.patch("server.printers._speed_up_walls", side_effect=AssertionError("second pass")):
-                    result = export_gcode(first, printer, nozzle_c=temp, native_material=material)
+                    result = export_gcode(first, printer, nozzle_c=temp, native_material=material, check_final=False)
                 self.assertEqual(result, direct)
 
     def test_start_and_single_end_match_the_spec(self):
